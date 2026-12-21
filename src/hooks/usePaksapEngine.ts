@@ -65,7 +65,7 @@ import { readLocalMessages, readLocalMessage, saveLocalMessage, clearLocalHistor
 
 import {isVoiceRecallPacket,signVoiceRecall,verifyVoiceRecall} from '../services/voiceRecall';
 import {loadCallRejoin,saveCallRejoin,clearCallRejoin,validCallRejoin,canReplaceInterruptedCall,REJOIN_TTL_MS,type CallRejoin} from '../services/callRejoin';
-import { signalingStalled, authenticatedSocket, shouldPingSignaling, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers } from '../services/signalingRecovery';
+import { signalingStalled, authenticatedSocket, shouldPingSignaling, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
 import { canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
 
 const ECHO_BOT_UID = 'echo_vault_bot';
@@ -1717,7 +1717,8 @@ export function usePaksapEngine() {
               await pc.setRemoteDescription(sdp);if(pcRef.current!==pc)return;
               for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
               const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
-              if(pcRef.current===pc&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'call:restart_answer',targetUid:cur.peerUid,callId:cur.callId,sdp:pc.localDescription}));
+              await waitForCallIceGathering(pc);
+              if(pcRef.current===pc&&authenticatedSocket(wsRef.current,registeredWsRef.current)===ws)ws.send(JSON.stringify({type:'call:restart_answer',targetUid:cur.peerUid,callId:cur.callId,sdp:pc.localDescription}));
             }else if(type==='call:restart_answer'&&cur.direction==='outgoing'&&sdp?.type==='answer'&&pc.signalingState==='have-local-offer'){
               await pc.setRemoteDescription(sdp);for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
             }
@@ -1745,9 +1746,10 @@ export function usePaksapEngine() {
                 msg.ephemeralCallPub,
                 activeCallRef.current.callId
               );
+              if(pcRef.current!==pc||activeCallRef.current?.callId!==answeringCallId)return;
               callFrameKeyRef.current = frameKeyBytes;
               setActiveCall((prev) =>
-                prev
+                prev?.callId===answeringCallId
                   ? {
                       ...prev,
                       status: callMediaConnected(pc.connectionState,pc.iceConnectionState)?'connected':'connecting',
@@ -1755,19 +1757,20 @@ export function usePaksapEngine() {
                       sasCode,
                       frameCipherMode: 'DTLS-SRTP + ECDH-256 SAS',
                     }
-                  : null
+                  : prev
               );
             } else {
               setActiveCall((prev) =>
-                prev ? { ...prev, status: callMediaConnected(pc.connectionState,pc.iceConnectionState)?'connected':'connecting', startedAtMs: callMediaConnected(pc.connectionState,pc.iceConnectionState)?Date.now():null } : null
+                prev?.callId===answeringCallId ? { ...prev, status: callMediaConnected(pc.connectionState,pc.iceConnectionState)?'connected':'connecting', startedAtMs: callMediaConnected(pc.connectionState,pc.iceConnectionState)?Date.now():null } : prev
               );
             }
             if(pcRef.current!==pc||activeCallRef.current?.callId!==answeringCallId)return;
             await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
-            for (const cand of pendingIceCandidatesRef.current) {
+            if(pcRef.current!==pc||pendingIceCallIdRef.current!==answeringCallId)return;
+            for (const cand of pendingIceCandidatesRef.current.splice(0)) {
+              if(pcRef.current!==pc||pendingIceCallIdRef.current!==answeringCallId)return;
               await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(()=>{});
             }
-            pendingIceCandidatesRef.current = [];
           } catch(error) {
             if(pcRef.current===pc){
               if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'call:hangup',targetUid:activeCallRef.current?.peerUid,callId:msg.callId}));
@@ -1829,7 +1832,9 @@ export function usePaksapEngine() {
         }
 
         if (type === 'call:upgrade_video') {
-          setActiveCall((prev) => (prev ? { ...prev, mediaType: 'video' } : null));
+          const cur=activeCallRef.current;
+          if(!cur||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid)return;
+          setActiveCall((prev) => (prev?.callId===cur.callId ? { ...prev, mediaType: 'video' } : prev));
           return;
         }
 
@@ -3021,7 +3026,8 @@ export function usePaksapEngine() {
         if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'});
         if(pc.signalingState!=='stable'||pcRef.current!==pc)return;
         const offer=await pc.createOffer({iceRestart:true});await pc.setLocalDescription(offer);
-        if(pcRef.current===pc&&wsRef.current===ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'call:restart_offer',targetUid:call.peerUid,callId:call.callId,sdp:pc.localDescription}));
+        await waitForCallIceGathering(pc);
+        if(pcRef.current===pc&&authenticatedSocket(wsRef.current,registeredWsRef.current)===ws)ws.send(JSON.stringify({type:'call:restart_offer',targetUid:call.peerUid,callId:call.callId,sdp:pc.localDescription}));
       }catch{setCallReconnectNotice('Connection interrupted. Retrying…');}
       finally{if(pcRef.current===pc)restartBusy.current=false;}
     })();
@@ -3189,6 +3195,7 @@ export function usePaksapEngine() {
     const signature = await signCallPayload(`${callId}:${ephCall.publicKeyB64}`, activeIdentity);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    await waitForCallIceGathering(pc);
 
     if(pcRef.current!==pc||pendingIceCallIdRef.current!==callId)return;
     const outgoing:ActiveCallSession={
@@ -3306,13 +3313,16 @@ export function usePaksapEngine() {
 
     await pc.setRemoteDescription(new RTCSessionDescription(call.incomingOfferSdp));
     if(!stream.getVideoTracks().length){const video=pc.getTransceivers().find(t=>t.receiver.track.kind==='video');if(video)video.direction='sendrecv';}
-    for (const cand of pendingIceCandidatesRef.current) {
+    if(pcRef.current!==pc||pendingIceCallIdRef.current!==call.callId)return;
+    for (const cand of pendingIceCandidatesRef.current.splice(0)) {
+      if(pcRef.current!==pc||pendingIceCallIdRef.current!==call.callId)return;
       await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(()=>{});
     }
-    pendingIceCandidatesRef.current = [];
+    if(pcRef.current!==pc||pendingIceCallIdRef.current!==call.callId)return;
 
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
+    await waitForCallIceGathering(pc);
 
     if(pcRef.current!==pc||activeCallRef.current?.callId!==call.callId||acceptingCallRef.current!==call.callId){pc.close();stream.getTracks().forEach(t=>t.stop());return;}
     const answerSocket=authenticatedSocket(wsRef.current,registeredWsRef.current);

@@ -55,3 +55,19 @@ export function directMediaIceServers(servers:readonly RTCIceServer[],fallback:r
   const selected=filter(servers);
   return selected.length?selected:filter(fallback);
 }
+
+
+// Send the SDP with any candidates already gathered, even if subsequent
+// trickle ICE messages are interrupted by mobile network/socket switching.
+// A strict deadline keeps ringing responsive when a STUN endpoint is slow.
+export function waitForCallIceGathering(pc:Pick<RTCPeerConnection,'iceGatheringState'|'addEventListener'|'removeEventListener'>,maxWaitMs=1200):Promise<void> {
+  if(pc.iceGatheringState==='complete')return Promise.resolve();
+  return new Promise(resolve=>{
+    let timer:ReturnType<typeof setTimeout>;
+    const finish=()=>{clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',check);resolve();};
+    const check=()=>{if(pc.iceGatheringState==='complete')finish();};
+    timer=setTimeout(finish,maxWaitMs);
+    pc.addEventListener('icegatheringstatechange',check);
+    check();
+  });
+}

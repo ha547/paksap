@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {shouldPingSignaling,callIceNeedsRecovery,callCanRecover,callMediaConnected,directMediaIceServers,SIGNAL_PING_INTERVAL_MS} from '../src/services/signalingRecovery.ts';
+import {shouldPingSignaling,callIceNeedsRecovery,callCanRecover,callMediaConnected,directMediaIceServers,waitForCallIceGathering,SIGNAL_PING_INTERVAL_MS} from '../src/services/signalingRecovery.ts';
 
 test('authenticated background-capable sockets retain an ordinary heartbeat',()=>{
   assert.equal(shouldPingSignaling(true,1,true,SIGNAL_PING_INTERVAL_MS,0),true);
@@ -35,4 +35,25 @@ test('media ICE configuration excludes relay URLs and retains STUN fallback',()=
   assert.deepEqual(directMediaIceServers([{urls:['turn:relay.example:3478','stun:discovery.example:3478','turns:relay.example:5349'],username:'test',credential:'test'}]),[{urls:['stun:discovery.example:3478']}]);
   assert.deepEqual(directMediaIceServers([{urls:'turn:relay.example:3478'}],[{urls:'stun:fallback.example:3478'}]),[{urls:['stun:fallback.example:3478']}]);
   assert.deepEqual(directMediaIceServers([{urls:'turn:relay.example:3478'}]),[]);
+});
+
+class FakeGatherer extends EventTarget {
+  iceGatheringState:RTCIceGatheringState='gathering';
+  finish(){this.iceGatheringState='complete';this.dispatchEvent(new Event('icegatheringstatechange'));}
+}
+test('initial and restart SDP waits briefly for available direct ICE candidates',async()=>{
+  const pc=new FakeGatherer();
+  let ready=false;
+  const gathering=waitForCallIceGathering(pc).then(()=>{ready=true;});
+  await Promise.resolve();
+  assert.equal(ready,false);
+  pc.finish();
+  await gathering;
+  assert.equal(ready,true);
+  await waitForCallIceGathering(pc);
+});
+test('unreachable STUN servers cannot block ringing indefinitely',async()=>{
+  const pc=new FakeGatherer();
+  await waitForCallIceGathering(pc,10);
+  assert.equal(pc.iceGatheringState,'gathering');
 });
