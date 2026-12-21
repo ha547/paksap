@@ -179,6 +179,27 @@ try {
  await textClick(a,'Stop live sharing');await until(()=>b.eval(`!document.body.textContent.includes("Alpha Fixture's live chat location")`),'restarted share revoked');
  console.log('Immediate one-way restart and revocation: PASS');
  check(await a.eval(`(async()=>{const api=await import('/src/services/ownedAccountClient.ts'),h=await import('/src/services/localEncryptedHistory.ts'),u=await api.restoreOwnedUser(),rows=await h.readLocalOwnerRecords(u.uid);return !rows.some(r=>r.payload?.envelope?.msgType==='social_update')})()`),'No live coordinates stored in durable chat history');
+ // Exercise the actual encrypted poll flow in the existing two-account
+ // mobile fixture. The recipient must not see counts until participating;
+ // neither chat may expose the internal vote record.
+ await click(a,'button[aria-label="Attach file"]');
+ await textClick(a,'Poll','document.querySelector(".ps-chat-attachment-menu")');
+ await until(()=>a.eval(`!!document.querySelector('[aria-label="Poll question"]')`),'poll composer');
+ await a.eval(`(()=>{const values={'Poll question':'Fixture choice?','Option 1':'First choice','Option 2':'Second choice'};for(const [label,value] of Object.entries(values)){const el=document.querySelector('[aria-label="'+label+'"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));}})()`);
+ await textClick(a,'Send poll');
+ const pollBox="([...document.querySelectorAll('.paksap-message-canvas p')].find(p=>p.textContent==='Fixture choice?')?.parentElement)";
+ const voteTotal=browser=>browser.eval(`(${pollBox}?.querySelector('p[aria-live]')?.textContent??null)`);
+ const vote=async(browser,index)=>browser.eval(`(()=>{const button=${pollBox}?.querySelectorAll('button[aria-pressed]')[${index}];if(!button||button.disabled)throw Error('Poll choice unavailable');button.click();return true;})()`);
+ await until(()=>a.eval(`!!${pollBox}`),'created poll');
+ await until(()=>b.eval(`!!${pollBox}`),'received poll');
+ check(await voteTotal(a)==='0 votes'&&await voteTotal(b)===null,'Creator sees counts; recipient does not');
+ await vote(a,0);
+ await until(async()=>await voteTotal(a)==='1 vote','creator vote saved');
+ await until(()=>b.eval(`(async()=>{const h=await import('/src/services/localEncryptedHistory.ts'),rows=await h.readLocalOwnerRecords(${JSON.stringify(bp.uid)});return rows.some(r=>typeof r.payload?.plaintext==='string'&&r.payload.plaintext.startsWith('Vote for msg_')&&r.payload.plaintext.endsWith('First choice'));})()`),'creator vote received privately');
+ check(await voteTotal(b)===null,'Unvoted recipient still cannot see creator vote count');
+ await vote(b,1);
+ await until(async()=>await voteTotal(a)==='2 votes'&&await voteTotal(b)==='2 votes','both participants see results');
+ for(const browser of [a,b])check(await browser.eval(`!document.querySelector('.paksap-message-canvas').innerText.includes('Vote for msg_')`),'Vote protocol text hidden from chat');
  console.log('PAKSAP social browser fixture: PASS');
 }finally{
  for(const {socket,proc} of browsers){socket?.close();if(proc&&proc.exitCode===null){proc.kill('SIGTERM');await Promise.race([once(proc,'exit'),sleep(1500)]);if(proc.exitCode===null)proc.kill('SIGKILL');}}
