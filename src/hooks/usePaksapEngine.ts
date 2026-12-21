@@ -211,7 +211,7 @@ export function usePaksapEngine() {
   const [dualCamera,setDualCamera]=useState(false);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [callStats, setCallStats] = useState<CallStats>(EMPTY_CALL_STATS);
-  const nativeCallId=activeCall&&activeCall.status!=='ringing'&&activeCall.status!=='idle'&&localStream?activeCall.callId:'';
+  const nativeCallId=activeCall&&activeCall.status!=='ringing'&&activeCall.status!=='idle'&&activeCall.status!=='ended'&&localStream?activeCall.callId:'';
   const nativeCallVideo=!!activeCall&&(activeCall.mediaType==='video'||activeCall.isScreenSharing);
   const nativeCallCamera=!!localStream?.getVideoTracks().length&&!activeCall?.isScreenSharing;
   const nativeCallMic=!!localStream?.getAudioTracks().length;
@@ -2068,6 +2068,7 @@ export function usePaksapEngine() {
     window.addEventListener('offline',wentOffline);
     window.addEventListener('online',refreshConnection);
     document.addEventListener('visibilitychange',refreshConnection);
+    document.addEventListener('resume',refreshConnection);
     window.addEventListener('pageshow',refreshConnection);
     window.addEventListener('focus',refreshConnection);
     connect();
@@ -2076,6 +2077,7 @@ export function usePaksapEngine() {
       window.removeEventListener('online',refreshConnection);
       window.removeEventListener('offline',wentOffline);
       document.removeEventListener('visibilitychange',refreshConnection);
+      document.removeEventListener('resume',refreshConnection);
       window.removeEventListener('pageshow',refreshConnection);
       window.removeEventListener('focus',refreshConnection);
       closedByUnmount = true;
