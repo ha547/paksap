@@ -147,6 +147,7 @@ jobs:
         working-directory: android
         run: |
           set -eo pipefail
+          chmod +x ./gradlew
           export PAKSAP_ANDROID_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
           if [[ -n "${PAKSAP_ANDROID_PREVIOUS_VERSION:-}" && "$PAKSAP_ANDROID_VERSION_CODE" -le "$PAKSAP_ANDROID_PREVIOUS_VERSION" ]]; then
             export PAKSAP_ANDROID_VERSION_CODE="$((PAKSAP_ANDROID_PREVIOUS_VERSION + 1))"
