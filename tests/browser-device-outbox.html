@@ -3,6 +3,7 @@
 <script type="module">
 import React from 'react';
 import '../src/index.css';
+import {applyMediaTier,deviceMediaPolicy} from '../src/services/adaptiveMedia.js';
 import {EMPTY_CALL_STATS,configureVideoQuality,summarizeCallStats} from '../src/services/callQuality.ts';
 import {setupRelayFixture,relayCallTest,closeRelayFixture} from './browser-relay-call.mjs';
 Object.assign(window,{setupRelayFixture,relayCallTest,closeRelayFixture});
@@ -474,8 +475,15 @@ window.videoCallTest=async()=>{
     for(let j=0;j<150;j++){
       const video=host.querySelector('[data-video-tile=remote] .paksap-call-video');
       if(remote.getVideoTracks().length&&video&&video.srcObject?.getVideoTracks().some(t=>t.id===remote.getVideoTracks()[0].id)&&video.videoWidth>0&&video.readyState>=2&&video.currentTime>0){
-        // WebRTC often starts with a tiny frame and ramps resolution as
-        // the bandwidth estimator gathers samples. Verify after warm-up.
+        // First exercise real adaptive startup. A two-core runner can correctly
+        // start below 480px. Then exercise the high-capacity policy on the same
+        // connection and keep the portrait quality requirement for that tier.
+        const firstTime=video.currentTime;
+        const hd=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8});
+        check(hd.startTier===4,'Unexpected high-capacity startup tier');
+        await applyMediaTier(left,hd.startTier);
+        for(let attempt=0;attempt<20&&video.currentTime<=firstTime;attempt++)await new Promise(r=>setTimeout(r,100));
+        check(video.currentTime>firstTime,'Video froze on tier change');
         for(let attempt=0;attempt<60&&(video.videoWidth<480||video.videoHeight<640);attempt++)await new Promise(r=>setTimeout(r,250));
         const decodedResolution=video.videoWidth+'×'+video.videoHeight;
         check(video.videoWidth>=480&&video.videoHeight>=640,'Warmed-up portrait stream stayed below target: '+decodedResolution);
