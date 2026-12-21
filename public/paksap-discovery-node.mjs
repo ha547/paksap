@@ -43,8 +43,9 @@ async function seal(identity,recipient,raw,now=Date.now()){
  const ep=await makeExchange();
  const p={id:crypto.randomUUID(),from:identity.address,to:recipient.id,pub:identity.publicKey,key:b64(await crypto.subtle.exportKey('spki',ep.publicKey)),created:now,expires:now+SIGNAL_TTL,iv:b64(crypto.getRandomValues(new Uint8Array(12)))};
  const header=signalHeader(p),key=await deriveEnvelopeKey(ep.privateKey,recipient.key,header);
- p.cipher=b64(await crypto.subtle.encrypt({name:'AES-GCM',iv:un64(p.iv),additionalData:enc.encode(header)},key,enc.encode(raw)));
- p.sig=await signValue(identity.privateKey,signalValue(p));return p;
+ const cipher=b64(await crypto.subtle.encrypt({name:'AES-GCM',iv:un64(p.iv),additionalData:enc.encode(header)},key,enc.encode(raw)));
+ const encrypted={...p,cipher};
+ return {...encrypted,sig:await signValue(identity.privateKey,signalValue(encrypted))};
 }
 async function verifySignal(p,now=Date.now()){
  return !!p&&typeof p.id==='string'&&/^[0-9a-f-]{36}$/.test(p.id)&&idOK(p.to)&&p.to!==p.from&&fresh(p,SIGNAL_TTL,now)&&codeOK(p.key,256)&&codeOK(p.iv,16)&&p.iv.length===16&&codeOK(p.cipher,165000)&&await verifyValue(p.pub,p.from,signalValue(p),p.sig);

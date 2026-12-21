@@ -102,7 +102,7 @@ const MEDIA_TIERS=Object.freeze([
  {width:960,height:540,fps:30,bitrate:1050000},
  {width:1280,height:720,fps:30,bitrate:2200000},
  {width:1920,height:1080,fps:30,bitrate:4000000}
-].map(Object.freeze));
+].map(tier=>Object.freeze(tier)));
 const clampTier=(n)=>Number.isInteger(n)?Math.max(0,Math.min(MEDIA_TIERS.length-1,n)):2;
 const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
 function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
@@ -120,6 +120,7 @@ function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
  const cap=dataSaver?Math.min(2,maxTier):maxTier;
  return {maxTier:cap,startTier:Math.min(startTier,cap),receiveTier:cap,constrained,dataSaver};
 }
+/** @param {string|null} [facing] */
 function tierConstraints(tier,facing='user',portrait=false,bounded=true){
  const p=MEDIA_TIERS[clampTier(tier)],w=portrait?p.height:p.width,h=portrait?p.width:p.height;
  return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:p.fps,max:p.fps},...(facing?{facingMode:{ideal:facing}}:{})};
@@ -156,6 +157,7 @@ function mediaBudgetTier(availableKbps){
  let tier=0;for(let n=1;n<MEDIA_TIERS.length;n++)if(MEDIA_TIERS[n].bitrate<=videoBudget)tier=n;
  return tier;
 }
+/** @param {number|null} [peerLimit] */
 function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),peerLimit=null,now=Date.now()){
  const o=observation||{},max=Math.min(clampTier(policy.maxTier),peerLimit===null?5:clampTier(peerLimit));
  const s={...previous,tier:Math.min(clampTier(previous.tier),max),receiveTier:Math.min(clampTier(previous.receiveTier),clampTier(policy.receiveTier))};
