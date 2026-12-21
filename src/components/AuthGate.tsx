@@ -67,7 +67,6 @@ type QrPairingStatus = 'loading' | 'pending' | 'scanned' | 'approved' | 'rejecte
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   onSignInOwned,
-  onOpenIndependentP2P,independentDiscoveryStatus,
   onJoinDirectRoom,
   onPcPaired,
   initialRoomCode,
@@ -409,7 +408,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </a>
         </nav>}
 
-        <div className="flex flex-wrap items-center gap-2"><button id="paksap-independent-mode" type="button" disabled={!!showBackup} onClick={onOpenIndependentP2P} className="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl text-sm font-semibold border border-blue-400/70 text-[var(--ps-text)]">Device-to-device calls <span className="text-xs opacity-80">{independentDiscoveryStatus||"Automatic discovery"}</span></button><a id="paksap-downloads-link" href="/downloads.html" className="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl text-sm font-semibold text-[var(--ps-on-primary)] bg-[var(--ps-primary)] hover:bg-[var(--ps-primary-hover)]"><CloudDownload size={18}/> Downloads</a><button type="button" id="paksap-restore-backup" onClick={()=>setShowBackup('restore')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-[#42dbc0] border border-[#34505b]"><CloudDownload size={16}/> Restore backup</button><button
+        <div className="flex flex-wrap items-center gap-2"><a id="paksap-downloads-link" href="/downloads.html" className="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl text-sm font-semibold text-[var(--ps-on-primary)] bg-[var(--ps-primary)] hover:bg-[var(--ps-primary-hover)]"><CloudDownload size={18}/> Downloads</a><button type="button" id="paksap-restore-backup" onClick={()=>setShowBackup('restore')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-[#42dbc0] border border-[#34505b]"><CloudDownload size={16}/> Restore backup</button><button
           onClick={() => accountUser?document.getElementById('account-logins')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'}): document.getElementById('paksap-account-form')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})}
           disabled={signingIn}
           className="px-4 py-2 bg-[#00A884] text-[#0B141A] text-xs font-semibold rounded-lg hover:bg-[#06CF9C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"

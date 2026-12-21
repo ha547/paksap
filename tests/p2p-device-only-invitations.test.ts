@@ -91,6 +91,6 @@ test('concurrent independent invitations remain isolated across 128 device pairs
  });
  test('independent mode is reached from account, Calls and Contacts without a separate login',()=>{
   const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');const gate=readFileSync(new URL('../src/components/AuthGate.tsx',import.meta.url),'utf8');
-  assert.match(app,/onOpenIndependent\(\)/);assert.match(app,/paksap-device-calls/);assert.match(app,/paksap-device-contacts/);assert.match(gate,/paksap-independent-mode/);
+  assert.match(app,/onOpenIndependent\(\)/);assert.match(app,/paksap-device-calls/);assert.match(app,/paksap-device-contacts/);assert.doesNotMatch(gate,/id="paksap-independent-mode"/);assert.match(gate,/id="paksap-downloads-link"/);
   assert.match(html,/contact-records-v1/);assert.match(html,/contact:\s*['"]/);assert.doesNotMatch(html,/contacts\.slice\(-1000\)/);
  });

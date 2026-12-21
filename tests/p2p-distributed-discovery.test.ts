@@ -103,7 +103,7 @@ test('regular account and guest share a persistent same-origin discovery documen
  const server=readFileSync(new URL('../server.ts',import.meta.url),'utf8');
  const client=readFileSync(new URL('../scripts/device-discovery-client.js',import.meta.url),'utf8');
  assert.match(app,/<IntegratedDeviceDiscovery open=\{open\}/);
- assert.match(app,/onOpenIndependentP2P=\{openIndependentP2P\}/);assert.match(gate,/independentDiscoveryStatus/);
+ assert.match(app,/onOpenIndependentP2P=\{openIndependentP2P\}/);assert.doesNotMatch(gate,/id="paksap-independent-mode"/);
  assert.match(bridge,/src="\/device-discovery.html\?embedded=1"/);
  assert.match(bridge,/event.origin!==window.location.origin\|\|event.source!==frame.current\?\.contentWindow/);
  assert.match(bridge,/state.active\|\|state.busy\|\|state.ringing/);
