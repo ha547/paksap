@@ -62,6 +62,38 @@ window.accountFormRaceTest=async()=>{
     return 'Account submit lock, safe error recovery and retry: PASS';
   }finally{root.unmount();host.remove();}
 };
+window.blockedStorageUpgradeTest=async()=>{
+  // The browser runner uses a fresh disposable profile. Create the original
+  // history schema at version 1, then deliberately hold an old connection.
+  // No production user storage is involved.
+  const name='paksap-local-history-v1';
+  const requestResult=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+  const initial=indexedDB.open(name,1);
+  initial.onupgradeneeded=()=>{
+    const db=initial.result,keys=db.createObjectStore('keys');
+    const messages=db.createObjectStore('messages',{keyPath:'id'});
+    messages.createIndex('conversationId','conversationId',{unique:false});
+    messages.createIndex('createdAt','createdAt',{unique:false});
+    keys.put('upgrade-fixture-sentinel','upgrade-fixture');
+  };
+  const blocker=await requestResult(initial);
+  try{
+    let failed=false;
+    try{await readLocalMessage('nonexistent-fixture-message','upgrade-fixture-owner');}catch(e){failed=/upgrade is blocked by another tab/.test(String(e));}
+    check(failed,'Blocked upgrade did not report a recoverable error');
+  }finally{blocker.close();}
+  const confirm=async(expected)=>{
+    const db=await requestResult(indexedDB.open(name));
+    try{
+      check(db.version===expected,'An abandoned upgrade unexpectedly changed the database version');
+      check(await requestResult(db.transaction('keys','readonly').objectStore('keys').get('upgrade-fixture'))==='upgrade-fixture-sentinel','Upgrade damaged the original data');
+    }finally{db.close();}
+  };
+  await confirm(1);
+  check(await readLocalMessage('nonexistent-fixture-message','upgrade-fixture-owner')===undefined,'Explicit retry could not reopen the database');
+  await confirm(2);
+  return 'Real IndexedDB blocked upgrade rejects, aborts abandoned migration and retries without losing data: PASS';
+};
 window.queueTest = async () => {
   const alice = await generateIdentityBundle();
   const bob = await generateIdentityBundle();
@@ -78,6 +110,47 @@ window.queueTest = async () => {
   check(!(await readLocalMessage(rows[0].id,peer)),'Single record lookup leaked another owner');
   check(!(await readLocalMessage('unknown',owner)),'Missing record was not handled');
   return 'Encrypted IndexedDB save and owner isolation: PASS';
+};
+window.storageKeyFailureTest=async()=>{
+  const suffix=crypto.randomUUID(),first='storage-owner-'+suffix,second='storage-peer-'+suffix,conv='storage-test-'+suffix;
+  const keyId='device-history-key:'+first,record=(id,ownerId=first,text=id)=>({id,ownerId,conversationId:conv,createdAt:1,payload:{text}});
+  const ids=Array.from({length:12},(_,i)=>first+':'+i),firstId=ids[0];
+  // This is an isolated browser fixture, not a production operation.
+  // Remove only a synthetic fixture's key to simulate a damaged vault.
+  const requestResult=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+  const keyOperation=async(mode,operation)=>{
+    const db=await requestResult(indexedDB.open('paksap-local-history-v1',2));
+    try{
+      const tx=db.transaction('keys',mode),done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error);});
+      void done.catch(()=>{});
+      const result=await requestResult(operation(tx.objectStore('keys')));await done;return result;
+    }finally{db.close();}
+  };
+  let originalKey;
+  try{
+    await Promise.all(ids.map(id=>saveLocalMessage(record(id))));
+    for(const id of ids)check((await readLocalMessage(id,first))?.payload.text===id,'Concurrent first writes used different keys');
+    originalKey=await keyOperation('readonly',store=>store.get(keyId));
+    check(originalKey&&!originalKey.extractable,'History key missing or extractable');
+    await keyOperation('readwrite',store=>store.delete(keyId));
+    let refused=false;
+    try{await saveLocalMessage(record(firstId,first,'unsafe replacement'));}catch(e){refused=/Existing encrypted data was not changed/.test(String(e));}
+    check(refused&&!(await keyOperation('readonly',store=>store.get(keyId))),'Missing encryption key was replaced over existing data');
+    await keyOperation('readwrite',store=>store.add(originalKey,keyId));
+    for(const onlyIfAbsent of [false,true]){
+      let blocked=false;
+      try{await saveLocalMessage(record(firstId,second,'foreign overwrite'),onlyIfAbsent);}catch(e){blocked=/different account/.test(String(e));}
+      check(blocked,'Another local account could replace a record');
+    }
+    for(const id of ids)check((await readLocalMessage(id,first))?.payload.text===id,'Original ciphertext could not be recovered');
+    check(!(await readLocalMessage(firstId,second)),'Foreign record exposed to another owner');
+    return 'Concurrent key creation, missing-key preservation and cross-account collision protection: PASS';
+  }finally{
+    if(originalKey&&!(await keyOperation('readonly',store=>store.get(keyId))))await keyOperation('readwrite',store=>store.add(originalKey,keyId));
+    await clearLocalHistory(conv,first);await clearLocalHistory(conv,second);
+    await keyOperation('readwrite',store=>store.delete(keyId));
+    await keyOperation('readwrite',store=>store.delete('device-history-key:'+second));
+  }
 };
 window.voiceCancelTest=async()=>{
   const base={id:owner+':voice-cas',ownerId:owner,conversationId:'voice-cas-test',createdAt:Date.now(),payload:{pendingDelivery:true,deliveryAttempted:false}};
@@ -251,6 +324,48 @@ window.ownedRestoreTest = async () => {
   check(await restoreOwnedUser()===null,'Session remains active after logout');
   return 'Reload session, encrypted identity and settings, logout: PASS';
 };
+window.callLifecycleTest=async()=>{
+  const {watchCallPlayback,guardCallTab}=await import('../src/services/ongoingCall.ts');
+  const host=document.createElement('div'),audio=document.createElement('audio');
+  document.body.append(host,audio);
+  const root=createRoot(host);
+  const capture=navigator.mediaDevices.getUserMedia;
+  const wait=async(fn,label)=>{
+    const limit=Date.now()+6000;
+    while(Date.now()<limit){if(fn())return;await new Promise(r=>setTimeout(r,40));}
+    throw Error(label);
+  };
+  let stream,stop,unguard;
+  try{
+    navigator.mediaDevices.getUserMedia=async options=>(stream=await capture.call(navigator.mediaDevices,options));
+    root.render(React.createElement(GroupCallsPanel,{
+      owner:'mic_test',ownerName:'Test',contacts:[],initialInvite:'grp_'+'a'.repeat(32),
+      signTicket:async()=>'',queueUpdate:async()=>({ok:false}),onClose:()=>{},
+      send:()=>true,subscribe:()=>()=>{},iceServers:()=>[],
+      refreshIceServers:async()=>{throw Error('Simulated relay configuration failure');},
+    }));
+    const join=()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Join call'&&!b.disabled);
+    await wait(join,'Missing group join action');
+    join().click();
+    await wait(()=>host.textContent.includes('Simulated relay configuration failure'),'Failed join not reported');
+    check(stream?.getAudioTracks()[0]?.readyState==='ended','Failed join left microphone active');
+    stream=await capture.call(navigator.mediaDevices,{audio:true,video:false});
+    audio.srcObject=stream;audio.muted=true;
+    await audio.play();
+    stop=watchCallPlayback(()=>[audio]);unguard=guardCallTab();
+    const closing=()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}));
+    check(!closing(),'Call had no close guard');
+    audio.pause();document.dispatchEvent(new Event('resume'));
+    await wait(()=>!audio.paused,'Audio did not resume');
+    check(audio.srcObject===stream&&audio.muted,'Resume replaced or unmuted media');
+    stop();unguard();audio.pause();document.dispatchEvent(new Event('resume'));
+    check(audio.paused&&closing(),'Hangup left a resume or close listener');
+    return 'Failed join releases microphone, paused audio resumes, mute preserved and hangup removes listeners: PASS';
+  }finally{
+    navigator.mediaDevices.getUserMedia=capture;stop?.();unguard?.();root.unmount();
+    stream?.getTracks().forEach(track=>track.stop());audio.srcObject=null;host.remove();audio.remove();
+  }
+};
 // Verify the actual video rendering component with a streamless incoming
 // WebRTC track and decoded frames. This fails if frames are garbled or
 // the overlay does not attach/play the received video.
@@ -284,7 +399,16 @@ window.groupCallTest=async()=>{
     clients[2].listener({type:'group:reconnected'});
     await wait(()=>clients.every(c=>c.host.textContent.includes('3 / 6 participants')&&c.host.textContent.split('Connected').length===3),'Automatic group rejoin after signaling loss failed');
     clients[0].host.querySelector('[aria-label="Turn camera on"]').click();
-    await wait(()=>clients.slice(1).every(c=>[...c.host.querySelectorAll('.paksap-group-feed')].some(v=>!v.muted&&v.videoWidth>0&&v.readyState>=2)),'Group remote video did not render');
+    await wait(()=>clients.slice(1).every(c=>[...c.host.querySelectorAll('.paksap-group-remote video')].some(v=>v.muted&&v.videoWidth>0&&v.readyState>=2)),'Group remote video did not render');
+    await wait(()=>clients.every(c=>{
+      const outputs=[...c.host.querySelectorAll('.paksap-group-remote audio')];
+      return outputs.length===2&&outputs.every(a=>!a.muted&&!a.paused&&a.srcObject?.getAudioTracks().some(t=>t.readyState==='live'));
+    }),'Remote audio missing or duplicated after group rejoin');
+    const speaker=clients[1].host.querySelector('.paksap-group-remote audio');
+    const existing=speaker.srcObject;
+    speaker.pause();
+    document.dispatchEvent(new Event('resume'));
+    await wait(()=>!speaker.paused&&speaker.srcObject===existing,'Group speaker did not resume on the existing stream');
     [...clients[2].host.querySelectorAll('button')].find(b=>b.textContent.includes('Leave')).click();
     await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 / 6 participants')),'Group leave did not update member count');
     return 'Three real WebRTC group participants, remote video, leave and membership updates: PASS';
@@ -415,11 +539,27 @@ window.localStreamingDownloadTest=async()=>{
   try{
     for(let i=0;i<manifest.chunkCount;i++){
       const data=encodeEncryptedChunk(await encryptFileChunk(file,manifest,i));
-      await storeEncryptedFileChunk({conversationId,fileId:manifest.fileId,index:i,chunkCount:manifest.chunkCount,data});
-      if(i===0)await storeEncryptedFileChunk({conversationId:other,fileId:manifest.fileId,index:i,chunkCount:manifest.chunkCount,data});
+      const chunk={conversationId,fileId:manifest.fileId,index:i,chunkCount:manifest.chunkCount,data};
+      await storeEncryptedFileChunk(chunk);
+      if(i===0){
+        await storeEncryptedFileChunk(chunk);
+        const original=await readEncryptedFileChunk(conversationId,manifest.fileId,0);
+        const tampered=original.slice();tampered[0]^=255;
+        let conflict=false,countConflict=false;
+        try{await storeEncryptedFileChunk({...chunk,data:encodeEncryptedChunk(tampered)});}catch(e){conflict=/Conflicting encrypted attachment chunk/.test(String(e));}
+        try{await storeEncryptedFileChunk({...chunk,index:1,chunkCount:manifest.chunkCount+1});}catch(e){countConflict=/Conflicting attachment chunk count/.test(String(e));}
+        check(conflict&&countConflict,'Attachment cache accepted conflicting ciphertext or count');
+        const after=await readEncryptedFileChunk(conversationId,manifest.fileId,0);
+        check(original.length===after.length&&original.every((byte,index)=>byte===after[index]),'Conflicting retry replaced authenticated ciphertext');
+        check(await receivedFilePrefix(conversationId,manifest.fileId,manifest.chunkCount)===1,'Conflicting retry changed checkpoint');
+      }
     }
     check(await receivedFilePrefix(conversationId,manifest.fileId,manifest.chunkCount)===manifest.chunkCount,'Completed file checkpoint was not persisted');
-    check(await receivedFilePrefix(other,manifest.fileId,manifest.chunkCount)===1,'The partial checkpoint did not persist independently');
+    const otherArgs={conversationId:other,fileId:manifest.fileId,chunkCount:manifest.chunkCount};
+    await storeEncryptedFileChunk({...otherArgs,index:1,data:encodeEncryptedChunk(await encryptFileChunk(file,manifest,1))});
+    check(await receivedFilePrefix(other,manifest.fileId,manifest.chunkCount)===0,'Out-of-order data incorrectly skipped a missing chunk');
+    await storeEncryptedFileChunk({...otherArgs,index:0,data:encodeEncryptedChunk(await encryptFileChunk(file,manifest,0))});
+    check(await receivedFilePrefix(other,manifest.fileId,manifest.chunkCount)===2,'The independent checkpoint did not catch up to the already stored chunk');
     const fixture={size:MAX_FILE_BYTES,slice:(a,b)=>{check(a===MAX_FILE_BYTES-LARGE_FILE_CHUNK_BYTES&&b===MAX_FILE_BYTES,'Incorrect last chunk range');return new Blob([bytes]);}};
     const final=await encryptFileChunk(fixture,huge,MAX_FILE_CHUNKS-1),data=encodeEncryptedChunk(final);
     await verifyEncryptedFileChunk(huge,MAX_FILE_CHUNKS-1,data);
@@ -434,12 +574,20 @@ window.localStreamingDownloadTest=async()=>{
     await navigator.serviceWorker.ready;
     for(let i=0;i<50&&!navigator.serviceWorker.controller;i++)await new Promise(r=>setTimeout(r,100));
     check(!!navigator.serviceWorker.controller,'Local streaming service worker not active');
-    const url=await prepareLocalFileDownload(manifest);
-    const response=await fetch(url);
-    check(response.ok&&response.headers.get('content-length')===String(file.size),'Streaming download size incorrect');
-    const read=await response.arrayBuffer();
-    check(await sha256Hex(new Uint8Array(read))===await sha256Hex(new Uint8Array(await file.arrayBuffer())),'Local streaming download content mismatch');
-    check((await fetch(url)).status===404,'Local download URL was reusable');
+    const {setAppUpdateGuard,updateSafe}=await import('../src/services/appUpdates.ts');
+    const releaseGuard=setAppUpdateGuard(()=>true);
+    try{
+      const progress=[];
+      const url=await prepareLocalFileDownload(manifest,p=>progress.push(p));
+      check(!updateSafe(),'App update released before the local download began');
+      const response=await fetch(url);
+      check(response.ok&&response.headers.get('content-length')===String(file.size),'Streaming download size incorrect');
+      const read=await response.arrayBuffer();
+      check(await sha256Hex(new Uint8Array(read))===await sha256Hex(new Uint8Array(await file.arrayBuffer())),'Local streaming download content mismatch');
+      for(let i=0;i<50&&!updateSafe();i++)await new Promise(r=>setTimeout(r,50));
+      check(updateSafe()&&progress.at(-1)===100&&progress.filter(p=>p===100).length===1,'Download completion failed to release the app update guard or reported 100 too early');
+      check((await fetch(url)).status===404,'Local download URL was reusable');
+    }finally{releaseGuard();}
     await clearLocalFiles(conversationId);
     let gone=false;try{await readEncryptedFileChunk(conversationId,fileId,MAX_FILE_CHUNKS-1)}catch{gone=true}
     check(gone,'Large-file cleanup did not delete the intended range');
@@ -500,6 +648,90 @@ window.backupTest=async()=>{
   check(replayRejected&&(await readLocalMessage(burnedId,owner))?.payload?.burned===true&&(await loadOwnedIdentity(owner)).keyFingerprint===bundle.keyFingerprint,'Replacement restored an already deleted message or damaged the account');
   await clearLocalHistory(undefined,peer);
   return 'Encrypted backup, wrong passphrase, exact attachment, wallpaper, keys, safe conflict handling and deletion-preserving confirmed restore: PASS';
+};
+window.backupConsentTest=async()=>{
+  const {BackupPanel}=await import('../src/components/BackupPanel.tsx');
+  const {setAppUpdateGuard,updateSafe}=await import('../src/services/appUpdates.ts');
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  const owner='pk_'+'1'.repeat(32),other='pk_'+'2'.repeat(32);
+  const checkbox=()=>host.querySelector('input[type=checkbox]');
+  const until=async(predicate,label)=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(r=>setTimeout(r,25));}throw Error(label);};
+  const render=uid=>root.render(React.createElement('div',{'data-fixture-owner':uid},React.createElement(BackupPanel,{ownerId:uid,initialMode:'restore',onClose:()=>{}})));
+  const select=content=>{const input=host.querySelector('input[type=file]'),transfer=new DataTransfer();transfer.items.add(new File([content],'same-name.paksap'));input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));};
+  const originalSocket=window.WebSocket;let connections=0,unmounted=false;
+  const stopGuard=setAppUpdateGuard(()=>true);
+  try{
+    render(owner);await until(()=>checkbox(),'Backup checkbox not rendered');
+    check(checkbox().disabled&&!checkbox().checked,'Replacement permission can be set without a file');
+    select('one');await until(()=>!checkbox().disabled,'Selected file did not enable consent');
+    checkbox().click();await until(()=>checkbox().checked,'Replacement permission not checked');
+    select('two');await until(()=>!checkbox().checked,'Different file with same name inherited replacement permission');
+    checkbox().click();await until(()=>checkbox().checked,'Replacement permission not checked for new file');
+    render(other);await until(()=>host.firstElementChild?.dataset.fixtureOwner===other&&!checkbox().checked,'Different account inherited replacement permission');
+    render(owner);await until(()=>host.firstElementChild?.dataset.fixtureOwner===owner&&!checkbox().checked,'Original account inherited stale replacement permission');
+    checkbox().click();await until(()=>checkbox().checked,'Replacement permission not checked');
+    select('');await until(()=>checkbox().disabled&&!checkbox().checked,'Invalid file retained destructive replacement permission');
+    window.WebSocket=new Proxy(originalSocket,{construct(target,args){connections++;return Reflect.construct(target,args);}});
+    const receive=[...host.querySelectorAll('button')].find(b=>b.textContent.trim()==='Receive from another device');
+    receive.click();receive.click();
+    await until(()=>!!host.querySelector('[aria-label="Device transfer code"]'),'Transfer not started');
+    check(connections===1,'Repeated activation started overlapping backup transfers');
+    root.unmount();unmounted=true;host.remove();
+    await until(()=>updateSafe(),'Unmounted, cancelled transfer kept automatic updates locked');
+    return 'Exact backup snapshot/account replacement consent, repeated-activation protection and update hold cleanup: PASS';
+  }finally{if(!unmounted)root.unmount();host.remove();window.WebSocket=originalSocket;stopGuard();}
+};
+window.transferCancellationTest=async()=>{
+  const {transferBackup,newTransferCode}=await import('../src/services/deviceTransfer.ts');
+  for(const preCancelled of [true,false]){
+    const controller=new AbortController();let progress=0;
+    if(preCancelled)controller.abort();
+    const pending=transferBackup({code:newTransferCode(),signal:controller.signal,progress:()=>progress++});
+    // Attach the rejection handler before aborting to avoid an unhandled
+    // promise rejection while the native browser connections close.
+    const settled=pending.then(()=>false,error=>/cancelled/.test(String(error)));
+    if(!preCancelled)controller.abort();
+    check(await settled,'Device transfer cancellation did not settle');
+    if(preCancelled)check(progress===0,'Pre-cancelled transfer started a connection');
+  }
+  return 'Native browser device transfer cancellation before and during connection setup: PASS';
+};
+window.sparseBackupTest=async()=>{
+  const {openBackup}=await import('../src/services/deviceBackup.ts');
+  const {MAX_FILE_BYTES,LARGE_FILE_CHUNK_BYTES,listEncryptedFileChunkIndices}=await import('../src/services/paksapFileTransfer.ts');
+  const owner='sparse_fixture_owner',peer='sparse_fixture_peer',conversationId=getDeterministicConvId(owner,peer);
+  const passphrase='Sparse browser backup fixture passphrase';
+  const bytes=new Uint8Array(LARGE_FILE_CHUNK_BYTES).fill(23);
+  const file={name:'sparse-fixture.bin',type:'application/octet-stream',size:MAX_FILE_BYTES,slice:()=>new Blob([bytes])};
+  const manifest=await createEncryptedFileManifest({file,conversationId,senderUid:peer,recipientUid:owner});
+  const indices=[10,manifest.chunkCount-1];
+  try{
+    await saveOwnedIdentity(owner,await generateIdentityBundle());
+    for(const index of indices)await storeEncryptedFileChunk({conversationId,fileId:manifest.fileId,index,chunkCount:manifest.chunkCount,data:encodeEncryptedChunk(await encryptFileChunk(file,manifest,index))});
+    check(JSON.stringify(await listEncryptedFileChunkIndices(conversationId,manifest.fileId,manifest.chunkCount,2))===JSON.stringify(indices),'IndexedDB inventory missed sparse chunks');
+    let tooMany=false;try{await listEncryptedFileChunkIndices(conversationId,manifest.fileId,manifest.chunkCount,1);}catch(e){tooMany=/inventory exceeds/.test(String(e));}check(tooMany,'Inventory silently skipped excess entries');
+    const envelope={id:'sparse-fixture-file',msgType:'file',senderUid:peer,recipientUid:owner,expiresAtMs:0};
+    const row={id:owner+':'+envelope.id,conversationId,createdAt:1,ownerId:owner,payload:{envelope,plaintext:'PAKSAP_FILE_V1:'+JSON.stringify(manifest),fileTransferComplete:false}};
+    await saveLocalMessage(row);
+    const blob=await createDeviceBackup(owner,passphrase);
+    const archive=await openBackup(blob,passphrase);
+    check(JSON.stringify(archive.attachments[0].chunks.map(c=>c.index))===JSON.stringify(indices),'Sparse backup did not preserve exact cached chunk indices');
+    // Simulate damaged metadata in this disposable browser fixture only.
+    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('paksap-p2p-files-v1',1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+    try{
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction('chunks','readwrite'),store=tx.objectStore('chunks'),request=store.get(conversationId+':'+manifest.fileId+':'+indices[0]);
+        request.onsuccess=()=>store.put({...request.result,index:11});
+        tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
+      });
+    }finally{db.close();}
+    for(const attempt of [()=>createDeviceBackup(owner,passphrase),()=>restoreDeviceBackup(blob,passphrase,owner)]){
+      let refused=false;try{await attempt();}catch(e){refused=/chunk is damaged/.test(String(e));}
+      check(refused,'Damaged attachment was treated as missing during backup or restore');
+    }
+    check(!!await loadOwnedIdentity(owner),'Failed restore changed the account');
+    return 'Sparse attachment backup, bounded IndexedDB inventory, and damaged chunk rejection: PASS';
+  }finally{await clearLocalFiles(conversationId);await clearLocalHistory(undefined,owner);}
 };
 document.querySelector('#result').textContent='Ready: run queueTest(), reload, run deliveryTest()';
 </script></body></html>

@@ -42,7 +42,7 @@ test('direct backup transfer completes only after the end frame and preserves a 
     close(){this.channel.close();}
   }
   class Socket {
-    static OPEN=1;readyState=1;onclose?:Handler;onerror?:Handler;
+    static OPEN=1;readyState=1;onclose?:Handler;onerror?:Handler;onmessage?:Handler;
     constructor(){ws=this;}
     close(){this.readyState=3;}
     send(){}
@@ -62,6 +62,14 @@ test('direct backup transfer completes only after the end frame and preserves a 
     assert.equal(received?.name,'fixture.paksap');
     assert.deepEqual([...new Uint8Array(await received!.arrayBuffer())],[1,2,3]);
 
+    const signaled=begin();
+    pc!.ondatachannel?.({channel:pc!.channel});
+    pc!.channel.receive(start);pc!.channel.receive(Uint8Array.of(1,2,3).buffer);pc!.channel.receive(end);
+    ws!.onmessage?.({data:JSON.stringify({type:'transfer:closed'})});
+    await new Promise(r=>setImmediate(r));
+    assert.equal(pc!.channel.readyState,'closed','Completed archive must be settled when the broker closes');
+    assert.deepEqual([...new Uint8Array(await (await signaled)!.arrayBuffer())],[1,2,3]);
+
     const incomplete=assert.rejects(begin(),/disconnected/);
     pc!.ondatachannel?.({channel:pc!.channel});
     pc!.channel.receive(start);pc!.channel.receive(Uint8Array.of(1,2,3).buffer);pc!.channel.onclose?.();
@@ -79,6 +87,68 @@ test('direct backup transfer completes only after the end frame and preserves a 
     for(let i=0;i<20&&!pc!.channel.sent.includes(end);i++)await new Promise<void>(resolve=>setImmediate(resolve));
     assert.equal(pc!.channel.sent.at(-1),end);
     pc!.channel.receive(ack);assert.equal(await outgoing,undefined);
+  }finally{
+    for(const [key,descriptor] of Object.entries(originals)){
+      if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);
+    }
+  }
+});
+
+test('cancelled or failed direct transfer setup never leaks a connection or sends a late chunk',async()=>{
+  let peers=0,sockets=0,peerCloses=0,socketCloses=0;
+  let failSocket=false,failChannel=false,throwClose=false;
+  let peer:Peer;
+  class Channel {
+    label='paksap-device-backup';readyState='open';bufferedAmount=0;
+    onopen?:()=>void;
+    sent:(string|ArrayBuffer)[]=[];
+    // Model a channel whose close state has not yet propagated.
+    send(data:string|ArrayBuffer){this.sent.push(data);}
+    close(){}
+  }
+  class Peer {
+    channel=new Channel();
+    constructor(){peers++;peer=this;}
+    createDataChannel(){if(failChannel)throw Error('Could not open channel');return this.channel;}
+    close(){peerCloses++;if(throwClose)throw Error('Peer already closed');}
+  }
+  class Socket {
+    static OPEN=1;readyState=1;
+    constructor(){sockets++;if(failSocket)throw Error('Could not initialize socket');}
+    close(){socketCloses++;if(throwClose)throw Error('Socket already closed');}
+    send(){}
+  }
+  const replacements={RTCPeerConnection:Peer,WebSocket:Socket,location:{protocol:'https:',host:'test.invalid'}};
+  const originals=Object.fromEntries(Object.keys(replacements).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
+  for(const [key,value] of Object.entries(replacements))Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});
+  const begin=(signal:AbortSignal,file?:File)=>transferBackup({code:'b'.repeat(32),file,signal,progress:()=>{}});
+  try{
+    const cancelled=new AbortController();cancelled.abort();
+    await assert.rejects(begin(cancelled.signal),/cancelled/);
+    assert.equal(peers,0);assert.equal(sockets,0);
+    failSocket=true;
+    await assert.rejects(begin(new AbortController().signal),/socket|connection/i);
+    assert.equal(peerCloses,1);assert.equal(socketCloses,0);
+    failSocket=false;failChannel=true;
+    await assert.rejects(begin(new AbortController().signal,new File(['abc'],'fixture.paksap')),/channel|connection/i);
+    assert.equal(peerCloses,2);assert.equal(socketCloses,1);
+    failChannel=false;
+    const active=new AbortController();
+    let finishRead!: (data:ArrayBuffer)=>void;
+    const file={size:3,name:'fixture.paksap',slice:()=>({arrayBuffer:()=>new Promise<ArrayBuffer>(r=>{finishRead=r;})})} as unknown as File;
+    const outgoing=begin(active.signal,file);
+    peer!.channel.onopen?.();
+    const rejection=assert.rejects(outgoing,/cancelled/);
+    active.abort();await rejection;
+    finishRead(Uint8Array.of(1,2,3).buffer);
+    await new Promise(r=>setImmediate(r));
+    assert.deepEqual(peer!.channel.sent,[JSON.stringify({kind:'start',size:3,name:'fixture.paksap'})]);
+    assert.equal(peerCloses,3);assert.equal(socketCloses,2);
+    throwClose=true;
+    const closing=new AbortController(),pending=begin(closing.signal);
+    const settled=assert.rejects(pending,/cancelled/);
+    closing.abort();await settled;
+    assert.equal(peerCloses,4);assert.equal(socketCloses,3);
   }finally{
     for(const [key,descriptor] of Object.entries(originals)){
       if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);

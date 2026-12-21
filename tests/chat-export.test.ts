@@ -92,3 +92,32 @@ test('latest verified, matching vote from the same conversation counts once',()=
  assert.equal(pollView(pollMessage,history,'peer')?.selected,1);
  assert.equal(pollView(pollMessage,history,'my')?.total,1);
 });
+
+test('reserved poll vote records stay private even when malformed or restored without their poll',()=>{
+ const ordinary=make({plaintext:'Vote for the best option.'});
+ const malformed=[
+   'Vote for '+pollId+':',
+   'Vote for '+pollId+': 9. Invalid',
+   'Vote for '+pollId+': 1. ',
+   'Vote for '+pollId+': 1. Monday\nExtra internal text',
+   'Vote for '+pollId+': 0. Invalid'
+ ].map(plaintext=>make({plaintext}));
+ for(const vote of malformed){
+   assert.equal(isPollVoteMessage(vote),true);
+   assert.equal(messageSearchText(vote),'');
+   assert.equal(pollView(pollMessage,[vote], 'my')?.total,0);
+ }
+ assert.deepEqual(exportableMessages([...malformed,ordinary],'my','peer'),[ordinary]);
+ assert.doesNotMatch(chatTranscript([...malformed,ordinary],'my','peer','Peer'),/Vote for msg_/);
+ assert.equal(isPollVoteMessage(ordinary),false);
+});
+test('expired or invalid poll records do not reveal results or count toward participation',()=>{
+ const now=1234568000;
+ const expired=pollVote(0,{expiresAtMs:now});
+ const invalid=pollVote(1,{expiresAtMs:NaN});
+ const live=pollVote(1,{expiresAtMs:now+1});
+ assert.equal(pollView(pollMessage,[expired,invalid],'peer',now)?.counts,null);
+ assert.deepEqual(pollView(pollMessage,[expired,invalid,live],'my',now)?.counts,[0,1]);
+ assert.equal(pollView({...pollMessage,expiresAtMs:now},[live],'my',now),null);
+ assert.equal(pollView({...pollMessage,createdAtMs:NaN},[live],'my',now),null);
+});

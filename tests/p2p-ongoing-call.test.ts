@@ -26,3 +26,28 @@ test('Android ongoing call service declares required types and releases its wake
  assert.match(manifest,/android:foregroundServiceType="mediaPlayback\|microphone\|camera"/);
  assert.match(native,/startForeground\(/);assert.match(native,/wake.release\(\)/);assert.match(native,/End call/);
 });
+
+import {guardCallTab,watchCallPlayback} from '../src/services/ongoingCall';
+test('resume retries blocked playback, coalesces wakes and releases close warning on hangup',async()=>{
+  const win=new EventTarget(),doc=Object.assign(new EventTarget(),{visibilityState:'hidden'});
+  const originals=['window','document'].map(k=>Object.getOwnPropertyDescriptor(globalThis,k));
+  try{
+    Object.defineProperty(globalThis,'window',{configurable:true,value:win});
+    Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
+    let attempts=0;
+    const el={paused:true,muted:true,srcObject:{},play:async()=>{attempts++;if(attempts===1)throw Error('Gesture required');}};
+    const release=guardCallTab(),stop=watchCallPlayback(()=>[el as unknown as HTMLMediaElement,null]);
+    const closing=()=>{const e=new Event('beforeunload',{cancelable:true});Object.defineProperty(e,'returnValue',{value:'',writable:true});return win.dispatchEvent(e);};
+    assert.equal(closing(),false);
+    doc.dispatchEvent(new Event('visibilitychange'));assert.equal(attempts,0);
+    doc.dispatchEvent(new Event('resume'));win.dispatchEvent(new Event('focus'));assert.equal(attempts,1);
+    await new Promise(resolve=>setImmediate(resolve));
+    win.dispatchEvent(new Event('pointerdown'));assert.equal(attempts,2);assert.equal(el.muted,true);
+    await new Promise(resolve=>setImmediate(resolve));
+    el.paused=false;win.dispatchEvent(new Event('online'));assert.equal(attempts,2);
+    el.paused=true;stop();release();win.dispatchEvent(new Event('pageshow'));
+    assert.equal(attempts,2);assert.equal(closing(),true);
+  }finally{
+    ['window','document'].forEach((key,i)=>{const d=originals[i];if(d)Object.defineProperty(globalThis,key,d);else Reflect.deleteProperty(globalThis,key);});
+  }
+});

@@ -65,3 +65,18 @@ test('wallpaper records are scoped to one account and only bounded JPEG data URL
   assert.equal(isChatWallpaper('data:image/jpeg;base64,/9j/AA=='),true);
   for(const invalid of ['',null,'https://example.com/image.jpg','data:image/svg+xml;base64,AAAA','data:image/jpeg;base64,/9j/"bad','data:image/jpeg;base64,/9j/'+'A'.repeat(2_000_001)])assert.equal(isChatWallpaper(invalid),false);
 });
+
+import {backupReplacementConfirmed} from '../src/services/backupFileExport.ts';
+test('destructive backup replacement consent is bound to the exact file and account',()=>{
+  const selected=new File(['one'],'same-name.paksap');
+  const other=new File(['two'],'same-name.paksap');
+  const owner='pk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',different='pk_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  assert.equal(selected.name,other.name);assert.equal(selected.size,other.size);
+  const consent={file:selected,ownerId:owner};
+  assert.equal(backupReplacementConfirmed(consent,selected,owner),true);
+  assert.equal(backupReplacementConfirmed(consent,other,owner),false);
+  assert.equal(backupReplacementConfirmed(consent,selected,different),false);
+  assert.equal(backupReplacementConfirmed(consent,null,owner),false);
+  assert.equal(backupReplacementConfirmed(consent,selected,undefined),false);
+  assert.equal(backupReplacementConfirmed(null,selected,owner),false);
+});
