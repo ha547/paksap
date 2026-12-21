@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../public/device-p2p.html',import.meta.url),'utf8');
 const raw=html.split('// PROTOCOL_START')[1].split('// PROTOCOL_END')[0];
-const mod=await import('data:text/javascript;base64,'+Buffer.from(raw+'\nexport {makeIdentity,signInvite,verifyInvite,iceConfig,directSdp};').toString('base64'));
+const mod=await import('data:text/javascript;base64,'+Buffer.from(raw+'\nexport {makeIdentity,signInvite,verifyInvite,iceConfig,directSdp,canAcceptRestart,summarizeMedia,mediaState};').toString('base64'));
 const A=await mod.makeIdentity(),B=await mod.makeIdentity(),C=await mod.makeIdentity();
 const now=Date.now();
 const callId=crypto.randomUUID();
@@ -45,4 +45,41 @@ test('standalone mode has no remote scripts, HTTP fetch, websocket or server API
   assert.match(html,/connect-src 'none'/);
   assert.match(html,/indexedDB\.open/);
   assert.match(html,/RTCPeerConnection/);
+});
+
+test('signed recovery rounds prevent stale or cross-call restart replay',async()=>{
+  const raw=await mod.signInvite(A,{kind:'restart-offer',round:2,mode:'video',callId,to:B.address,sdp,created:now});
+  const restart=await mod.verifyInvite(raw,B.address,A.address,now);
+  const recipient={answered:true,callId,mode:'video',role:'incoming',round:1};
+  assert.equal(mod.canAcceptRestart(restart,recipient),true);
+  assert.equal(mod.canAcceptRestart(restart,{...recipient,round:2}),false);
+  assert.equal(mod.canAcceptRestart(restart,{...recipient,callId:crypto.randomUUID()}),false);
+  const p=JSON.parse(raw);p.round=3;await assert.rejects(()=>mod.verifyInvite(JSON.stringify(p),B.address,A.address,now),/signature/);
+  const answer=await mod.signInvite(B,{kind:'restart-answer',round:2,mode:'video',callId,to:A.address,sdp,created:now});
+  const verified=await mod.verifyInvite(answer,A.address,B.address,now);
+  assert.equal(mod.canAcceptRestart(verified,{...recipient,role:'outgoing',round:2,awaitingRestart:true}),true);
+  assert.equal(mod.canAcceptRestart(verified,{...recipient,role:'outgoing',round:3,awaitingRestart:true}),false);
+  assert.equal(mod.canAcceptRestart(verified,{...recipient,role:'outgoing',round:2,awaitingRestart:false}),false);
+});
+test('quality status reflects actual inbound media data and interval packet loss',()=>{
+  const first=mod.summarizeMedia([{type:'inbound-rtp',kind:'audio',bytesReceived:100,packetsReceived:10},{type:'inbound-rtp',kind:'video',bytesReceived:1200,framesDecoded:2,packetsReceived:20}],null);
+  assert.equal(first.audio,true);assert.equal(first.video,true);assert.equal(first.frames,true);
+  const next=mod.summarizeMedia([{type:'inbound-rtp',kind:'audio',bytesReceived:200,packetsReceived:18,packetsLost:2},{type:'inbound-rtp',kind:'video',bytesReceived:1200,framesDecoded:2,packetsReceived:20}],first.sums);
+  assert.equal(next.audio,true);assert.equal(next.video,false);assert.equal(next.frames,false);assert.equal(next.loss,20);
+});
+test('older browser ICE state is supported without claiming modern DTLS media prematurely',()=>{
+  assert.equal(mod.mediaState({iceConnectionState:'completed'}),'connected');
+  assert.equal(mod.mediaState({connectionState:'connecting',iceConnectionState:'completed'}),'connecting');
+  assert.equal(mod.mediaState({connectionState:'connected',iceConnectionState:'failed'}),'failed');
+});
+test('concurrent independent invitations remain isolated across 128 device pairs',async()=>{
+  await Promise.all(Array.from({length:128},async()=>{
+    const [a,b]=await Promise.all([mod.makeIdentity(),mod.makeIdentity()]);
+    const id=crypto.randomUUID();
+    const raw=await mod.signInvite(a,{kind:'offer',mode:'audio',callId:id,to:b.address,sdp});
+    const verified=await mod.verifyInvite(raw,b.address,a.address);
+    assert.equal(verified.callId,id);assert.equal(verified.to,b.address);
+    const answer=await mod.signInvite(b,{kind:'answer',mode:'audio',callId:id,to:a.address,sdp});
+    assert.equal((await mod.verifyInvite(answer,a.address,b.address)).from,b.address);
+  }));
 });

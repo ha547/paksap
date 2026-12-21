@@ -21,7 +21,7 @@
 <section class="panel"><h2>1. Exchange device addresses</h2><p class="note">Share your address with your contact using a trusted method, and enter the address they give you. This verifies their device without an account or directory server.</p><label class="field" for="my-address">Your device address</label><div class="row"><input class="grow" id="my-address" readonly aria-label="Your device address"><button id="copy-address" disabled>Copy</button></div><label class="field" for="peer-address">Contact's verified address</label><input id="peer-address" placeholder="64-character device address" maxlength="80" autocomplete="off" spellcheck="false" list="saved-contacts"><datalist id="saved-contacts"></datalist><div class="row"><input class="grow" id="contact-name" placeholder="Contact name (optional)" maxlength="60" autocomplete="off"><button id="save-contact" disabled>Save contact</button></div><p class="note" id="identity-info"></p></section>
 <section class="panel"><h2>2. Create or accept an invitation</h2><label class="field" for="mode">Call type</label><select id="mode"><option value="video">Video and audio</option><option value="audio">Audio only</option></select><label class="row" style="margin:14px 0"><input id="lan" type="checkbox"><span>No public STUN discovery (local/reachable networks only)</span></label><p class="note">By default, STUN is used only to discover reachable addresses; it does not carry media. Direct calls may fail on restrictive networks because TURN is disabled.</p><button class="primary" id="create" disabled>Create call invitation</button><label class="field" for="received">Paste a received invitation or answer</label><textarea id="received" spellcheck="false" placeholder="Paste the signed text your contact sent"></textarea><button id="apply" disabled>Accept invitation / apply answer</button></section>
 <section class="panel"><h2>3. Exchange the signed response</h2><p class="note">Copy the invitation to your contact. If you receive an invitation, paste it above, then copy your generated answer back. Each invitation expires after 15 minutes. Never publish invitation text publicly: it contains connection addresses.</p><label class="field" for="outgoing">Invitation or answer to share</label><textarea id="outgoing" readonly placeholder="Your signed invitation or answer appears here"></textarea><button id="copy-invite" disabled>Copy signed text</button></section>
-<section class="panel"><h2>Direct call</h2><div class="video"><figure><video id="remote" autoplay playsinline></video><figcaption>Contact</figcaption></figure><figure><video id="local" autoplay muted playsinline></video><figcaption>You</figcaption></figure></div><div class="row"><button id="mic" disabled>Mute mic</button><button id="camera" disabled>Pause camera</button><button id="play" disabled>Enable audio</button><button id="hangup" disabled>End call</button></div><p class="note" id="route">No active media connection.</p></section>
+<section class="panel"><h2>Direct call</h2><div class="video"><figure><video id="remote" autoplay playsinline></video><figcaption>Contact</figcaption></figure><figure><video id="local" autoplay muted playsinline></video><figcaption>You</figcaption></figure></div><div class="row"><button id="mic" disabled>Mute mic</button><button id="camera" disabled>Pause camera</button><button id="play" disabled>Enable audio</button><button id="reconnect" disabled>Reconnect</button><button id="hangup" disabled>End call</button></div><p class="note" id="route">No active media connection.</p><p class="note" id="quality" aria-live="off">Media not yet verified.</p><label class="field" for="quality-mode">Video quality</label><select id="quality-mode"><option value="auto">Automatic • adaptive</option><option value="hd">HD • up to 720p</option><option value="low">Low bandwidth • up to 360p</option></select></section>
 <section class="panel wide"><h2>Direct messages</h2><div class="log" id="log" role="log" aria-live="polite"></div><div class="row" style="margin-top:10px"><input class="grow" id="message" placeholder="Write a message" maxlength="8000" disabled><button class="primary" id="send" disabled>Send</button></div><p class="note">Messages stay in this session. This mode has no server inbox, global search, group calls, or background incoming-call notifications.</p></section>
 </div>
 </main>
@@ -38,23 +38,52 @@ const cleanAddress=s=>String(s??'').trim().toLowerCase().replace(/[\s-]/g,'');
 const validAddress=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
 const fingerprint=async publicKey=>toHex(await crypto.subtle.digest('SHA-256',fromB64(publicKey)));
 const iceConfig=lan=>({iceServers:lan?[]:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}],iceTransportPolicy:'all'});
-const canonical=p=>JSON.stringify([PROTOCOL,p.kind,p.callId,p.created,p.expires,p.mode,p.from,p.to,p.publicKey,p.sdp]);
+const isRestart=kind=>kind==='restart-offer'||kind==='restart-answer';
+const validKind=kind=>['offer','answer','restart-offer','restart-answer'].includes(kind);
+const validRound=(kind,round)=>isRestart(kind)?Number.isSafeInteger(round)&&round>0:round===undefined;
+const canonical=p=>JSON.stringify([PROTOCOL,p.kind,p.callId,p.created,p.expires,p.mode,p.from,p.to,p.publicKey,p.sdp,...(isRestart(p.kind)?[p.round]:[])]);
+// Each recovery round is signed and unique within the active session.
+function canAcceptRestart(packet,session){
+ return !!session&&session.answered&&packet.callId===session.callId&&packet.mode===session.mode&&
+  ((packet.kind==='restart-offer'&&session.role==='incoming'&&packet.round>session.round)||
+   (packet.kind==='restart-answer'&&session.role==='outgoing'&&session.awaitingRestart&&packet.round===session.round));
+}
+function mediaState(pc){
+ const ice=pc.iceConnectionState,overall=pc.connectionState;
+ if(ice==='closed'||overall==='closed')return 'closed';
+ if(ice==='failed'||overall==='failed')return 'failed';
+ if(ice==='disconnected'||overall==='disconnected')return 'disconnected';
+ if(overall)return overall;
+ return ice==='completed'||ice==='connected'?'connected':ice==='checking'?'connecting':'new';
+}
+function summarizeMedia(stats,previous){
+ const sums={audio:0,video:0,frames:0,packets:0,lost:0};
+ for(const r of stats){
+  if(r.type!=='inbound-rtp'||r.isRemote)continue;
+  const kind=r.kind||r.mediaType;
+  if(kind==='audio'||kind==='video')sums[kind]+=Math.max(0,Number(r.bytesReceived)||0);
+  if(kind==='video')sums.frames+=Math.max(0,Number(r.framesDecoded)||0);
+  sums.packets+=Math.max(0,Number(r.packetsReceived)||0);sums.lost+=Math.max(0,Number(r.packetsLost)||0);
+ }
+ const packetDelta=Math.max(0,sums.packets-(previous?.packets||0)),lostDelta=Math.max(0,sums.lost-(previous?.lost||0));
+ return {sums,audio:sums.audio>(previous?.audio||0),video:sums.video>(previous?.video||0),frames:sums.frames>(previous?.frames||0),loss:packetDelta+lostDelta?Math.round(lostDelta/(packetDelta+lostDelta)*100):null};
+}
 async function makeIdentity(){
  const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);
  const publicKey=toB64(await crypto.subtle.exportKey('spki',pair.publicKey));
  return {privateKey:pair.privateKey,publicKey,address:await fingerprint(publicKey)};
 }
 function directSdp(sdp){return typeof sdp==='string'&&sdp.length>0&&sdp.length<60000&&sdp.startsWith('v=0')&&!/^a=candidate:.*\btyp relay\b/im.test(sdp)}
-async function signInvite(identity,{kind,callId,mode,to,sdp,created=Date.now()}){
- if(!validAddress(to)||to===identity.address||!directSdp(sdp)||!['offer','answer'].includes(kind)||!['audio','video'].includes(mode)||!/^[0-9a-f-]{36}$/.test(callId))throw Error('Invalid invitation data.');
- const packet={protocol:PROTOCOL,kind,callId,created,expires:created+TTL,mode,from:identity.address,to,publicKey:identity.publicKey,sdp};
+async function signInvite(identity,{kind,callId,mode,to,sdp,round,created=Date.now()}){
+ if(!validAddress(to)||to===identity.address||!directSdp(sdp)||!validKind(kind)||!validRound(kind,round)||!['audio','video'].includes(mode)||!/^[0-9a-f-]{36}$/.test(callId))throw Error('Invalid invitation data.');
+ const packet={protocol:PROTOCOL,kind,callId,created,expires:created+TTL,mode,from:identity.address,to,publicKey:identity.publicKey,sdp,...(isRestart(kind)?{round}:{})};
  const signature=toB64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},identity.privateKey,encoder.encode(canonical(packet))));
  return JSON.stringify({...packet,signature});
 }
 async function verifyInvite(raw,recipient,expectedPeer,now=Date.now()){
  if(typeof raw!=='string'||raw.length>MAX_INVITE)throw Error('Invitation is too large.');
  let p;try{p=JSON.parse(raw)}catch{throw Error('Invalid invitation text.')}
- if(!p||p.protocol!==PROTOCOL||!['offer','answer'].includes(p.kind)||!['audio','video'].includes(p.mode)||typeof p.callId!=='string'||!/^[0-9a-f-]{36}$/.test(p.callId)||!validAddress(p.from)||!validAddress(p.to)||p.from===p.to||p.to!==recipient||p.from!==expectedPeer||!Number.isSafeInteger(p.created)||p.created>now+120000||p.expires!==p.created+TTL||p.expires<=now||!directSdp(p.sdp)||typeof p.publicKey!=='string'||!/^[A-Za-z0-9_-]{80,200}$/.test(p.publicKey)||typeof p.signature!=='string'||!/^[A-Za-z0-9_-]{80,100}$/.test(p.signature))throw Error('Invitation is expired, malformed, or not addressed to this device and contact.');
+ if(!p||p.protocol!==PROTOCOL||!validKind(p.kind)||!validRound(p.kind,p.round)||!['audio','video'].includes(p.mode)||typeof p.callId!=='string'||!/^[0-9a-f-]{36}$/.test(p.callId)||!validAddress(p.from)||!validAddress(p.to)||p.from===p.to||p.to!==recipient||p.from!==expectedPeer||!Number.isSafeInteger(p.created)||p.created>now+120000||p.expires!==p.created+TTL||p.expires<=now||!directSdp(p.sdp)||typeof p.publicKey!=='string'||!/^[A-Za-z0-9_-]{80,200}$/.test(p.publicKey)||typeof p.signature!=='string'||!/^[A-Za-z0-9_-]{80,100}$/.test(p.signature))throw Error('Invitation is expired, malformed, or not addressed to this device and contact.');
  if(await fingerprint(p.publicKey)!==p.from)throw Error('Device address does not match its public identity.');
  const key=await crypto.subtle.importKey('spki',fromB64(p.publicKey),{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
  if(!await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,fromB64(p.signature),encoder.encode(canonical(p))))throw Error('Invitation signature is invalid.');
@@ -70,65 +99,137 @@ const openDB=()=>new Promise((resolve,reject)=>{const r=indexedDB.open(PROTOCOL,
 const get=key=>new Promise((resolve,reject)=>{const r=db.transaction('local').objectStore('local').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
 const put=(key,value)=>new Promise((resolve,reject)=>{const t=db.transaction('local','readwrite');t.objectStore('local').put(value,key);t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)});
 const peer=()=>{const s=cleanAddress(el('peer-address').value);if(!validAddress(s)||s===identity?.address)throw Error('Enter the contact’s verified 64-character address.');return s};
-function update(){const connected=active?.channel?.readyState==='open';el('create').disabled=!identity||busy||!!active;el('apply').disabled=!identity||busy||(active&&active.role==='incoming')||active?.answered===true;el('hangup').disabled=!active;el('mic').disabled=!active?.local;el('camera').disabled=!active?.local?.getVideoTracks().length;el('play').disabled=!active;el('send').disabled=!connected;el('message').disabled=!connected;el('copy-invite').disabled=!el('outgoing').value;el('copy-address').disabled=!identity;el('save-contact').disabled=!identity||busy;el('peer-address').disabled=!!active;el('mode').disabled=!!active;el('lan').disabled=!!active}
+function update(){const connected=active?.channel?.readyState==='open';el('create').disabled=!identity||busy||!!active;el('apply').disabled=!identity||busy||active?.recovering===true||!!(active&&!active.answered&&active.role==='incoming');el('hangup').disabled=!active;el('mic').disabled=!active?.local;el('camera').disabled=!active?.local?.getVideoTracks().length;el('play').disabled=!active;el('reconnect').disabled=!active?.answered||busy||active?.recovering===true;el('send').disabled=!connected;el('message').disabled=!connected;el('copy-invite').disabled=!el('outgoing').value;el('copy-address').disabled=!identity;el('save-contact').disabled=!identity||busy;el('peer-address').disabled=!!active;el('mode').disabled=!!active;el('lan').disabled=!!active}
 function redrawContacts(){const list=el('saved-contacts');list.replaceChildren();for(const c of contacts){const o=document.createElement('option');o.value=c.address;o.label=c.name||c.address.slice(0,12);list.append(o)}}
 async function copy(id){const v=el(id);try{await navigator.clipboard.writeText(v.value);status('Copied. Share privately with your contact.')}catch{v.focus();v.select();status('Text selected. Press Copy or Ctrl+C.');}}
 function stop(notify=true,message='Call ended.'){
  const c=active;active=null;
- if(c){clearTimeout(c.timer);if(notify&&c.channel?.readyState==='open'){try{c.channel.send(JSON.stringify({type:'hangup'}))}catch{}}
+ if(c){clearTimeout(c.timer);clearInterval(c.statsTimer);clearTimeout(c.recoveryTimer);if(notify&&c.channel?.readyState==='open'){try{c.channel.send(JSON.stringify({type:'hangup'}))}catch{}}
  c.local?.getTracks().forEach(t=>t.stop());
  const close=()=>{try{c.channel?.close();c.pc.close()}catch{}};
  if(notify)setTimeout(close,250);else close();}
- el('remote').srcObject=null;el('local').srcObject=null;el('outgoing').value='';el('received').value='';el('log').replaceChildren();el('route').textContent='No active media connection.';el('mic').textContent='Mute mic';el('camera').textContent='Pause camera';status(message);update();
+ el('remote').srcObject=null;el('local').srcObject=null;el('outgoing').value='';el('received').value='';el('log').replaceChildren();el('route').textContent='No active media connection.';el('quality').textContent='Media not yet verified.';el('mic').textContent='Mute mic';el('camera').textContent='Pause camera';status(message);update();
 }
 function attach(c,channel){
  if(active!==c||c.channel||channel.label!=='paksap-direct-v1'){channel.close();return;}
- c.channel=channel;channel.onopen=()=>{if(active===c){status('Direct peer connection established.');update();}};
+ c.channel=channel;channel.onopen=()=>{if(active===c){status('Direct data channel established. Checking media…');update();}};
  channel.onclose=()=>{if(active===c)update()};
- channel.onmessage=e=>{if(active!==c||typeof e.data!=='string'||e.data.length>20000)return;
+ channel.onmessage=e=>{if(active!==c||typeof e.data!=='string'||e.data.length>MAX_INVITE+100)return;
   let p;try{p=JSON.parse(e.data)}catch{return}
   if(p?.type==='hangup'){stop(false,'Your contact ended the call.');return}
+  if(p?.type==='restart'&&typeof p.invite==='string'&&p.invite.length<=MAX_INVITE){void processRecovery(c,p.invite).catch(()=>{if(active===c)status('Automatic recovery could not finish; exchange a new signed recovery invitation.');});return;}
+  if(p?.type==='restart-request'&&c.role==='outgoing'&&c.answered){void startRecovery(c).catch(()=>{if(active===c)status('Automatic recovery unavailable. Use Reconnect.');});return;}
   if(p?.type==='message'&&typeof p.text==='string'&&p.text.length<=8000)say(false,p.text);
  };
  update();
+}
+async function applyVideoQuality(c){
+ const mode=el('quality-mode').value;
+ const limits=mode==='low'?{width:640,height:360,frameRate:20,maxBitrate:350000}:mode==='hd'?{width:1280,height:720,frameRate:30,maxBitrate:2500000}:null;
+ for(const sender of c.pc.getSenders()){
+  if(sender.track?.kind!=='video')continue;
+  try{
+   await sender.track.applyConstraints(limits?{width:{ideal:limits.width,max:limits.width},height:{ideal:limits.height,max:limits.height},frameRate:{ideal:limits.frameRate,max:limits.frameRate}}:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}});
+   const params=sender.getParameters();
+   if(params.encodings?.length){for(const e of params.encodings){if(limits)e.maxBitrate=limits.maxBitrate;else delete e.maxBitrate;}await sender.setParameters(params);}
+  }catch{/* Browser-native congestion control remains active. */}
+ }
 }
 async function inspectRoute(c){
  try{const reports=await c.pc.getStats();if(active!==c)return;const all=[...reports.values()];const transport=all.find(r=>r.type==='transport'&&r.selectedCandidatePairId);const pair=transport?reports.get(transport.selectedCandidatePairId):all.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');if(!pair)return;const l=reports.get(pair.localCandidateId),r=reports.get(pair.remoteCandidateId);
  if(l?.candidateType==='relay'||r?.candidateType==='relay'){stop(false,'Unexpected relay path rejected.');return;}
  el('route').textContent='Direct media path: '+(l?.candidateType||'peer')+' ↔ '+(r?.candidateType||'peer')+' ('+(l?.protocol||'network')+').';
+ const q=summarizeMedia(all,c.lastMedia);c.lastMedia=q.sums;
+ const latency=Number.isFinite(pair.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000)+' ms RTT':'latency unavailable';
+ el('quality').textContent=(q.audio?'Receiving audio data':'Audio data not current')+(c.mode==='video'?' · '+(q.frames?'Receiving decoded video frames':q.video?'Receiving video data':'Video data not current'):'')+' · '+latency+(q.loss===null?'':' · '+q.loss+'% interval packet loss');
  }catch{}
 }
 async function newCall(role,callId,mode,other){
  if(!navigator.mediaDevices?.getUserMedia||!globalThis.RTCPeerConnection)throw Error('This browser does not support camera/microphone access here. Use HTTPS or a supported local app.');
  const pc=new RTCPeerConnection(iceConfig(el('lan').checked));
- const c={pc,role,callId,mode,other,local:null,channel:null,answered:false,timer:null};active=c;update();
- try{c.local=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:mode==='video'});
- if(active!==c){c.local.getTracks().forEach(t=>t.stop());throw Error('Call cancelled.')}
- }catch(e){if(active===c)stop(false,'Camera or microphone is unavailable. Check browser permissions.');throw e;}
+ const c={pc,role,callId,mode,other,local:null,channel:null,answered:false,timer:null,statsTimer:null,recoveryTimer:null,round:0,awaitingRestart:false,recovering:false,lastRecovery:0,lastMedia:null};active=c;update();
+ try{
+  try{c.local=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:mode==='video'?{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}:false});}
+  catch(e){if(mode!=='video')throw e; if(active!==c)throw Error('Call cancelled.');c.local=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});status('Camera unavailable. Continuing with audio and receiving remote video where available.');}
+  if(active!==c){c.local.getTracks().forEach(t=>t.stop());throw Error('Call cancelled.')}
+ }catch(e){if(active===c)stop(false,'Microphone is unavailable. Check browser permissions.');throw e;}
  c.local.getTracks().forEach(track=>pc.addTrack(track,c.local));
- el('local').srcObject=c.local;
+ if(role==='outgoing'&&mode==='video'&&!c.local.getVideoTracks().length)pc.addTransceiver('video',{direction:'recvonly'});
+ el('local').srcObject=c.local;el('local').parentElement.querySelector('figcaption').textContent=c.local.getVideoTracks().length?'You':'You (audio only)';
  const remote=new MediaStream();el('remote').srcObject=remote;
  pc.ontrack=e=>{if(active!==c)return;if(!remote.getTracks().some(t=>t.id===e.track.id))remote.addTrack(e.track);el('remote').play().catch(()=>{});};
- pc.onconnectionstatechange=()=>{
+ const connectionChanged=()=>{
  if(active!==c)return;
- if(pc.connectionState==='connected'){clearTimeout(c.timer);status('Connected directly to your verified contact.');void inspectRoute(c);}
- else if(pc.connectionState==='failed'){stop(false,'Direct connection failed. Try another network; no media relay is used.');}
- else if(pc.connectionState==='disconnected')status('Connection interrupted. Try another network if it does not recover.');
- else if(pc.connectionState==='connecting')status('Connecting directly…');
+ const state=mediaState(pc);
+ if(state==='connected'){clearTimeout(c.timer);clearTimeout(c.recoveryTimer);status('Connected directly to your verified contact.');void inspectRoute(c);void applyVideoQuality(c);}
+ else if(state==='failed'||state==='disconnected'){
+  el('quality').textContent='Media connection interrupted.';
+  status('Direct media interrupted. Trying to recover; use Reconnect if needed.');
+  if(c.answered){deadline(c,120000);clearTimeout(c.recoveryTimer);c.recoveryTimer=setTimeout(()=>{if(active===c&&mediaState(pc)!=='connected'&&c.channel?.readyState==='open'&&!c.awaitingRestart){if(c.role==='outgoing')void startRecovery(c).catch(()=>{});else try{c.channel.send(JSON.stringify({type:'restart-request'}))}catch{}}},2500);}
+  else deadline(c,45000);
+ }
+ else if(state==='connecting')status('Connecting directly…');
  };
+ pc.onconnectionstatechange=connectionChanged;pc.oniceconnectionstatechange=connectionChanged;
  pc.ondatachannel=e=>attach(c,e.channel);
  if(role==='outgoing')attach(c,pc.createDataChannel('paksap-direct-v1',{ordered:true}));
+ c.statsTimer=setInterval(()=>{if(active===c&&mediaState(pc)==='connected')void inspectRoute(c)},3000);
  update();return c;
 }
 function gather(pc,ms=12000){if(pc.iceGatheringState==='complete')return Promise.resolve();return new Promise(resolve=>{let t;const end=()=>{clearTimeout(t);pc.removeEventListener('icegatheringstatechange',change);resolve()};const change=()=>{if(pc.iceGatheringState==='complete')end()};t=setTimeout(end,ms);pc.addEventListener('icegatheringstatechange',change);change()})}
-function deadline(c,ms){clearTimeout(c.timer);c.timer=setTimeout(()=>{if(active===c&&c.pc.connectionState!=='connected')stop(false,'Connection did not complete. Exchange a new invitation or try another network.');},ms)}
+function sendRecovery(c,raw){
+ el('outgoing').value=raw;
+ if(c.channel?.readyState==='open'&&c.channel.bufferedAmount<262144){
+  try{c.channel.send(JSON.stringify({type:'restart',invite:raw}));return true;}catch{}
+ }
+ return false;
+}
+async function startRecovery(c){
+ if(active!==c||!c.answered||c.role!=='outgoing'||c.recovering||Date.now()-c.lastRecovery<5000)return;
+ c.lastRecovery=Date.now();c.recovering=true;update();try{
+  if(c.pc.signalingState==='have-local-offer')await c.pc.setLocalDescription({type:'rollback'});
+  if(active!==c||c.pc.signalingState!=='stable')return;
+  c.round++;c.awaitingRestart=true;
+  status('Gathering new direct network addresses…');
+  await c.pc.setLocalDescription(await c.pc.createOffer({iceRestart:true}));await gather(c.pc,8000);
+  if(active!==c)return;
+  const raw=await signInvite(identity,{kind:'restart-offer',round:c.round,callId:c.callId,mode:c.mode,to:c.other,sdp:c.pc.localDescription.sdp});
+  if(active!==c)return;
+  status(sendRecovery(c,raw)?'Recovery invitation sent directly.':'Copy this signed recovery invitation to your contact.');
+  deadline(c,TTL);
+ }finally{if(active===c){c.recovering=false;update();}}
+}
+async function processRecovery(c,raw){
+ if(active!==c||!c.answered||c.recovering)return;
+ const p=await verifyInvite(raw,identity.address,c.other);
+ if(active!==c||c.recovering||!canAcceptRestart(p,c))throw Error('Recovery invitation is stale or belongs to another call.');
+ c.recovering=true;update();
+ try{
+  if(p.kind==='restart-answer'){
+   if(c.pc.signalingState!=='have-local-offer')throw Error('No recovery invitation is pending.');
+   await c.pc.setRemoteDescription({type:'answer',sdp:p.sdp});
+   if(active!==c)return;c.awaitingRestart=false;deadline(c,45000);status('Reconnecting directly…');
+  }else{
+   if(c.pc.signalingState!=='stable')throw Error('A negotiation is already underway.');
+   await c.pc.setRemoteDescription({type:'offer',sdp:p.sdp});if(active!==c)return;c.round=p.round;
+   await c.pc.setLocalDescription(await c.pc.createAnswer());await gather(c.pc,8000);
+   if(active!==c)return;
+   const answer=await signInvite(identity,{kind:'restart-answer',round:p.round,callId:c.callId,mode:c.mode,to:c.other,sdp:c.pc.localDescription.sdp});
+   if(active!==c)return;
+   status(sendRecovery(c,answer)?'Recovery answer sent directly.':'Copy the signed recovery answer back to the caller.');
+   deadline(c,TTL);
+  }
+ }finally{if(active===c){c.recovering=false;update();}}
+}
+function deadline(c,ms){clearTimeout(c.timer);c.timer=setTimeout(()=>{if(active===c&&mediaState(c.pc)!=='connected')stop(false,'Connection did not complete. Exchange a new invitation or try another network.');},ms)}
 async function task(fn){if(busy||!identity)return;busy=true;update();try{await fn()}catch(e){if(active&&active.pc.signalingState==='closed')stop(false);status(e instanceof Error?e.message:String(e));}finally{busy=false;update()}}
 el('create').onclick=()=>task(async()=>{
  const other=peer(),mode=el('mode').value,c=await newCall('outgoing',crypto.randomUUID(),mode,other);
  try{status('Discovering direct network candidates…');await c.pc.setLocalDescription(await c.pc.createOffer());await gather(c.pc);if(active!==c)return;const invitation=await signInvite(identity,{kind:'offer',callId:c.callId,mode,to:other,sdp:c.pc.localDescription.sdp});if(active!==c)return;el('outgoing').value=invitation;deadline(c,TTL);status('Invitation ready. Send it privately to your contact, then paste their signed answer.');}catch(e){if(active===c)stop(false);throw e}
 });
 el('apply').onclick=()=>task(async()=>{
- const other=active?.other||peer(),p=await verifyInvite(el('received').value.trim(),identity.address,other);
+ const raw=el('received').value.trim(),other=active?.other||peer(),p=await verifyInvite(raw,identity.address,other);
+ if(isRestart(p.kind)){if(!active)throw Error('There is no matching active call.');await processRecovery(active,raw);return;}
  if(p.kind==='answer'){
   const c=active;if(!c||c.role!=='outgoing'||c.callId!==p.callId||c.mode!==p.mode||c.answered)throw Error('This answer does not match your active invitation.');
   try{await c.pc.setRemoteDescription({type:'answer',sdp:p.sdp});c.answered=true;deadline(c,45000);status('Connecting to your verified contact…');}catch(e){if(active===c)stop(false);throw e}return;
@@ -138,8 +239,10 @@ el('apply').onclick=()=>task(async()=>{
  const c=await newCall('incoming',p.callId,p.mode,p.from);
  try{await c.pc.setRemoteDescription({type:'offer',sdp:p.sdp});await c.pc.setLocalDescription(await c.pc.createAnswer());status('Discovering direct network candidates…');await gather(c.pc);if(active!==c)return;
  const answer=await signInvite(identity,{kind:'answer',callId:p.callId,mode:p.mode,to:p.from,sdp:c.pc.localDescription.sdp});if(active!==c)return;
- consumed.set(p.callId,p.expires);for(const [id,expiry] of consumed)if(expiry<=Date.now())consumed.delete(id);if(db)await put('consumed',[...consumed].slice(-2000));if(active!==c)return;el('outgoing').value=answer;deadline(c,TTL);status('Signed answer ready. Send it privately to your contact.');}catch(e){if(active===c)stop(false);throw e}
+ consumed.set(p.callId,p.expires);for(const [id,expiry] of consumed)if(expiry<=Date.now())consumed.delete(id);if(db)await put('consumed',[...consumed].slice(-2000));if(active!==c)return;el('outgoing').value=answer;c.answered=true;deadline(c,TTL);status('Signed answer ready. Send it privately to your contact.');}catch(e){if(active===c)stop(false);throw e}
 });
+el('reconnect').onclick=()=>task(async()=>{const c=active;if(!c?.answered)return;if(c.role==='outgoing')await startRecovery(c);else if(c.channel?.readyState==='open'){c.channel.send(JSON.stringify({type:'restart-request'}));status('Requested direct recovery from the caller.');}else status('Ask the caller to press Reconnect and send their new signed invitation.');});
+el('quality-mode').onchange=()=>{if(active)void applyVideoQuality(active);};
 el('copy-invite').onclick=()=>copy('outgoing');el('copy-address').onclick=()=>copy('my-address');el('hangup').onclick=()=>stop();el('play').onclick=()=>el('remote').play().catch(()=>status('Tap the remote video to enable audio.'));
 el('mic').onclick=()=>{const tracks=active?.local?.getAudioTracks()||[];const enabled=!tracks[0]?.enabled;tracks.forEach(t=>t.enabled=enabled);el('mic').textContent=enabled?'Mute mic':'Unmute mic'};
 el('camera').onclick=()=>{const tracks=active?.local?.getVideoTracks()||[];const enabled=!tracks[0]?.enabled;tracks.forEach(t=>t.enabled=enabled);el('camera').textContent=enabled?'Pause camera':'Resume camera'};
