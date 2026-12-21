@@ -22,7 +22,7 @@
 <section class="panel"><h2>2. Create or accept an invitation</h2><label class="field" for="mode">Call type</label><select id="mode"><option value="video">Video and audio</option><option value="audio">Audio only</option></select><label class="row" style="margin:14px 0"><input id="lan" type="checkbox"><span>No public STUN discovery (local/reachable networks only)</span></label><p class="note">By default, STUN is used only to discover reachable addresses; it does not carry media. Direct calls may fail on restrictive networks because TURN is disabled.</p><button class="primary" id="create" disabled>Create call invitation</button><label class="field" for="received">Paste a received invitation or answer</label><textarea id="received" spellcheck="false" placeholder="Paste the signed text your contact sent"></textarea><button id="apply" disabled>Accept invitation / apply answer</button></section>
 <section class="panel"><h2>3. Exchange the signed response</h2><p class="note">Copy the invitation to your contact. If you receive an invitation, paste it above, then copy your generated answer back. Each invitation expires after 15 minutes. Never publish invitation text publicly: it contains connection addresses.</p><label class="field" for="outgoing">Invitation or answer to share</label><textarea id="outgoing" readonly placeholder="Your signed invitation or answer appears here"></textarea><button id="copy-invite" disabled>Copy signed text</button></section>
 <section class="panel"><h2>Direct call</h2><div class="video"><figure><video id="remote" autoplay playsinline></video><figcaption>Contact</figcaption></figure><figure><video id="local" autoplay muted playsinline></video><figcaption>You</figcaption></figure></div><div class="row"><button id="mic" disabled>Mute mic</button><button id="camera" disabled>Pause camera</button><button id="play" disabled>Enable audio</button><button id="reconnect" disabled>Reconnect</button><button id="hangup" disabled>End call</button></div><p class="note" id="route">No active media connection.</p><p class="note" id="quality" aria-live="off">Media not yet verified.</p><label class="field" for="quality-mode">Video quality</label><select id="quality-mode"><option value="auto">Automatic • adaptive</option><option value="hd">HD • up to 720p</option><option value="low">Low bandwidth • up to 360p</option></select></section>
-<section class="panel wide"><h2>Direct messages</h2><div class="log" id="log" role="log" aria-live="polite"></div><div class="row" style="margin-top:10px"><input class="grow" id="message" placeholder="Write a message" maxlength="8000" disabled><button class="primary" id="send" disabled>Send</button></div><p class="note">Messages stay in this session. This mode has no server inbox, global search, group calls, or background incoming-call notifications.</p></section>
+<section class="panel wide"><h2>Device connection self-test</h2><p class="note">Test encrypted audio, video and text packet flow locally with synthetic media. No camera, microphone, external server or relay is contacted. This checks your browser, not the route to a distant contact.</p><button id="self-test" disabled>Run direct media self-test</button><p id="self-result" role="status" class="note">Not tested yet.</p></section><section class="panel wide"><h2>Direct messages</h2><div class="log" id="log" role="log" aria-live="polite"></div><div class="row" style="margin-top:10px"><input class="grow" id="message" placeholder="Write a message" maxlength="8000" disabled><button class="primary" id="send" disabled>Send</button></div><p class="note">Messages stay in this session. This mode has no server inbox, global search, group calls, or background incoming-call notifications.</p></section>
 </div>
 </main>
 <script type="module">
@@ -99,7 +99,7 @@ const openDB=()=>new Promise((resolve,reject)=>{const r=indexedDB.open(PROTOCOL,
 const get=key=>new Promise((resolve,reject)=>{const r=db.transaction('local').objectStore('local').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
 const put=(key,value)=>new Promise((resolve,reject)=>{const t=db.transaction('local','readwrite');t.objectStore('local').put(value,key);t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error)});
 const peer=()=>{const s=cleanAddress(el('peer-address').value);if(!validAddress(s)||s===identity?.address)throw Error('Enter the contact’s verified 64-character address.');return s};
-function update(){const connected=active?.channel?.readyState==='open';el('create').disabled=!identity||busy||!!active;el('apply').disabled=!identity||busy||active?.recovering===true||!!(active&&!active.answered&&active.role==='incoming');el('hangup').disabled=!active;el('mic').disabled=!active?.local;el('camera').disabled=!active?.local?.getVideoTracks().length;el('play').disabled=!active;el('reconnect').disabled=!active?.answered||busy||active?.recovering===true;el('send').disabled=!connected;el('message').disabled=!connected;el('copy-invite').disabled=!el('outgoing').value;el('copy-address').disabled=!identity;el('save-contact').disabled=!identity||busy;el('peer-address').disabled=!!active;el('mode').disabled=!!active;el('lan').disabled=!!active}
+function update(){const connected=active?.channel?.readyState==='open';el('create').disabled=!identity||busy||!!active;el('apply').disabled=!identity||busy||active?.recovering===true||!!(active&&!active.answered&&active.role==='incoming');el('hangup').disabled=!active;el('mic').disabled=!active?.local;el('camera').disabled=!active?.local?.getVideoTracks().length;el('play').disabled=!active;el('reconnect').disabled=!active?.answered||busy||active?.recovering===true;el('self-test').disabled=!identity||busy||!!active;el('send').disabled=!connected;el('message').disabled=!connected;el('copy-invite').disabled=!el('outgoing').value;el('copy-address').disabled=!identity;el('save-contact').disabled=!identity||busy;el('peer-address').disabled=!!active;el('mode').disabled=!!active;el('lan').disabled=!!active}
 function redrawContacts(){const list=el('saved-contacts');list.replaceChildren();for(const c of contacts){const o=document.createElement('option');o.value=c.address;o.label=c.name||c.address.slice(0,12);list.append(o)}}
 async function copy(id){const v=el(id);try{await navigator.clipboard.writeText(v.value);status('Copied. Share privately with your contact.')}catch{v.focus();v.select();status('Text selected. Press Copy or Ctrl+C.');}}
 function stop(notify=true,message='Call ended.'){
@@ -241,6 +241,68 @@ el('apply').onclick=()=>task(async()=>{
  const answer=await signInvite(identity,{kind:'answer',callId:p.callId,mode:p.mode,to:p.from,sdp:c.pc.localDescription.sdp});if(active!==c)return;
  consumed.set(p.callId,p.expires);for(const [id,expiry] of consumed)if(expiry<=Date.now())consumed.delete(id);if(db)await put('consumed',[...consumed].slice(-2000));if(active!==c)return;el('outgoing').value=answer;c.answered=true;deadline(c,TTL);status('Signed answer ready. Send it privately to your contact.');}catch(e){if(active===c)stop(false);throw e}
 });
+async function localMediaSelfTest(){
+ const result=el('self-result');result.textContent='Testing signed invitations and local direct media…';
+ let a,b,ctx,timer,channelA,channelB,media=[];
+ const tracks=[],nodes=[],videos=[],canvases=[];
+ try{
+  const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;
+  if(!Audio||!globalThis.RTCPeerConnection)throw Error('WebRTC or Web Audio is unavailable in this browser.');
+  ctx=new Audio();await ctx.resume();
+  const makeStream=(tone,color)=>{
+   const osc=ctx.createOscillator(),gain=ctx.createGain(),dest=ctx.createMediaStreamDestination();
+   osc.frequency.value=tone;gain.gain.value=0.02;osc.connect(gain);gain.connect(dest);osc.start();nodes.push(osc,gain);
+   const canvas=document.createElement('canvas');canvas.width=160;canvas.height=120;
+   const draw=canvas.getContext('2d');if(!draw||!canvas.captureStream)throw Error('Canvas capture is unavailable.');
+   canvases.push({draw,color});
+   draw.fillStyle=color;draw.fillRect(0,0,160,120);
+   const stream=new MediaStream([...dest.stream.getAudioTracks(),...canvas.captureStream(12).getVideoTracks()]);
+   tracks.push(...stream.getTracks());return stream;
+  };
+  const first=makeStream(440,'#244ac3'),second=makeStream(550,'#82aaff');
+  let frame=0;timer=setInterval(()=>{for(const c of canvases){c.draw.fillStyle=c.color;c.draw.fillRect(0,0,160,120);c.draw.fillStyle='#ffffff';c.draw.fillRect((frame*11)%140,30,20,50);}frame++;},80);
+  a=new RTCPeerConnection(iceConfig(true));b=new RTCPeerConnection(iceConfig(true));
+  const attachRemote=pc=>{const remote=new MediaStream();const v=document.createElement('video');v.muted=true;v.playsInline=true;v.autoplay=true;v.srcObject=remote;v.style.cssText='position:fixed;width:2px;height:2px;opacity:0;pointer-events:none';document.body.append(v);videos.push(v);pc.ontrack=e=>{remote.addTrack(e.track);void v.play().catch(()=>{});};};
+  attachRemote(a);attachRemote(b);
+  first.getTracks().forEach(t=>a.addTrack(t,first));second.getTracks().forEach(t=>b.addTrack(t,second));
+  let aReceived=false,bReceived=false;
+  channelA=a.createDataChannel('paksap-self-test',{ordered:true});
+  channelA.onopen=()=>channelA.send('from-a');channelA.onmessage=e=>{if(e.data==='from-b')aReceived=true;};
+  b.ondatachannel=e=>{channelB=e.channel;channelB.onmessage=msg=>{if(msg.data==='from-a'){bReceived=true;channelB.send('from-b');}};};
+  const [left,right]=await Promise.all([makeIdentity(),makeIdentity()]);const callId=crypto.randomUUID();
+  await a.setLocalDescription(await a.createOffer());await gather(a,4000);
+  const offer=await signInvite(left,{kind:'offer',callId,mode:'video',to:right.address,sdp:a.localDescription.sdp});
+  const checkedOffer=await verifyInvite(offer,right.address,left.address);await b.setRemoteDescription({type:'offer',sdp:checkedOffer.sdp});
+  await b.setLocalDescription(await b.createAnswer());await gather(b,4000);
+  const answer=await signInvite(right,{kind:'answer',callId,mode:'video',to:left.address,sdp:b.localDescription.sdp});
+  const checkedAnswer=await verifyInvite(answer,left.address,right.address);await a.setRemoteDescription({type:'answer',sdp:checkedAnswer.sdp});
+  const inspect=async pc=>{
+   const reports=await pc.getStats(),all=[...reports.values()];
+   const transport=all.find(r=>r.type==='transport'&&r.selectedCandidatePairId);const pair=transport?reports.get(transport.selectedCandidatePairId):all.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');
+   const local=pair&&reports.get(pair.localCandidateId),remote=pair&&reports.get(pair.remoteCandidateId);
+   if(local?.candidateType==='relay'||remote?.candidateType==='relay')throw Error('Relay candidate detected.');
+   const q=summarizeMedia(all,null);
+   return {audio:q.audio,video:q.video,frames:q.sums.frames>0,direct:!!local&&!!remote&&local.candidateType==='host'&&remote.candidateType==='host'};
+  };
+  const until=Date.now()+18000;
+  while(Date.now()<until){
+   media=await Promise.all([inspect(a),inspect(b)]);
+   if(aReceived&&bReceived&&media.every(q=>q.audio&&q.video&&q.direct&&q.frames)){
+    result.textContent='PASS: bidirectional audio packets, video frames and messages on a direct host-only connection. No relay used.';
+    return true;
+   }
+   await new Promise(r=>setTimeout(r,250));
+  }
+  throw Error('Timed out before verifying audio, video frames and messages in both directions.');
+ }catch(error){result.textContent='Not verified: '+(error instanceof Error?error.message:String(error));return false;}
+ finally{
+  clearInterval(timer);for(const t of tracks)t.stop();for(const n of nodes){try{n.stop?.();n.disconnect();}catch{}}
+  try{channelA?.close();channelB?.close();a?.close();b?.close();}catch{}
+  for(const v of videos){v.srcObject=null;v.remove();}
+  if(ctx)await ctx.close().catch(()=>{});
+ }
+}
+el('self-test').onclick=()=>task(localMediaSelfTest);
 el('reconnect').onclick=()=>task(async()=>{const c=active;if(!c?.answered)return;if(c.role==='outgoing')await startRecovery(c);else if(c.channel?.readyState==='open'){c.channel.send(JSON.stringify({type:'restart-request'}));status('Requested direct recovery from the caller.');}else status('Ask the caller to press Reconnect and send their new signed invitation.');});
 el('quality-mode').onchange=()=>{if(active)void applyVideoQuality(active);};
 el('copy-invite').onclick=()=>copy('outgoing');el('copy-address').onclick=()=>copy('my-address');el('hangup').onclick=()=>stop();el('play').onclick=()=>el('remote').play().catch(()=>status('Tap the remote video to enable audio.'));
