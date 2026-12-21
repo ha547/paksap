@@ -20,23 +20,32 @@ function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
  const dataSaver=connection?.saveData===true||['slow-2g','2g'].includes(connection?.effectiveType);
  const slow=connection?.effectiveType==='3g';
  const startTier=Math.min(maxTier,dataSaver?1:slow?2:powerful?4:constrained?1:modest?2:3);
- return {maxTier:dataSaver?Math.min(2,maxTier):maxTier,startTier,receiveTier:maxTier,constrained,dataSaver};
+ const cap=dataSaver?Math.min(2,maxTier):maxTier;
+ return {maxTier:cap,startTier:Math.min(startTier,cap),receiveTier:cap,constrained,dataSaver};
 }
 function tierConstraints(tier,facing='user',portrait=false,bounded=true){
  const p=MEDIA_TIERS[clampTier(tier)],w=portrait?p.height:p.width,h=portrait?p.width:p.height;
  return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:p.fps,max:p.fps},...(facing?{facingMode:{ideal:facing}}:{})};
 }
 const AUDIO_CAPTURE={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:{ideal:1}};
+const unsupportedCapture=error=>['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error?.name);
 async function captureAdaptiveMedia(devices,video,policy=deviceMediaPolicy()){
- const audioOnly=async()=>{try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:false});}catch(error){if(!['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error?.name))throw error;return devices.getUserMedia({audio:true,video:false});}};
+ const audioOnly=async()=>{try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:false});}catch(error){if(!unsupportedCapture(error))throw error;return devices.getUserMedia({audio:true,video:false});}};
  if(!video)return audioOnly();
- const bounded=tierConstraints(policy.startTier);
- try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:bounded});}catch(error){
-  // Old WebViews and cameras can reject optional bounds. First retry softer
-  // constraints; then keep speech available if a camera cannot be opened.
-  if(['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error?.name)){
-   try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:tierConstraints(policy.startTier,'user',false,false)});}catch{}
+ try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:tierConstraints(policy.startTier)});}catch(error){
+  // Older browsers sometimes reject optional microphone constraints or video
+  // bounds, even though both devices work. Preserve video where supported.
+  if(unsupportedCapture(error)){
+   const soft=tierConstraints(policy.startTier,'user',false,false);
+   for(const constraints of [{audio:AUDIO_CAPTURE,video:soft},{audio:true,video:soft},{audio:true,video:true}]){
+    try{
+     const stream=await devices.getUserMedia(constraints);
+     for(const track of stream.getVideoTracks?.()||[])await adaptCapture(track,policy.startTier);
+     return stream;
+    }catch(retryError){if(!unsupportedCapture(retryError))break;}
+   }
   }
+  // Never fake an audio track or bypass a permission denial.
   return audioOnly();
  }
 }
@@ -89,7 +98,7 @@ function mediaObservation(iterable,previous=new Map()){
  for(const r of rows){
   const kind=r.kind||r.mediaType;
   if(!['outbound-rtp','inbound-rtp','remote-inbound-rtp'].includes(r.type)||!['audio','video'].includes(kind)||typeof r.id!=='string')continue;
-  const fields={time:finite(r.timestamp),encoded:finite(r.framesEncoded),decoded:finite(r.framesDecoded),dropped:finite(r.framesDropped),encodeTime:finite(r.totalEncodeTime),decodeTime:finite(r.totalDecodeTime),sent:finite(r.bytesSent),received:finite(r.packetsReceived),lost:finite(r.packetsLost),freezes:finite(r.freezeCount)};
+  const fields={time:finite(r.timestamp),encoded:finite(r.framesEncoded),decoded:finite(r.framesDecoded),receivedFrames:finite(r.framesReceived),dropped:finite(r.framesDropped),encodeTime:finite(r.totalEncodeTime),decodeTime:finite(r.totalDecodeTime),sent:finite(r.bytesSent),received:finite(r.packetsReceived),lost:finite(r.packetsLost),freezes:finite(r.freezeCount)};
   history.set(r.id,fields);const old=previous.get(r.id);
   const delta=k=>old&&fields[k]!==null&&old[k]!==null&&fields[k]>=old[k]?fields[k]-old[k]:null;
   const ms=delta('time');
@@ -105,7 +114,11 @@ function mediaObservation(iterable,previous=new Map()){
    // Frames dropped despite low packet loss can indicate rendering/decoder load.
    const rec=delta('received'),lost=delta('lost'),lowLoss=rec!==null&&lost!==null&&rec+lost>0&&lost/(rec+lost)<.02;
    if(frames!==null&&dropped!==null&&frames+dropped>0){o.decodingMeasured=true;o.decodeOverloaded||=lowLoss&&dropped/(frames+dropped)>.18;}
-   if(delta('freezes')>0&&lowLoss&&frames>0)o.decodeOverloaded=true;
+   const arrived=delta('receivedFrames');
+   // A decoder that stalls completely may report zero decoded/dropped frames.
+   // Count complete received frames instead of treating that as healthy.
+   if(ms>=1500&&arrived!==null&&arrived>=3&&frames===0&&lowLoss){o.decodingMeasured=true;o.decodeOverloaded=true;}
+   if(delta('freezes')>0&&lowLoss&&(frames>0||arrived>0))o.decodeOverloaded=true;
   }
   if((r.type==='inbound-rtp'&&kind==='audio')||r.type==='remote-inbound-rtp'){
    const received=delta('received'),lost=delta('lost'),fraction=finite(r.fractionLost);

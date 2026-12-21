@@ -8,6 +8,7 @@ test('device hints choose bounded capture; unknown devices start conservatively'
  assert.equal(weak.startTier,1);assert.equal(weak.maxTier,2);assert.equal(strong.startTier,4);assert.equal(strong.maxTier,5);
  assert.equal(deviceMediaPolicy({}).startTier,3);
  assert.equal(deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}}).maxTier,2);
+ assert.equal(deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}}).receiveTier,2);
  assert.deepEqual(tierConstraints(1).width,{ideal:480,max:480});
  assert.deepEqual(tierConstraints(1,null,true).height,{ideal:480,max:480});
  assert.equal(groupMediaTier(strong,5),1);assert.equal(groupMediaTier(weak,2),1);
@@ -16,8 +17,8 @@ test('old capture constraints fall back to real microphone; no fake silent audio
  const attempts:any[]=[];const live={};
  const device={getUserMedia:async(c:any)=>{attempts.push(c);if(c.video||c.audio!==true)throw Object.assign(Error('constraint'),{name:'OverconstrainedError'});return live;}};
  assert.equal(await captureAdaptiveMedia(device,true,weak),live);
- assert.equal(attempts.length,4);assert.equal(attempts[0].video.width.max,480);
- assert.deepEqual(attempts[3],{audio:true,video:false});
+ assert.equal(attempts.length,6);assert.equal(attempts[0].video.width.max,480);
+ assert.deepEqual(attempts[5],{audio:true,video:false});
  await assert.rejects(captureAdaptiveMedia({getUserMedia:async()=>{throw Object.assign(Error('denied'),{name:'NotAllowedError'});}},false,weak),/denied/);
 });
 test('severe congestion drops promptly, CPU strain reduces tier, recovery is gradual',()=>{
@@ -81,4 +82,34 @@ test('independent and integrated call modes use the same adaptive controller',()
  const html=readFileSync('public/device-p2p.html','utf8');assert.equal(html.split('// ADAPTIVE_MEDIA_START\n')[1].split('\n// ADAPTIVE_MEDIA_END')[0].trim(),js);
  const engine=readFileSync('src/hooks/usePaksapEngine.ts','utf8');assert.ok((engine.match(/await acquireCallMedia\(/g)||[]).length>=3);assert.ok(!engine.includes('HD_CAMERA'));
  assert.ok(engine.includes("peerCallControlRef.current?.send({type:'call:media-budget'"));
+});
+
+test('old device rejecting optional microphone or camera bounds retains video using basic capture',async()=>{
+ const calls:any[]=[];let applied:any;
+ const track={kind:'video',getSettings:()=>({width:1280,height:720}),applyConstraints:async(c:any)=>{applied=c;}};
+ const stream={getVideoTracks:()=>[track]};
+ const devices={getUserMedia:async(c:any)=>{calls.push(c);if(c.audio!==true||c.video!==true)throw Object.assign(Error('legacy engine'),{name:'TypeError'});return stream;}};
+ assert.equal(await captureAdaptiveMedia(devices,true,weak),stream);
+ assert.equal(calls.length,4);assert.deepEqual(calls[3],{audio:true,video:true});
+ assert.deepEqual(applied.width,{ideal:480,max:480});
+});
+test('permission denial is not retried with weaker video constraints',async()=>{
+ const calls:any[]=[];const live={};
+ const devices={getUserMedia:async(c:any)=>{calls.push(c);if(c.video)throw Object.assign(Error('denied'),{name:'NotAllowedError'});return live;}};
+ assert.equal(await captureAdaptiveMedia(devices,true,weak),live);
+ assert.equal(calls.length,2);assert.equal(calls[1].video,false);
+});
+test('complete frames arriving without decoded frames indicate a stalled receiver',()=>{
+ const rows=(timestamp:number,n:number)=>[{id:'i',type:'inbound-rtp',kind:'video',timestamp,framesReceived:8*n,framesDecoded:0,framesDropped:0,packetsReceived:50*n,packetsLost:0}];
+ const first=mediaObservation(rows(1000,0));
+ const next=mediaObservation(rows(3500,1),first.history).observation;
+ assert.equal(next.decodingMeasured,true);assert.equal(next.decodeOverloaded,true);
+ let s=newMediaAdaptation(weak);
+ s=advanceMediaAdaptation(s,next,weak,null,3500);s=advanceMediaAdaptation(s,next,weak,null,6000);
+ assert.equal(s.receiveTier,1);
+});
+test('local browser media test verifies both audio-only and sustained video packet flow',()=>{
+ const html=readFileSync('public/device-p2p.html','utf8');
+ assert.ok(html.includes("await localMediaPhase('audio')"));assert.ok(html.includes("await localMediaPhase('video')"));
+ assert.ok(html.includes("q.audioPackets>=baseline.media[i].audioPackets+5"));assert.ok(html.includes("q.frames>=baseline.media[i].frames+3"));
 });
