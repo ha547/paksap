@@ -63,7 +63,7 @@ import {previewKind} from './services/attachmentPreview';
 import type {DecryptedMessage} from './types/paksap';
 import {MessageReaction,ReactionPicker} from './components/ReactionPicker';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import {IntegratedDeviceDiscovery,EMPTY_DISCOVERY_STATE,discoveryLabel,type DiscoveryAvailability,type DiscoveryState} from './components/IntegratedDeviceDiscovery';
+import {IntegratedDeviceDiscovery,EMPTY_DISCOVERY_STATE,discoveryLabel,type DiscoveryAvailability,type DiscoveryState,type DiscoveryContact} from './components/IntegratedDeviceDiscovery';
 import { AuthConnectionStatus } from './components/AuthOpeningScreen';
 const AuthGate = lazy(() => import('./components/AuthGate').then(module => ({ default: module.AuthGate })));
 const AppLockScreen = lazy(() => import('./components/AppLockScreen').then(module => ({ default: module.AppLockScreen })));
@@ -137,7 +137,7 @@ function parseVoiceMessagePayload(plaintext: string): { mimeType: string; data: 
   return null;
 }
 
-function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independentState}:{onOpenIndependent:()=>void;onIndependentAvailability:(state:DiscoveryAvailability)=>void;independentState:DiscoveryState}) {
+function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independentState}:{onOpenIndependent:(contact?:DiscoveryContact)=>void;onIndependentAvailability:(state:DiscoveryAvailability)=>void;independentState:DiscoveryState}) {
   const engine = usePaksapEngine();
   const voice=useVoicePlayback(engine.activeUid||'',engine.activePeerUid||'',engine.isAppLocked,engine.messages);
   const online=useConnectivity();
@@ -457,14 +457,15 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   // interface; prevent new independent calls during ordinary calls or lock.
   const independentBlocked=Boolean(engine.activeCall||groupCallActive||showGroups||groupRinging.incoming||isRecordingVoice);
   useLayoutEffect(()=>onIndependentAvailability({ready:engine.authReady&&!engine.signingIn,locked:engine.isAppLocked,blocked:independentBlocked}),[engine.authReady,engine.signingIn,engine.isAppLocked,independentBlocked,onIndependentAvailability]);
-  const openIndependentP2P=()=>{
+  const canOpenIndependent=()=>{
     if(engine.isAppLocked||engine.activeCall||groupCallActive||showGroups||groupRinging.incoming||
       isSending||isRecordingVoice||voiceDraft||editingMessage||messageActionBusy||forwardBusy||bulkBusy||quickBackup||showChatExport||showLinkScanner||showLocation||attachMode||
       Object.values(draftsRef.current).some(text=>text.length>0)||Object.values(unsentTexts).some(items=>items.length>0)||Object.values(preparingTexts).some(n=>n>0)){
-      window.alert('Finish your call, draft, transfer or current action before switching to independent device calling.');return;
+      window.alert('Finish your call, draft, transfer or current action before switching to independent device calling.');return false;
     }
-    onOpenIndependent();
+    return true;
   };
+  const openIndependentP2P=()=>{if(canOpenIndependent())onOpenIndependent();};
 
   const openingPhase = engine.signingIn ? 'sign-in' : !engine.authReady ? 'startup' :
     engine.firebaseUser && (!engine.profile || !engine.privateSettings) && !engine.authError ? 'workspace' : null;
@@ -1912,7 +1913,12 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             isOpen={showAddModal}
             onClose={() => setShowAddModal(false)}
             myPaksapCode={engine.profile.paksapCode}
-            onAddByCode={async (code,alias)=>{const result=await engine.addContactByCode(code,alias);if(result.ok){setNavTab('chats');setMobileShowChat(true);}return result;}}
+            onAddByCode={async (code,alias)=>{
+              if(/^[a-f0-9]{64}$/i.test(code.trim())){
+                if(!canOpenIndependent()||independentState.busy||independentState.active||independentState.ringing)return {ok:false,error:'Finish your current activity before opening this device contact.'};
+                onOpenIndependent({id:code.trim().toLowerCase(),alias});return {ok:true};
+              }
+              const result=await engine.addContactByCode(code,alias);if(result.ok){setNavTab('chats');setMobileShowChat(true);}return result;}}
             onStartDirectRoom={(roomId, mediaType) =>
               void engine.startDirectRoom(roomId, mediaType)
             }
@@ -1970,17 +1976,19 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
 function IntegratedWorkspace(){
   const [open,setOpen]=useState(false);
+  const [deviceContact,setDeviceContact]=useState<DiscoveryContact|null>(null);
   const [availability,setAvailability]=useState<DiscoveryAvailability>({ready:false,locked:false,blocked:true});
   const [discoveryState,setDiscoveryState]=useState<DiscoveryState>(EMPTY_DISCOVERY_STATE);
   // Keep the independent document in one React position as sign-in, guest,
   // account, chat or settings views change. No account data is passed to it.
   const reportAvailability=React.useCallback((next:DiscoveryAvailability)=>setAvailability(previous=>previous.ready===next.ready&&previous.locked===next.locked&&previous.blocked===next.blocked?previous:next),[]);
-  const showDiscovery=React.useCallback(()=>setOpen(true),[]);
+  const showDiscovery=React.useCallback((contact?:DiscoveryContact)=>{setDeviceContact(contact||null);setOpen(true);},[]);
+  const contactHandled=React.useCallback(()=>setDeviceContact(null),[]);
   return <>
     <div style={{display:'contents'}} inert={open&&!availability.locked} aria-hidden={open&&!availability.locked?true:undefined}>
       <PaksapWorkspace onOpenIndependent={showDiscovery} onIndependentAvailability={reportAvailability} independentState={discoveryState}/>
     </div>
-    <IntegratedDeviceDiscovery open={open} setOpen={setOpen} availability={availability} state={discoveryState} setState={setDiscoveryState}/>
+    <IntegratedDeviceDiscovery open={open} setOpen={setOpen} availability={availability} state={discoveryState} setState={setDiscoveryState} contact={deviceContact} onContactHandled={contactHandled}/>
   </>;
 }
 export default function App() {

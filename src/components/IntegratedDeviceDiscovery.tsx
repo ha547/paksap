@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {holdAppUpdate} from '../services/appUpdates';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 
+export type DiscoveryContact={id:string;alias?:string};
 export type DiscoveryAvailability={ready:boolean;locked:boolean;blocked:boolean};
 export type DiscoveryState={ready:boolean;online:boolean;configured:boolean;ringing:boolean;active:boolean;busy:boolean};
 export const EMPTY_DISCOVERY_STATE:DiscoveryState={ready:false,online:false,configured:false,ringing:false,active:false,busy:false};
@@ -20,11 +21,12 @@ export function discoveryLabel(state:DiscoveryState){
 }
 
 /** Same-origin, isolated standalone engine, kept mounted across account/guest
- * transitions. Only UI status crosses this bridge, never account credentials,
- * private keys, SDP, peer addresses or session tokens. */
-export function IntegratedDeviceDiscovery({open,setOpen,availability,state,setState}:{
+ * transitions. Only UI status and explicitly selected public device IDs cross this bridge,
+ * never account credentials, private keys, SDP or session tokens. */
+export function IntegratedDeviceDiscovery({open,setOpen,availability,state,setState,contact,onContactHandled}:{
  open:boolean;setOpen:(value:boolean)=>void;availability:DiscoveryAvailability;
  state:DiscoveryState;setState:(state:DiscoveryState)=>void;
+ contact:DiscoveryContact|null;onContactHandled:()=>void;
 }){
  const frame=useRef<HTMLIFrameElement|null>(null);
  const [loaded,setLoaded]=useState(false);
@@ -45,10 +47,16 @@ export function IntegratedDeviceDiscovery({open,setOpen,availability,state,setSt
     setState({...event.data.state});setLoaded(true);
    }else if(event.data.type==='ready'){setLoaded(true);sendAvailability();}
    else if(event.data.type==='close')close();
+   else if(event.data.type==='contact-selected')onContactHandled();
   };
   window.addEventListener('message',listener);return()=>window.removeEventListener('message',listener);
- },[sendAvailability,setState,close]);
+ },[sendAvailability,setState,close,onContactHandled]);
  useEffect(()=>{sendAvailability();},[sendAvailability,loaded]);
+ useEffect(()=>{
+   if(!open||!allowed||availability.blocked||!loaded||!state.ready||state.active||state.busy||state.ringing||!contact)return;
+   frame.current?.contentWindow?.postMessage({protocol:BRIDGE,type:'select-contact',contact},window.location.origin);
+ },[open,allowed,availability.blocked,loaded,state.ready,state.active,state.busy,state.ringing,contact]);
+ useEffect(()=>{if(!open||availability.locked)onContactHandled();},[open,availability.locked,onContactHandled]);
  useEffect(()=>{if(open&&availability.locked)setOpen(false);},[open,availability.locked,setOpen]);
  useEffect(()=>{if(open)closeRef.current?.focus({preventScroll:true});},[open]);
  useEffect(()=>{if(state.active||state.busy||state.ringing)return holdAppUpdate();},[state.active,state.busy,state.ringing]);

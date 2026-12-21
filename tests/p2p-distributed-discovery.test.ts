@@ -113,3 +113,28 @@ test('regular account and guest share a persistent same-origin discovery documen
  assert.match(client,/if\(!hostAllowed\)\{if\(active\)stop/);
  assert.match(client,/if\(!newCallAllowed\(\)\|\|active\|\|busy\|\|pendingRing/);
 });
+
+test('bounded fallback replicas and authenticated long polling deliver without idle repeated requests',async()=>{
+ const servers=Array.from({length:4},()=>createDiscoveryNode());
+ try{
+  const nodes=await Promise.all(servers.map(s=>new Promise<string>(resolve=>s.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+((s.address() as any).port))))));
+  const post=async(url:string,route:string,body:any)=>{const r=await fetch(url+'/v1/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:r.status,...await r.json()}};
+  const candidates=await nodeOwners(B.address,nodes,4),p=await presence(B,BX);
+  const url=candidates[2]; // Assume both primary owners are unavailable.
+  const {nonce}=await post(url,'challenge',{id:B.address});
+  const {token}=await post(url,'register',{presence:p,nonce,proof:await signValue(B.privateKey,challengeValue(p,nonce))});
+  const found=await Promise.all(candidates.map(n=>post(n,'lookup',{id:B.address})));
+  assert.equal(found.filter(x=>x.status===200).length,1);assert.ok(await verifyPresence(found[2].presence,B.address));
+  const manifest=await post(url,'network',{});assert.deepEqual(manifest.nodes,[url]);
+  assert.equal((await post(url,'poll',{id:B.address,token:'wrong',waitMs:10000})).status,403);
+  let resolved=false;const waiting=post(url,'poll',{id:B.address,token,ack:[],waitMs:5000}).then(r=>{resolved=true;return r;});
+  await new Promise(resolve=>setTimeout(resolve,100));assert.equal(resolved,false);
+  const packet=await seal(A,p,'fallback offer');
+  assert.equal((await post(url,'signal',packet)).status,200);
+  const received=await waiting;assert.equal(received.status,200);assert.equal(await openSignal(received.messages[0],B,BX),'fallback offer');
+  const replay=await post(url,'poll',{id:B.address,token,ack:[]});assert.equal(replay.messages.length,1);
+  const idle=await post(url,'poll',{id:B.address,token,ack:[packet.id],waitMs:30});assert.deepEqual(idle.messages,[]);
+  const leaving=post(url,'poll',{id:B.address,token,waitMs:5000});await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal((await post(url,'leave',{id:B.address,token})).status,200);assert.equal((await leaving).status,403);
+ }finally{await Promise.all(servers.map(s=>new Promise<void>(resolve=>{s.closeAllConnections();s.close(()=>resolve());})));}
+});

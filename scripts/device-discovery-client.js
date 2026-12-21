@@ -42,9 +42,10 @@ async function refreshNode(mesh,url){
  if(discovery!==mesh){void nodePost(url,'leave',{id:identity.address,token}).catch(()=>{});return;}
  mesh.sessions.set(url,{token,expires,ack:mesh.sessions.get(url)?.ack||[]});
 }
+const discoveryRoutes=(id,nodes)=>nodeOwners(id,nodes,Math.min(4,nodes.length));
 async function meshSend(raw){
  const mesh=discovery;if(!mesh)throw Error('Discovery is not enabled.');
- const packet=JSON.parse(raw),owners=await nodeOwners(packet.to,mesh.nodes);
+ const packet=JSON.parse(raw),owners=await discoveryRoutes(packet.to,mesh.nodes);
  // Each recipient has deterministic replicas. No all-user directory and no
  // server fan-out; sender attaches to the destination nodes for lookup/send.
  const deliveries=await Promise.allSettled(owners.map(async url=>{
@@ -76,27 +77,46 @@ async function receiveMesh(mesh,envelope){
  if(!active||!active.automatic||active.other!==p.from||active.callId!==p.callId||busy)return;
  if(p.kind==='answer'||isRestart(p.kind))await task(()=>applyInvitation(raw,p.from,true));
 }
-async function meshTick(mesh){
- if(discovery!==mesh||mesh.running)return;mesh.running=true;
+function reportMesh(mesh){
+ if(discovery!==mesh)return;
+ for(const [id,expiry] of mesh.seen)if(expiry<Date.now())mesh.seen.delete(id);
+ if(pendingRing&&pendingRing.expires<Date.now()){pendingRing=null;status('Incoming call expired.');}
+ meshNotice(mesh.sessions.size?'Discovery online • '+mesh.sessions.size+' verified node connection(s). Enter a device ID to call.':'Contacting approved peer-operated nodes…');
+ meshUI();
+}
+async function meshPollNode(mesh,url){
  try{
-  const owners=await nodeOwners(identity.address,mesh.nodes);
-  await Promise.allSettled(owners.map(async url=>{
-   try{
-    let s=mesh.sessions.get(url);if(!s||s.expires-Date.now()<55000){await refreshNode(mesh,url);s=mesh.sessions.get(url);}
-    if(discovery!==mesh||!s)return;
-    const reply=await nodePost(url,'poll',{id:identity.address,token:s.token,ack:s.ack});s.ack=[];
-    if(discovery!==mesh)return;
-    if(Array.isArray(reply.messages))for(const envelope of reply.messages.slice(0,16)){
-     if(discovery!==mesh)break;
-     let acknowledged=true;try{acknowledged=await receiveMesh(mesh,envelope)!==false;}catch{/* Forged, expired, undecryptable or unrelated signaling is ignored. */}
-     if(acknowledged&&typeof envelope?.id==='string')s.ack.push(envelope.id);
-    }
-   }catch{mesh.sessions.delete(url);}
-  }));
-  for(const [id,expiry] of mesh.seen)if(expiry<Date.now())mesh.seen.delete(id);
-  if(pendingRing&&pendingRing.expires<Date.now()){pendingRing=null;status('Incoming call expired.');}
-  if(discovery===mesh)meshNotice(mesh.sessions.size?'Discovery online • '+mesh.sessions.size+' verified node connection(s). Enter a device ID to call.':'No reachable discovery node. Check your node origins and TLS.');
- }finally{mesh.running=false;meshUI();if(discovery===mesh)mesh.timer=setTimeout(()=>void meshTick(mesh),2500);}
+  while(discovery===mesh&&mesh.pollers.has(url)){
+   let s=mesh.sessions.get(url);
+   if(!s||s.expires-Date.now()<55000){await refreshNode(mesh,url);s=mesh.sessions.get(url);reportMesh(mesh);}
+   if(discovery!==mesh||!s)return;
+   const started=Date.now();
+   const reply=await nodePost(url,'poll',{id:identity.address,token:s.token,ack:s.ack,waitMs:15000},21000);s.ack=[];
+   if(discovery!==mesh)return;
+   if(Array.isArray(reply.messages))for(const envelope of reply.messages.slice(0,16)){
+    if(discovery!==mesh)break;
+    let acknowledged=true;try{acknowledged=await receiveMesh(mesh,envelope)!==false;}catch{/* Invalid signaling is ignored. */}
+    if(acknowledged&&typeof envelope?.id==='string')s.ack.push(envelope.id);
+   }
+   reportMesh(mesh);
+   // Legacy nodes respond immediately; avoid a tight polling loop. Also
+   // back off briefly while a busy device defers a valid message.
+   if(Date.now()-started<500)await new Promise(resolve=>setTimeout(resolve,2500));
+  }
+ }catch{if(discovery===mesh){mesh.sessions.delete(url);mesh.failures.set(url,Date.now()+15000);}}
+ finally{mesh.pollers.delete(url);reportMesh(mesh);}
+}
+function meshTick(mesh){
+ if(discovery!==mesh)return;
+ // Only two live replicas per device. Select bounded fallback routes if
+ // either primary is unreachable; lookup checks the same candidate set.
+ for(const url of mesh.candidates){
+  if(mesh.pollers.size>=2)break;
+  if(!mesh.pollers.has(url)&&(mesh.failures.get(url)||0)<=Date.now()){
+   mesh.pollers.add(url);void meshPollNode(mesh,url);
+  }
+ }
+ reportMesh(mesh);mesh.timer=setTimeout(()=>meshTick(mesh),2500);
 }
 // An automatic reconnect is a prior local opt-in, not a new signup. One
 // discovery session per device/browser origin avoids tabs replacing tokens.
@@ -119,9 +139,9 @@ async function startDiscovery(){
   const nodes=normalizeNodes(el('discovery-nodes').value.split(/\s+/).filter(Boolean));
   const auto=el('remember-discovery').checked;
   release=await lockDiscovery();if(!release)throw Error('Discovery is active in another tab on this device. Close that tab before enabling here.');
-  const exchange=await makeExchange();
+  const exchange=await makeExchange(),candidates=await discoveryRoutes(identity.address,nodes);
   if(generation!==setupGeneration){release();return;}
-  const mesh={nodes,exchange,sessions:new Map(),seen:new Map(),running:false,timer:null,release};discovery=mesh;release=null;
+  const mesh={nodes,candidates,exchange,sessions:new Map(),seen:new Map(),pollers:new Set(),failures:new Map(),timer:null,release};discovery=mesh;release=null;
   resumeApproved=auto;el('setup-review').hidden=true;
   await savePreference(nodes,auto);
   if(discovery!==mesh||generation!==setupGeneration)return;
@@ -149,7 +169,7 @@ el('auto-call').onclick=()=>task(async()=>{
  if(!newCallAllowed())throw Error('Finish the regular Paksap call or unlock the app first.');
  if(!meshOnline())throw Error('Enable discovery first.');
  // Check reachability BEFORE prompting for camera or microphone.
- const other=peer(),mesh=discovery,owners=await nodeOwners(other,mesh.nodes);
+ const other=peer(),mesh=discovery,owners=await discoveryRoutes(other,mesh.nodes);
  const checks=await Promise.allSettled(owners.map(async url=>verifyPresence((await nodePost(url,'lookup',{id:other})).presence,other)));
  if(!checks.some(x=>x.status==='fulfilled'&&x.value))throw Error('Contact is not online on your configured discovery network.');
  if(discovery!==mesh)throw Error('Discovery was disabled.');
@@ -188,7 +208,13 @@ async function initDiscovery(){
   try{history.replaceState(history.state,'',location.pathname+location.search);}catch{}
  }
  if(!el('discovery-nodes').value&&document.querySelector('meta[name="paksap-discovery-host"]')?.content==='node'){
-  try{el('discovery-nodes').value=normalizeNodes([location.origin]).join('\n');meshNotice('Your device node was detected automatically. Enable discovery to approve this network.');}
+  try{
+   let nodes=normalizeNodes([location.origin]);
+   // A node-hosted page can obtain its operator's public peer configuration
+   // from the same origin. No cross-origin requests until local approval.
+   try{const manifest=await nodePost(location.origin,'network',{},5000);const advertised=normalizeNodes(manifest.nodes);if(manifest.protocol===DISCOVERY&&advertised.includes(location.origin))nodes=advertised;}catch{}
+   el('discovery-nodes').value=nodes.join('\n');meshNotice('Your device node was detected automatically. Enable discovery to approve this network.');
+  }
   catch{meshNotice('This node needs a trusted HTTPS or loopback origin.');}
  }
  bridgeReady=true;meshUI();hostPost({type:'ready'});
@@ -199,9 +225,19 @@ window.addEventListener('pageshow',event=>{if(event.persisted&&resumeApproved&&h
 if(embeddedDiscovery){
  // A same-origin parent can pause the independent engine during app lock or
  // sign-in and block new independent calls while a regular call is underway.
- // This control channel carries booleans, not identity or call credentials.
+ // This control channel carries booleans or a user-selected public contact ID,
+ // not private identity keys or call credentials.
  window.addEventListener('message',event=>{
-  if(event.origin!==location.origin||event.source!==window.parent||event.data?.protocol!==UI_BRIDGE||event.data?.type!=='availability'||typeof event.data.allowed!=='boolean'||typeof event.data.blocked!=='boolean')return;
+  if(event.origin!==location.origin||event.source!==window.parent||event.data?.protocol!==UI_BRIDGE)return;
+  if(event.data.type==='select-contact'){
+   const contact=event.data.contact;
+   if(!bridgeReady||!identity||!newCallAllowed()||active||busy||pendingRing||!validAddress(contact?.id))return;
+   if(contact.id===identity.address){status('This is your own device ID.');hostPost({type:'contact-selected'});return;}
+   el('peer-address').value=contact.id;el('contact-name').value=typeof contact.alias==='string'?contact.alias.slice(0,60):'';
+   // Use the same local contact storage action as the standalone interface.
+   hostPost({type:'contact-selected'});el('save-contact').click();return;
+  }
+  if(event.data.type!=='availability'||typeof event.data.allowed!=='boolean'||typeof event.data.blocked!=='boolean')return;
   hostAllowed=event.data.allowed;hostBlocked=event.data.blocked;
   if(!hostAllowed){if(active)stop(false,'Device calling paused by the Paksap workspace.');if(discovery||discoveryStarting)stopDiscovery(false);}
   else if(bridgeReady&&resumeApproved&&!discovery&&!discoveryStarting)void startDiscovery();

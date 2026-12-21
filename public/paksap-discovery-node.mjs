@@ -102,9 +102,12 @@ import {dirname,join} from 'node:path';
 const directory=dirname(fileURLToPath(import.meta.url));
 const MAX_BODY=200000;
 export {makeExchange,presence,verifyPresence,seal,openSignal,verifySignal,normalizeNodes,nodeOwners,signValue,challengeValue,digest,b64,makeSetupLink,readSetupLink,sameNodeList};
-export function createDiscoveryNode({tls,origins=['https://paksap.com','https://www.paksap.com'],maxSessions=10000,maxPendingBytes=32*1024*1024,clock=Date.now}={}){
+export function createDiscoveryNode({tls,origins=['https://paksap.com','https://www.paksap.com'],peers=[],maxSessions=10000,maxPendingBytes=32*1024*1024,clock=Date.now}={}){
+ const configuredPeers=peers.length?normalizeNodes(peers):[];
+ const allowedOrigins=new Set([...origins,...configuredPeers]);
  const registrations=new Map(),challenges=new Map(),rates=new Map();let pendingBytes=0;
- const drop=id=>{const old=registrations.get(id);if(old){pendingBytes-=old.bytes;registrations.delete(id);}};
+ const finishWaiter=(r,code=200)=>{const w=r?.waiter;if(!w)return;r.waiter=null;clearTimeout(w.timer);if(!w.res.destroyed&&!w.res.writableEnded)respond(w.res,code,code===200?{messages:r.queue.filter(p=>p.expires>clock())}:{error:'Registration changed'});};
+ const drop=id=>{const old=registrations.get(id);if(old){finishWaiter(old,403);pendingBytes-=old.bytes;registrations.delete(id);}};
  const purge=()=>{const now=clock();for(const [id,r] of registrations)if(r.presence.expires<=now)drop(id);else{r.queue=r.queue.filter(p=>p.expires>now);const bytes=r.queue.reduce((n,p)=>n+p.cipher.length,0);pendingBytes-=r.bytes-bytes;r.bytes=bytes;}
   for(const [id,c] of challenges)if(c.expires<=now)challenges.delete(id);for(const [ip,r] of rates)if(r.until<=now)rates.delete(ip);
  };
@@ -112,11 +115,11 @@ export function createDiscoveryNode({tls,origins=['https://paksap.com','https://
  const respond=(res,code,obj)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(obj));};
  const limit=(key,max,now)=>{let v=rates.get(key);if(!v||v.until<=now){if(rates.size>maxSessions*12)return false;v={count:0,until:now+60000};rates.set(key,v);}return ++v.count<=max;};
  const read=async req=>{let chunks=[],n=0;for await(const chunk of req){n+=chunk.length;if(n>MAX_BODY)throw Error('Request too large');chunks.push(chunk);}const p=JSON.parse(Buffer.concat(chunks).toString());if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Invalid body');return p;};
- const routes=new Set(['/v1/challenge','/v1/register','/v1/lookup','/v1/poll','/v1/signal','/v1/leave']);
+ const routes=new Set(['/v1/challenge','/v1/register','/v1/lookup','/v1/poll','/v1/signal','/v1/leave','/v1/network']);
  const handler=async(req,res)=>{
   const now=clock(),ip=req.socket.remoteAddress||'local',origin=req.headers.origin;
   const self=(tls?'https':'http')+'://'+req.headers.host;
-  if(origin){if(!origins.includes(origin)&&origin!==self){respond(res,403,{error:'Origin not allowed'});return;}res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');}
+  if(origin){if(!allowedOrigins.has(origin)&&origin!==self){respond(res,403,{error:'Origin not allowed'});return;}res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');}
   res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');
   if(req.method==='OPTIONS'&&routes.has(req.url)){res.writeHead(204,{'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Access-Control-Max-Age':'600'});res.end();return;}
   if(req.method==='GET'&&['/','/device-discovery.html','/device-p2p.html','/paksap-discovery-node.mjs','/health'].includes(req.url)){
@@ -128,6 +131,7 @@ export function createDiscoveryNode({tls,origins=['https://paksap.com','https://
   if(!limit('ip:'+ip,1200,now)){respond(res,429,{error:'Local node rate limit'});return;}
   try{
    const p=await read(req);
+   if(req.url==='/v1/network'){respond(res,200,{protocol:DISCOVERY,nodes:normalizeNodes([self,...configuredPeers])});return;}
    if(req.url==='/v1/challenge'){
     if(!idOK(p.id)||!limit('challenge:'+ip,120,now)||challenges.size>=maxSessions*2){respond(res,429,{error:'Challenge unavailable'});return;}
     const nonce=newToken();challenges.set(nonce,{id:p.id,expires:now+30000,ip});respond(res,200,{nonce});return;
@@ -138,8 +142,8 @@ export function createDiscoveryNode({tls,origins=['https://paksap.com','https://
     const previous=registrations.get(c.id);
     if(!previous&&registrations.size>=maxSessions){respond(res,503,{error:'This node is at local capacity; add peer-operated nodes'});return;}
     const same=previous?.presence.key===p.presence.key;
-    if(previous&&!same)drop(c.id);
-    const token=newToken();registrations.set(c.id,{presence:p.presence,token,queue:same?previous.queue:[],bytes:same?previous.bytes:0});
+    if(previous&&!same)drop(c.id);else if(previous)finishWaiter(previous,403);
+    const token=newToken();registrations.set(c.id,{presence:p.presence,token,queue:same?previous.queue:[],bytes:same?previous.bytes:0,waiter:null});
     respond(res,200,{token,expires:p.presence.expires});return;
    }
    if(req.url==='/v1/lookup'){
@@ -153,14 +157,19 @@ export function createDiscoveryNode({tls,origins=['https://paksap.com','https://
     if(r.queue.some(x=>x.id===p.id)){respond(res,200,{accepted:true});return;}
     if(r.queue.length>=16||r.bytes+p.cipher.length>500000||pendingBytes+p.cipher.length>maxPendingBytes){respond(res,429,{error:'Contact or node signaling queue is busy'});return;}
     // Store only the known authenticated fields; never trust unknown JSON fields.
-    const {id,from,to,pub,key,created,expires,iv,cipher,sig}=p;r.queue.push({id,from,to,pub,key,created,expires,iv,cipher,sig});r.bytes+=cipher.length;pendingBytes+=cipher.length;respond(res,200,{accepted:true});return;
+    const {id,from,to,pub,key,created,expires,iv,cipher,sig}=p;r.queue.push({id,from,to,pub,key,created,expires,iv,cipher,sig});r.bytes+=cipher.length;pendingBytes+=cipher.length;finishWaiter(r);respond(res,200,{accepted:true});return;
    }
    const r=idOK(p.id)&&registrations.get(p.id);
    if(!r||r.presence.expires<=now||!tokenOK(p.token)||p.token!==r.token){respond(res,403,{error:'Registration expired'});return;}
    if(req.url==='/v1/leave'){drop(p.id);respond(res,200,{left:true});return;}
    // Acknowledge on the next poll, so an interrupted HTTP response does not lose a call.
    if(Array.isArray(p.ack)&&p.ack.length<=16){const ids=new Set(p.ack);r.queue=r.queue.filter(x=>!ids.has(x.id)&&x.expires>now);const bytes=r.queue.reduce((n,x)=>n+x.cipher.length,0);pendingBytes-=r.bytes-bytes;r.bytes=bytes;}
-   respond(res,200,{messages:r.queue.filter(x=>x.expires>now)});return;
+   const messages=r.queue.filter(x=>x.expires>now);
+   const waitMs=Number.isFinite(p.waitMs)?Math.max(0,Math.min(15000,p.waitMs,r.presence.expires-clock()-1000)):0;
+   if(messages.length||!waitMs){respond(res,200,{messages});return;}
+   finishWaiter(r);
+   const waiter={res,timer:setTimeout(()=>finishWaiter(r),waitMs)};r.waiter=waiter;
+   res.once('close',()=>{if(r.waiter===waiter){clearTimeout(waiter.timer);r.waiter=null;}});return;
   }catch{if(!res.headersSent)respond(res,400,{error:'Invalid discovery request'});else res.end();}
  };
  const server=tls?httpsServer(tls,handler):httpServer(handler);server.requestTimeout=10000;server.headersTimeout=10000;server.maxConnections=Math.max(100,Math.min(maxSessions*2,50000));server.on('close',()=>clearInterval(timer));return server;
@@ -170,6 +179,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  if(!!key!==!!cert)throw Error('Configure both PAKSAP_TLS_KEY and PAKSAP_TLS_CERT.');
  if(!key&&!['127.0.0.1','::1','localhost'].includes(host))throw Error('Public discovery nodes require trusted TLS certificates.');
  const extra=(process.env.PAKSAP_DISCOVERY_ORIGINS||'').split(',').filter(Boolean);
- const server=createDiscoveryNode({tls:key?{key:readFileSync(key),cert:readFileSync(cert)}:undefined,origins:['https://paksap.com','https://www.paksap.com',...extra],maxSessions:Math.max(1,Number(process.env.PAKSAP_DISCOVERY_CAPACITY)||10000)});
+ const peers=(process.env.PAKSAP_DISCOVERY_PEERS||'').split(',').map(x=>x.trim()).filter(Boolean);
+ if(peers.length)normalizeNodes(peers);
+ const server=createDiscoveryNode({peers,tls:key?{key:readFileSync(key),cert:readFileSync(cert)}:undefined,origins:['https://paksap.com','https://www.paksap.com',...extra],maxSessions:Math.max(1,Number(process.env.PAKSAP_DISCOVERY_CAPACITY)||10000)});
  server.listen(port,host,()=>console.log('Paksap peer discovery node listening on '+host+':'+port+' (no media relay)'));
 }
