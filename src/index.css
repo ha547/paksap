@@ -1,0 +1,419 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom refined scrollbar matching obsidian slate palette */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(134, 150, 160, 0.25);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(134, 150, 160, 0.4);
+}
+
+/* Device viewport rather than the layout viewport, plus the system home inset. */
+html, body, #root { margin: 0; width: 100%; min-width: 0; max-width: 100%; }
+.paksap-workspace { position: fixed; inset: 0; height: var(--paksap-keyboard-height, 100%); min-height: 0; overflow: clip; max-width: 100%; padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.paksap-mobile-nav { min-height: 64px; padding-bottom: env(safe-area-inset-bottom); }
+/* Reserve exactly the dock's height in the signed-in app. The dock itself is
+   anchored to the workspace edge, never positioned by an overflowing flex item. */
+@media (max-width:959px) {
+  .paksap-workspace:has(> .paksap-mobile-nav) { padding-bottom: calc(65px + env(safe-area-inset-bottom)); }
+  .paksap-workspace > .paksap-mobile-nav {
+    position: absolute; bottom: 0; left: env(safe-area-inset-left); right: env(safe-area-inset-right);
+    width: auto; height: calc(65px + env(safe-area-inset-bottom)); min-height: 65px;
+  }
+  .paksap-workspace > :is(.paksap-settings-scroll,.paksap-chat-workspace) { flex: 1 1 0px; min-height:0; }
+}
+
+.paksap-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+@media (max-width: 359px) {
+  .paksap-composer { gap: 4px; padding-inline: 6px; }
+  .paksap-composer > .paksap-composer-tool { width: 40px; }
+}
+
+@media(max-width:479px){
+  .paksap-workspace [role="group"] button {min-height:36px;}
+  .paksap-workspace nav[data-nav] {min-width:0;}
+}
+
+.paksap-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", system-ui, sans-serif; }
+
+
+/* Mobile chat layout: each panel owns its scroll; long words never widen the page. */
+.paksap-workspace,.paksap-workspace *{box-sizing:border-box;}
+.paksap-workspace :is(p,h1,h2,h3,[role="alert"],[role="status"]){overflow-wrap:anywhere;}
+.paksap-workspace :is(img,video,audio,canvas,textarea){max-width:100%;}
+.paksap-message-bubble,.paksap-message-canvas,.paksap-message-input{overflow-wrap:anywhere;word-break:normal;}
+.paksap-message-input{line-height:1.4;overflow-y:auto;overscroll-behavior:contain;}
+.paksap-message-canvas{overscroll-behavior:contain;}
+.paksap-call-overlay{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);padding-inline:env(safe-area-inset-left) env(safe-area-inset-right);}
+@media (max-width:959px){
+  body:has(.paksap-workspace){overflow:hidden;}
+  .paksap-workspace input:not([type=checkbox]):not([type=radio]):not([type=range]),.paksap-workspace textarea{font-size:16px;}
+  .paksap-composer{align-items:flex-end;padding-top:8px;padding-bottom:max(8px,env(safe-area-inset-bottom));}
+  .paksap-message-input{min-height:44px;}
+  .paksap-chat-header h2{max-width:100%;}
+}
+@media(max-width:359px){
+  .paksap-composer>.paksap-composer-tool{width:39px;min-height:44px;}
+  .paksap-chat-header{gap:4px;}
+  .paksap-message-bubble{max-width:94%;}
+}
+
+/* Video call canvas: preserve the true video frame and keep both views tappable. */
+.paksap-video-stage{position:relative;width:100%;height:100%;min-height:0;min-width:0;padding:4px;display:grid;gap:6px;overflow:hidden}
+.paksap-video-tile{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;overflow:hidden;border:1px solid #304968;border-radius:16px;background:#0a1629;color:#eef5ff;cursor:pointer;isolation:isolate;padding:0}
+.paksap-video-tile:focus-visible{outline:3px solid #9bcaff;outline-offset:-3px}
+.paksap-call-video{width:100%;height:100%;min-height:0;min-width:0;object-fit:contain;display:block;background:#081220;pointer-events:none}
+.paksap-video-stage[data-layout=focus] .paksap-video-tile{position:absolute;inset:4px}
+.paksap-video-stage[data-layout=focus][data-focus=remote] [data-video-tile=local],
+.paksap-video-stage[data-layout=focus][data-focus=local] [data-video-tile=remote]{inset:auto max(10px,env(safe-area-inset-right)) 10px auto;width:clamp(92px,27vw,190px);aspect-ratio:9/16;max-height:48%;z-index:2;border:2px solid #8ebfff;box-shadow:0 6px 25px #0008;border-radius:14px}
+.paksap-video-stage[data-layout=split]{grid-template-rows:minmax(0,1fr) minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+@media (orientation:landscape) and (min-width:600px){
+  .paksap-video-stage[data-layout=split]{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .paksap-video-stage[data-layout=focus][data-focus=remote] [data-video-tile=local],
+  .paksap-video-stage[data-layout=focus][data-focus=local] [data-video-tile=remote]{aspect-ratio:16/10;width:clamp(120px,24vw,260px);max-height:50%}
+}
+.paksap-video-label{position:absolute;bottom:7px;left:7px;right:auto;max-width:calc(100% - 14px);padding:4px 9px;border-radius:8px;background:#0a1b35e8;color:#eef5ff;font-size:11px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+.paksap-video-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:12px;color:#b2c6de;max-width:100%;padding:8px;text-align:center}
+.paksap-video-avatar{width:clamp(36px,12vw,96px);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:#234976;color:#ecf5ff;font-size:clamp(17px,4vw,32px);overflow:hidden}
+.paksap-video-avatar img{width:100%;height:100%;object-fit:cover}
+.paksap-call-network{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;width:100%;padding:7px 10px;border-radius:10px;background:#172c48;border:1px solid #416083;color:#c4d5e9;font-size:11px;line-height:1.3;text-align:left}
+.paksap-call-network[data-quality=good]{color:#aad5ff;border-color:#426d99;background:#1b3554}
+.paksap-call-network[data-quality=weak]{color:#f4d39c;border-color:#997442;background:#3c3223}
+.paksap-call-network-status,.paksap-call-network-rates{display:flex;align-items:center;gap:6px;min-width:0}
+.paksap-call-network-status{font-weight:700}
+.paksap-call-network-rates{flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.paksap-call-network-details{position:absolute;z-index:32;left:8px;right:8px;top:calc(100% - 3px);max-width:440px;background:#122640;border:1px solid #40668d;color:#dbeaff;border-radius:12px;box-shadow:0 12px 32px #0009;padding:10px 12px;display:grid;gap:6px;font-size:12px}
+.paksap-call-network-details span{display:flex;justify-content:space-between;gap:8px}
+.paksap-call-network-details p{font-size:10px;color:#b2c6de;margin:3px 0 0}
+
+
+/* Contact details replace the conversation when its columns would be cramped.
+   Keeping the drawer in normal flow avoids the zero-width chat and overlapping
+   controls seen on phones, and preserves the side-by-side desktop layout. */
+.paksap-contact-drawer {
+  width: 340px;
+  flex: 0 0 340px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.paksap-contact-drawer .paksap-contact-body { flex:1 1 0%; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+.paksap-contact-header { flex:0 0 auto; }
+@media (max-width: 1279px) {
+  .paksap-chat-workspace[data-contact-open="true"] > .paksap-main-chat {
+    display: none;
+  }
+  .paksap-contact-drawer {
+    flex: 1 1 0%;
+    width: 100%;
+    border-left: 0;
+  }
+}
+
+/* Keep call media visible while the ordinary chat is usable beneath it. */
+.paksap-call-mini {top:max(116px,calc(env(safe-area-inset-top) + 96px));width:144px;max-width:calc(100vw - 16px);}
+.paksap-call-mini-video {height:min(126px,22dvh);}
+@media(min-width:768px){.paksap-call-mini{width:220px;top:80px;right:16px;}.paksap-call-mini-video{height:min(190px,30dvh);}}
+
+@media(max-height:420px){.paksap-call-mini{top:70px;}.paksap-call-mini-video{height:min(76px,18dvh);}}
+
+/* Single scroll owner in the signed-in workspace, including desktop. The
+   settings panel ends directly after its final card, not a second body scroll. */
+html:has(.paksap-workspace), body:has(.paksap-workspace), #root:has(.paksap-workspace) {
+  height: 100%; overflow: hidden; overscroll-behavior: none;
+}
+.paksap-settings-scroll {
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: none;
+  scrollbar-gutter: stable; scroll-padding-top: 12px; min-height: 0; padding-bottom: 0;
+}
+.paksap-settings-content { padding-bottom: 0; overflow-wrap: anywhere; }
+.paksap-settings-content > :last-child { margin-bottom: 0; }
+.paksap-brand-mark { display: block; object-fit: contain; flex-shrink: 0; }
+.paksap-mobile-nav button { min-height: 64px; padding: 6px 2px; }
+.paksap-mobile-nav button > span:last-child { font-size: 11px; line-height: 1.2; overflow-wrap: anywhere; }
+
+/* First-open device permission check. The native dialog keeps background
+   controls inert, and its own scrolling keeps all actions reachable on phones. */
+.paksap-startup-permissions {
+  position: fixed; inset: 0; z-index: 300; margin: auto; width: min(460px, calc(100% - 24px));
+  max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px);
+  border: 1px solid #426590; border-radius: 22px; padding: clamp(14px,4vw,24px);
+  background:#111f35; color:#f3f8ff; box-shadow: 0 20px 70px #0009;
+  overflow: auto; overscroll-behavior: contain; box-sizing:border-box;
+}
+.paksap-startup-permissions::backdrop { background:#081322c9; backdrop-filter: blur(3px); }
+html:has(.paksap-startup-permissions[open]),body:has(.paksap-startup-permissions[open]) { overflow:hidden; }
+.paksap-permission-heading {display:flex; align-items:center; gap:12px; margin-bottom:18px;}
+.paksap-permission-heading img {flex:none; object-fit:contain;}
+.paksap-permission-heading h1 {font-size:clamp(17px,4.5vw,22px); font-weight:750; line-height:1.25; margin:0 0 4px;}
+.paksap-startup-permissions p {font-size:13px; color:#c8d8eb; line-height:1.5; overflow-wrap:anywhere;}
+.paksap-permission-list {display:grid; gap:8px;}
+.paksap-permission-row {display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px; border:1px solid #345172; background:#172b47; border-radius:12px;}
+.paksap-permission-icon {color:#91c9ff; flex:none;}
+.paksap-permission-description {flex:1; min-width:90px;}
+.paksap-permission-description h2 {font-weight:700; font-size:15px;}
+.paksap-permission-description p {margin-top:3px;}
+.paksap-permission-description .paksap-permission-ready {color:#abd6ff; display:flex; align-items:center; gap:4px; font-weight:600;}
+.paksap-permission-description .paksap-permission-status {color:#c3dbff; font-weight:600;}
+.paksap-startup-permissions button {min-height:44px; min-width:56px; border-radius:9px; padding:8px 12px; font-size:14px; font-weight:700; cursor:pointer;}
+.paksap-permission-row button {border:1px solid #6da8e9; color:#e3f1ff; background:#22436f; flex:none;}
+.paksap-startup-permissions button:focus-visible {outline:3px solid #91c9ff; outline-offset:2px;}
+.paksap-startup-permissions button:disabled {opacity:.65; cursor:default;}
+.paksap-permission-note {margin:14px 0;}
+.paksap-permission-settings {display:flex; align-items:center; gap:8px; justify-content:center; width:100%; border:1px solid #6da8e9; color:#d9eeff; margin-bottom:10px;}
+.paksap-permission-continue {width:100%; background:#91c9ff; color:#0a1b35;}
+html[data-paksap-theme="light"] .paksap-startup-permissions {background:#f7faff; color:#142b48; border-color:#aac7e9;}
+html[data-paksap-theme="light"] .paksap-startup-permissions p {color:#36516e;}
+html[data-paksap-theme="light"] .paksap-permission-row {background:#eaf2fd; border-color:#c1d4ed;}
+html[data-paksap-theme="light"] .paksap-permission-icon,html[data-paksap-theme="light"] .paksap-permission-status {color:#164b98;}
+html[data-paksap-theme="light"] .paksap-permission-description .paksap-permission-ready {color:#185ba9;}
+html[data-paksap-theme="light"] .paksap-permission-row button,html[data-paksap-theme="light"] .paksap-permission-settings {background:#d9eaff; color:#15478a; border-color:#84a9d5;}
+html[data-paksap-theme="light"] .paksap-permission-continue {background:#2164b5; color:#fff;}
+@media(max-width:359px){.paksap-permission-row{padding:10px;gap:8px}.paksap-permission-row button{padding:8px;min-width:52px}}
+
+html[data-paksap-native-pip="true"] .paksap-call-overlay,
+html[data-paksap-native-pip="true"] .paksap-call-mini {position:fixed!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;padding:0!important;border:0!important;border-radius:0!important;background:#081728!important;overflow:hidden!important;}
+html[data-paksap-native-pip="true"] .paksap-call-overlay .paksap-video-stage,
+html[data-paksap-native-pip="true"] .paksap-call-overlay [data-video-tile="remote"],
+html[data-paksap-native-pip="true"] .paksap-call-mini .paksap-call-mini-video {position:fixed!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;z-index:100!important;border-radius:0!important;background:#081728!important;}
+html[data-paksap-native-pip="true"] .paksap-call-overlay [data-video-tile="local"],
+html[data-paksap-native-pip="true"] .paksap-call-overlay .paksap-video-label,
+html[data-paksap-native-pip="true"] .paksap-call-overlay header,
+html[data-paksap-native-pip="true"] .paksap-call-overlay footer,
+html[data-paksap-native-pip="true"] .paksap-call-mini-video>span {display:none!important;}
+html[data-paksap-native-pip="true"] .paksap-call-mini-video video,
+html[data-paksap-native-pip="true"] .paksap-call-overlay [data-video-tile="remote"] video {width:100%!important;height:100%!important;object-fit:contain!important;}
+
+/* Pending requests: slow, high-contrast blue/green pulse; never strobe. */
+.paksap-request-pulse { position:relative; outline:2px solid #1d77d6; outline-offset:1px; animation:paksap-request-glow 2.4s ease-in-out infinite; }
+.paksap-request-dot { position:absolute; left:5px; top:5px; width:10px; height:10px; border-radius:50%; background:#1876db; box-shadow:0 0 0 2px #fff; animation:paksap-request-dot 2.4s ease-in-out infinite; }
+@keyframes paksap-request-glow { 0%,100% { outline-color:#2479e7; box-shadow:0 0 0 2px #2479e733; } 50% { outline-color:#159a65; box-shadow:0 0 0 3px #159a6533; } }
+@keyframes paksap-request-dot { 0%,100% { background:#2479e7; } 50% { background:#159a65; } }
+@media (prefers-reduced-motion:reduce) { .paksap-request-pulse,.paksap-request-dot { animation:none; } }
+
+/* Expanded calls use the whole viewport, without stretching or clipping media.
+   Controls remain above the video and the same streams stay mounted. */
+.paksap-call-expand{position:absolute;z-index:22;left:8px;top:8px;display:grid;place-items:center;width:40px;height:40px;border:1px solid #567197;border-radius:10px;color:#fff;background:#0b192cbb}
+.paksap-call-overlay[data-expanded-video="true"] .paksap-call-main-stage{position:absolute;inset:0;z-index:1}
+.paksap-call-overlay[data-expanded-video="true"] .paksap-video-stage{padding:0}
+.paksap-call-overlay[data-expanded-video="true"] .paksap-video-stage[data-layout=focus] .paksap-video-tile{inset:0;border:0;border-radius:0}
+.paksap-call-overlay[data-expanded-video="true"] .paksap-video-stage[data-layout=focus][data-focus=remote] [data-video-tile=local],
+.paksap-call-overlay[data-expanded-video="true"] .paksap-video-stage[data-layout=focus][data-focus=local] [data-video-tile=remote]{inset:auto 10px max(110px,env(safe-area-inset-bottom)) auto;border:2px solid #8ebfff;border-radius:14px}
+.paksap-call-overlay[data-expanded-video="true"] .paksap-call-expand{top:calc(env(safe-area-inset-top) + 70px)}
+.paksap-call-overlay[data-expanded-video="true"] footer{margin-top:auto}
+html[data-paksap-native-pip="true"] .paksap-call-expand{display:none!important}
+
+/* Full-bleed video: the actual frame stays intact (including dual-camera
+   composites). A muted, blurred copy fills unused aspect-ratio space. */
+.paksap-video-backdrop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(22px);transform:scale(1.07);opacity:.72;pointer-events:none;background:transparent}
+.paksap-call-video{position:relative;z-index:1;background:transparent;object-fit:contain}
+.paksap-video-label{z-index:3;background:#070d18a8;border:0;color:#fff}
+.paksap-call-overlay[data-video-stage=true]{background:#081220;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);isolation:isolate}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-main-stage{position:absolute;inset:0;z-index:0}
+.paksap-call-overlay[data-video-stage=true] .paksap-video-stage{padding:0;gap:0}
+.paksap-call-overlay[data-video-stage=true] .paksap-video-tile{border:0!important;border-radius:0;box-shadow:none}
+.paksap-call-overlay[data-video-stage=true] .paksap-video-stage[data-layout=focus] .paksap-video-tile{inset:0}
+.paksap-call-overlay[data-video-stage=true] .paksap-video-stage[data-layout=focus][data-focus=remote] [data-video-tile=local],
+.paksap-call-overlay[data-video-stage=true] .paksap-video-stage[data-layout=focus][data-focus=local] [data-video-tile=remote]{inset:auto max(10px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) auto;border:0!important;border-radius:18px;box-shadow:0 6px 22px #0006}
+.paksap-call-overlay[data-video-stage=true] header{background:linear-gradient(180deg,#061222d9,#06122278);padding-top:10px}
+.paksap-call-overlay[data-video-stage=true] header button{border:0!important}
+.paksap-call-overlay[data-video-stage=true] footer{position:relative;margin:0;z-index:20;justify-content:flex-start;align-items:center;padding:6px 8px 12px;background:linear-gradient(180deg,#06122278,transparent)}
+.paksap-call-overlay[data-video-stage=true] footer>div{background:transparent!important;border:0!important;box-shadow:none;padding:0;gap:6px}
+.paksap-call-overlay[data-video-stage=true] footer button{border:0!important;min-height:40px;min-width:40px;box-shadow:0 2px 7px #0004}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-network{border:0!important;background:#0b1826ad!important;color:#dceaff!important}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-network[data-quality=good]{color:#a9d5ff!important}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-network[data-quality=weak]{color:#ffd096!important}
+.paksap-call-overlay[data-video-stage=true][data-expanded-video=true]>header,
+.paksap-call-overlay[data-video-stage=true][data-expanded-video=true]>footer,
+.paksap-call-overlay[data-video-stage=true][data-expanded-video=true]>div:not(.paksap-call-main-stage){display:none}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-expand{border:0;top:calc(env(safe-area-inset-top) + 12px);left:12px;border-radius:50%;background:#0b1826bd}
+.paksap-dual-camera[aria-pressed=true]{background:var(--ps-primary)!important;color:var(--ps-on-primary)!important}
+.paksap-group-tile{border:0!important;border-radius:0;isolation:isolate}
+.paksap-group-feed{z-index:1}.paksap-group-tile>div:last-child{z-index:3;background:#060d1799;border:0}
+[data-group-live=true]>div{position:relative;border:0!important;isolation:isolate;background:#081220!important}
+[data-group-live=true] header,[data-group-live=true] footer{position:relative;z-index:20;background:linear-gradient(180deg,#061222e8,#06122269);border:0!important}
+[data-group-live=true] header~div:not(.paksap-group-stage){z-index:10;position:relative;pointer-events:none;overflow:visible;padding:8px}
+[data-group-live=true] header~div:not(.paksap-group-stage)>:not(.paksap-group-stage){position:relative;z-index:11;pointer-events:auto;background:#0b182688;border:0!important;border-radius:12px;padding:6px;margin-top:6px}
+[data-group-live=true] .paksap-group-stage{position:fixed;inset:0;z-index:0;display:grid;gap:0!important;margin:0!important;padding:0;pointer-events:auto;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);overflow:hidden}
+[data-group-live=true] .paksap-group-stage[data-count="1"]{grid-template-columns:minmax(0,1fr)}
+[data-group-live=true] .paksap-group-stage[data-count="2"]{grid-template-columns:minmax(0,1fr)}
+[data-group-live=true] .paksap-group-stage .paksap-group-tile{aspect-ratio:auto;min-height:0;height:100%}
+[data-group-live=true] .paksap-group-stage[data-count="3"] .paksap-group-tile:first-child{grid-column:1/-1}
+[data-group-live=true] footer{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);bottom:auto;padding:8px;justify-content:center}
+[data-group-live=true] footer button{border:0!important;box-shadow:0 2px 7px #0004}
+[data-group-live=true] header~div:not(.paksap-group-stage)>:not(.paksap-group-stage){margin-top:96px}
+[data-group-live=true] header~div:not(.paksap-group-stage)>:not(.paksap-group-stage)~:not(.paksap-group-stage){margin-top:5px}
+@media (orientation:landscape) and (min-width:600px){
+  [data-group-live=true] .paksap-group-stage[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-group-live=true] .paksap-group-stage:not([data-count="1"]):not([data-count="2"]){grid-template-columns:repeat(3,minmax(0,1fr))}
+  [data-group-live=true] .paksap-group-stage[data-count="3"] .paksap-group-tile:first-child{grid-column:auto}
+}
+html[data-paksap-native-pip=true] .paksap-video-backdrop{display:none!important}
+/* Keep grouped call controls in the upper overlay's natural reading order,
+   including narrow displays that wrap the button row. */
+[data-group-live=true]>div>header{order:1;flex:none}
+[data-group-live=true]>div>footer{order:2;position:relative;inset:auto;top:auto;flex:none}
+[data-group-live=true]>div>.paksap-group-content{order:3;flex:none;min-height:0;overflow:visible!important;padding:5px 8px!important}
+[data-group-live=true]>div>.paksap-group-content>:not(.paksap-group-stage){margin-top:5px!important}
+[data-group-live=true]>div>p{order:3;z-index:21;position:relative;background:#0b1826ad}
+[data-group-live=true] .paksap-video-backdrop{filter:blur(12px)}
+
+
+/* The ongoing voice note is a dock, not a floating obstruction. The workspace
+   reserves exactly its height, including when the mobile navigation is shown. */
+.paksap-workspace:has(> .paksap-voice-dock){padding-bottom:calc(68px + env(safe-area-inset-bottom));}
+.paksap-workspace > .paksap-voice-dock{
+  position:absolute;left:50%;transform:translateX(-50%);bottom:env(safe-area-inset-bottom);
+  z-index:35;width:min(440px,calc(100% - 12px));height:68px;box-sizing:border-box;
+  display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--ps-line,#34505b);
+  border-radius:14px;background:var(--ps-surface,#202C33);color:var(--ps-text,#E9EDEF);
+}
+.paksap-voice-dock > button{flex:0 0 44px;width:44px;height:44px;display:grid;place-items:center;border-radius:9px;}
+.paksap-voice-play{background:var(--ps-primary);color:var(--ps-on-primary);}
+.paksap-voice-speed{font-size:13px;font-weight:700;border:1px solid var(--ps-line,#34505b);}
+.paksap-voice-stop:hover,.paksap-voice-speed:hover{background:var(--ps-canvas);}
+.paksap-voice-dock button:focus-visible,.paksap-voice-track input:focus-visible{outline:2px solid var(--ps-accent);outline-offset:2px;}
+.paksap-voice-track{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;}
+.paksap-voice-time{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 5px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;}
+.paksap-voice-track input[type=range],.paksap-voice-track progress{width:100%;min-width:0;height:22px;accent-color:var(--ps-primary);margin:0;}
+@media(max-width:959px){
+  .paksap-workspace:has(> .paksap-mobile-nav):has(> .paksap-voice-dock){padding-bottom:calc(133px + env(safe-area-inset-bottom));}
+  .paksap-workspace:has(> .paksap-mobile-nav) > .paksap-voice-dock{bottom:calc(65px + env(safe-area-inset-bottom));}
+}
+@media(max-width:320px){.paksap-voice-dock{gap:4px;padding-inline:5px;}.paksap-voice-time{font-size:10px;}}
+
+
+/* Remote-first video: one decoded video per participant, no blurred duplicate
+   surfaces, no hard border, and a private, opt-in draggable self preview. */
+.paksap-call-overlay[data-video-stage=true] .paksap-video-stage[data-layout=remote-only] [data-video-tile=remote]{
+  position:absolute;inset:0;width:100%;height:100%;border-radius:0;background:#081220;
+}
+.paksap-call-overlay .paksap-self-preview{
+  position:absolute;top:auto;left:auto;right:max(12px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));
+  width:clamp(90px,28vw,170px);aspect-ratio:3/4;max-height:38%;z-index:5;
+  border:0!important;border-radius:16px!important;box-shadow:0 8px 24px #0008!important;
+  touch-action:none;cursor:grab;user-select:none;
+}
+.paksap-call-overlay .paksap-self-preview[hidden],.paksap-group-self[hidden]{display:none!important;}
+.paksap-self-preview:active,.paksap-group-self:active{cursor:grabbing;}
+.paksap-self-preview:focus-visible,.paksap-group-self:focus-visible{outline:2px solid #a4d1ff;outline-offset:3px;}
+.paksap-self-preview .paksap-call-video{object-fit:cover;}
+@media(orientation:landscape) and (min-width:600px){
+  .paksap-call-overlay .paksap-self-preview{width:clamp(120px,21vw,220px);aspect-ratio:16/10}
+}
+.paksap-call-overlay[data-video-stage=true] footer button{min-height:44px;min-width:44px;}
+.paksap-call-overlay[data-video-stage=true] header button{min-height:40px;min-width:40px;}
+.paksap-call-mini button{min-height:36px;min-width:36px;}
+/* Reduce layout/paint work on all shared app surfaces, not animations on
+   active video frames. Buttons react immediately without moving layout. */
+@layer base {
+  button:not(:disabled),[role=button]{-webkit-tap-highlight-color:transparent;touch-action:manipulation;}
+  button:not(:disabled):focus-visible,[role=button]:focus-visible{outline:2px solid var(--ps-accent);outline-offset:2px;}
+  input,textarea,select{scroll-margin-block:12px;}
+}
+@media(prefers-reduced-motion:reduce){
+  .paksap-workspace *, .paksap-call-overlay *, .paksap-call-mini *, [data-group-call-active=true] *{
+    scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important;
+  }
+}
+
+[data-group-live=true] .paksap-group-remote{height:100%;width:100%;cursor:pointer;}
+[data-group-live=true] .paksap-group-stage[data-count="3"] .paksap-group-remote:first-child{grid-column:1/-1;}
+@media(orientation:landscape) and (min-width:600px){[data-group-live=true] .paksap-group-stage[data-count="3"] .paksap-group-remote:first-child{grid-column:auto;}}
+.paksap-group-self{position:fixed;right:12px;bottom:max(16px,env(safe-area-inset-bottom));width:clamp(95px,25vw,185px);height:clamp(116px,30vh,220px);z-index:6;overflow:hidden;border-radius:16px;box-shadow:0 8px 24px #0008;touch-action:none;cursor:grab;user-select:none;}
+.paksap-group-self .paksap-group-tile{width:100%;height:100%;}
+[data-group-call-active=true]:not([data-group-live=true]) .paksap-group-stage{grid-template-columns:1fr;}
+html[data-paksap-native-pip=true] [data-group-call-active=true],html[data-paksap-native-pip=true] [data-group-call-active=true]>div,html[data-paksap-native-pip=true] [data-group-call-active=true] .paksap-group-stage{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;background:#081220!important;padding:0!important;margin:0!important;}
+html[data-paksap-native-pip=true] [data-group-call-active=true] :is(header,footer,.paksap-group-self),html[data-paksap-native-pip=true] [data-group-call-active=true] .paksap-group-content>:not(.paksap-group-stage){display:none!important;}
+html[data-paksap-native-pip=true] [data-group-call-active=true] .paksap-group-stage{overflow:hidden!important;z-index:100;}
+html[data-paksap-native-pip=true] [data-group-call-active=true] .paksap-group-remote .paksap-group-tile{aspect-ratio:auto;height:100%;width:100%;}
+
+/* When connected, the canvas is the control surface. Tap it to reveal the
+   private self view and all call actions; tap again for an unobstructed image. */
+.paksap-call-overlay[data-video-stage=true]>header,
+.paksap-call-overlay[data-video-stage=true]>footer,
+.paksap-call-overlay[data-video-stage=true]>div:not(.paksap-call-main-stage){transition:opacity 150ms ease,visibility 150ms;}
+.paksap-call-overlay[data-video-stage=true][data-controls-visible=false]>header,
+.paksap-call-overlay[data-video-stage=true][data-controls-visible=false]>footer,
+.paksap-call-overlay[data-video-stage=true][data-controls-visible=false]>div:not(.paksap-call-main-stage){
+  opacity:0;visibility:hidden;pointer-events:none;
+}
+.paksap-call-overlay[data-video-stage=true] .paksap-video-stage [data-video-tile=remote]{touch-action:manipulation;}
+@media(prefers-reduced-motion:reduce){
+  .paksap-call-overlay[data-video-stage=true]>header,.paksap-call-overlay[data-video-stage=true]>footer,.paksap-call-overlay[data-video-stage=true]>div:not(.paksap-call-main-stage){transition:none;}
+}.paksap-self-preview[data-fit=contain] .paksap-call-video{object-fit:contain;}
+
+/* Public homepage: a locally hosted photograph is the hero's background,
+   not a third-party request or an additional marketing card. Keep all
+   credential fields on a fully opaque, theme-aware surface. */
+.paksap-public-hero {
+  position:relative;isolation:isolate;overflow:hidden;border-radius:24px;
+  background:#102640;padding:clamp(16px,2.6vw,32px);align-items:stretch;
+}
+.paksap-public-hero-photo{position:absolute;inset:0;margin:0!important;z-index:-1;overflow:hidden;pointer-events:none;background:#183c63;}
+.paksap-public-hero-photo img{width:100%;height:100%;display:block;object-fit:cover;object-position:45% center;}
+.paksap-public-hero-photo::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(0deg,rgba(7,20,38,.97) 0%,rgba(7,20,38,.83) 24%,rgba(7,20,38,.18) 62%,transparent 100%),linear-gradient(90deg,rgba(7,20,38,.15),transparent 48%,rgba(7,20,38,.42));
+}
+.paksap-public-hero-copy{display:flex;flex-direction:column;justify-content:flex-end;align-self:stretch;padding:16px 4px 12px;min-height:350px;}
+.paksap-public-hero-copy h1,.paksap-public-hero-copy p,.paksap-public-hero-copy>div:not(.paksap-public-hero-photo){color:#fff!important;}
+.paksap-public-hero-copy :is(h1,p){text-shadow:0 1px 5px #071426c4;}
+.paksap-public-hero-copy h1{font-size:clamp(2rem,3.15vw,3.25rem);line-height:1.13;letter-spacing:-.035em;}
+.paksap-public-hero-copy>div:not(.paksap-public-hero-photo){color:#cce4ff!important;}
+.paksap-public-hero-actions{align-self:start;padding:18px;border-radius:20px;background:var(--ps-surface);color:var(--ps-text);border:1px solid var(--ps-line);box-shadow:0 10px 30px #06142626;}
+.paksap-public-hero-actions #paksap-account-form{max-width:none;border:0;background:transparent;padding:0;}
+.paksap-public-hero-actions #paksap-qr-login,.paksap-public-hero-actions #paksap-restore-file{max-width:none;}
+@media(max-width:1023px){
+  .paksap-public-hero{background:transparent;padding:0;border-radius:0;overflow:visible;isolation:auto;gap:16px;}
+  .paksap-public-hero-copy{position:relative;isolation:isolate;overflow:hidden;border-radius:22px;background:#102640;min-height:clamp(390px,65vw,480px);padding:clamp(160px,48vw,330px) 22px 22px;}
+  .paksap-public-hero-photo img{object-fit:contain;object-position:top center;}
+  .paksap-public-hero-photo::after{background:linear-gradient(0deg,rgba(7,20,38,.99),rgba(7,20,38,.96) 36%,rgba(7,20,38,.72) 52%,rgba(7,20,38,.10) 75%,transparent 100%);}
+  .paksap-public-hero-actions{padding:16px;}
+}
+.paksap-public-hero[data-compact=true]{background:transparent;padding:0;border-radius:0;overflow:visible;isolation:auto;gap:16px;}
+.paksap-public-hero[data-compact=true] .paksap-public-hero-copy{position:relative;isolation:isolate;overflow:hidden;background:#102640;border-radius:22px;padding:clamp(165px,27vw,260px) 22px 22px;min-height:410px;}
+@media(max-width:360px){.paksap-public-hero-copy,.paksap-public-hero[data-compact=true] .paksap-public-hero-copy{padding-inline:14px;}.paksap-public-hero-actions{padding:12px;}}
+
+.paksap-public-hero[data-compact=true] .paksap-public-hero-photo img{object-fit:contain;object-position:top center;}
+.paksap-public-hero[data-compact=true] .paksap-public-hero-photo::after{background:linear-gradient(0deg,#071426 0%,rgba(7,20,38,.96) 33%,rgba(7,20,38,.65) 55%,transparent 100%);}

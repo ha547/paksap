@@ -1,0 +1,445 @@
+name: PAKSAP CI
+
+on:
+  push:
+    branches: [main, master, free, 'device-only/**']
+    tags: ['v*']
+  pull_request:
+    branches: [main, master, free]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      android_release_ready: ${{ steps.verified_android.outputs.public_ready }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.12.0
+          cache: npm
+
+      - name: Set up Java for Android
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle
+            android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Production web and server build
+        run: npm run build
+
+      - name: Server hardening, pairing, and P2P tests
+        run: npm test
+
+      - name: Ensure real Chromium browser is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          for browser in google-chrome chromium chromium-browser; do
+            if command -v "$browser" >/dev/null && timeout 20 "$browser" --version; then
+              echo "CHROME_BIN=$(command -v "$browser")" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          npx --yes playwright@1.51.1 install --with-deps chromium
+          browser="$(find "$HOME/.cache/ms-playwright" -type f -name chrome -executable -print -quit)"
+          test -n "$browser"
+          "$browser" --version
+          echo "CHROME_BIN=$browser" >> "$GITHUB_ENV"
+
+      - name: Install isolated TURN test relay
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends coturn
+
+      - name: Real-browser encrypted history and WebRTC fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PAKSAP_TEST_TURN=1
+          export TURN_SHARED_SECRET="$(openssl rand -hex 32)"
+          export TURN_URLS='turn:127.0.0.1:34789?transport=udp,turn:127.0.0.1:34789?transport=tcp'
+          RELAY_IP="$(ip -4 route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p' | head -1)"
+          [[ "$RELAY_IP" =~ ^[0-9.]+$ ]]
+          turnserver -c /dev/null --no-cli --no-tls --no-dtls \
+            --listening-ip=127.0.0.1 --relay-ip="$RELAY_IP" \
+            --listening-port=34789 --min-port=49000 --max-port=49199 \
+            --realm=paksap-fixture.invalid --use-auth-secret --static-auth-secret="$TURN_SHARED_SECRET" \
+            --no-multicast-peers --pidfile="$RUNNER_TEMP/paksap-turn.pid" \
+            --log-file="$RUNNER_TEMP/paksap-turn.log" --simple-log &
+          TURN_PID=$!
+          trap 'kill "$TURN_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if (echo >/dev/tcp/127.0.0.1/34789) 2>/dev/null; then break; fi
+            kill -0 "$TURN_PID"
+            sleep 1
+          done
+          (echo >/dev/tcp/127.0.0.1/34789) 2>/dev/null
+          npm run test:browser
+
+      - name: Two-account location and status browser tests
+        run: npm run test:social
+
+      - name: Counter-only offline browser regression and reconnect
+        run: npm run test:offline
+
+      - name: Pairing storage tests
+        run: npm run test:pairing-storage
+
+      - name: P2P messaging bridge tests
+        run: npm run test:p2p-bridge
+
+      - name: P2P hook integration tests
+        run: npm run test:p2p-hook
+
+      - name: P2P file-transfer protocol tests
+        run: npm run test:p2p-file
+
+      - name: Prepare APK signing
+        shell: bash
+        # Never expose the permanent signer to pull request builds.
+        env:
+          ANDROID_KEYSTORE_B64: ${{ github.ref == 'refs/heads/free' && secrets.PAKSAP_ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/free' && secrets.PAKSAP_ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/free' && secrets.PAKSAP_ANDROID_KEY_ALIAS || '' }}
+          ANDROID_SIGNER_SHA256: ${{ github.ref == 'refs/heads/free' && vars.PAKSAP_ANDROID_SIGNER_SHA256 || '' }}
+        run: bash scripts/prepare-android-signing.sh
+
+      - name: Resolve the installed Android release identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Preview CI must not reach or replace the public APK.
+          [[ -n "${PAKSAP_ANDROID_EXPECTED_CERT:-}" ]] || exit 0
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://paksap.com/downloads/files/paksap-android.apk -o "$RUNNER_TEMP/paksap-previous.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose --print-certs "$RUNNER_TEMP/paksap-previous.apk" > "$RUNNER_TEMP/paksap-previous-cert.txt"
+          PREVIOUS_CERT="$(bash scripts/verify-android-certificate.sh "$RUNNER_TEMP/paksap-previous-cert.txt")"
+          [[ "$PREVIOUS_CERT" == "$PAKSAP_ANDROID_EXPECTED_CERT" ]] || { echo 'Original public APK signer differs from the configured certificate. Refusing to replace it.'; exit 1; }
+          "$AAPT" dump badging "$RUNNER_TEMP/paksap-previous.apk" > "$RUNNER_TEMP/paksap-previous-badging.txt"
+          PACKAGE="$(sed -nE "s/^package: name='([^']+)'.*/\1/p" "$RUNNER_TEMP/paksap-previous-badging.txt")"
+          VERSION="$(sed -nE "s/^package: .*versionCode='([0-9]+)'.*/\1/p" "$RUNNER_TEMP/paksap-previous-badging.txt")"
+          [[ "$PACKAGE" == com.paksap.app || "$PACKAGE" == com.paksap.messenger ]] || { echo 'Unrecognized existing APK package. Refusing to replace it.'; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+$ && "$VERSION" -lt 2100000000 ]]
+          printf 'PAKSAP_ANDROID_RELEASE_PACKAGE=%s\nPAKSAP_ANDROID_PREVIOUS_VERSION=%s\n' "$PACKAGE" "$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build signed Android APK and app bundle
+        working-directory: android
+        run: |
+          set -eo pipefail
+          export PAKSAP_ANDROID_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          if [[ -n "${PAKSAP_ANDROID_PREVIOUS_VERSION:-}" && "$PAKSAP_ANDROID_VERSION_CODE" -le "$PAKSAP_ANDROID_PREVIOUS_VERSION" ]]; then
+            export PAKSAP_ANDROID_VERSION_CODE="$((PAKSAP_ANDROID_PREVIOUS_VERSION + 1))"
+          fi
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon assembleRelease bundleRelease 2>&1 | tee "$RUNNER_TEMP/android-build.log"; then exit 0; fi
+            # Retry dependency transport throttling, not deterministic compile failures.
+            if ! grep -Eq '429|Too Many Requests|Connection timed out|Read timed out' "$RUNNER_TEMP/android-build.log" || [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt*20))
+          done
+
+      - name: Verify APK, app bundle, and signing certificate
+        id: verified_android
+        run: |
+          set -euo pipefail
+          mkdir -p release-android
+          cp android/app/build/outputs/apk/release/app-release.apk release-android/paksap-android.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose --print-certs release-android/paksap-android.apk | tee "$RUNNER_TEMP/paksap-cert.txt"
+          CERT="$(bash scripts/verify-android-certificate.sh "$RUNNER_TEMP/paksap-cert.txt")"
+          [[ "$CERT" =~ ^[a-f0-9]{64}$ ]] || { echo "APK certificate verification failed"; exit 1; }
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$AAPT" dump badging release-android/paksap-android.apk > "$RUNNER_TEMP/paksap-badging.txt"
+          if [[ -n "${PAKSAP_ANDROID_EXPECTED_CERT:-}" ]]; then
+            EXPECTED_PACKAGE="${PAKSAP_ANDROID_RELEASE_PACKAGE:?}"
+          else
+            EXPECTED_PACKAGE=com.paksap.messenger.preview
+          fi
+          grep -Fq "package: name='$EXPECTED_PACKAGE'" "$RUNNER_TEMP/paksap-badging.txt"
+          VERSION_CODE="$(sed -nE "s/^package: .*versionCode='([0-9]+)'.*/\1/p" "$RUNNER_TEMP/paksap-badging.txt")"
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
+          printf '%s\n' "$VERSION_CODE" > release-android/ANDROID-VERSION-CODE.txt
+          printf '%s\n' "$EXPECTED_PACKAGE" > release-android/ANDROID-PACKAGE-NAME.txt
+          grep -Fq "launchable-activity: name='com.paksap.app.MainActivity'" "$RUNNER_TEMP/paksap-badging.txt"
+          cp android/app/build/outputs/bundle/release/app-release.aab release-android/paksap-android.aab
+          jarsigner -verify release-android/paksap-android.aab | tee "$RUNNER_TEMP/paksap-bundle-verification.txt"
+          grep -Fq 'jar verified.' "$RUNNER_TEMP/paksap-bundle-verification.txt"
+          BUNDLE_CERT="$(keytool -printcert -jarfile release-android/paksap-android.aab | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+)[[:space:]]*$/\1/p' | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)"
+          [[ "$BUNDLE_CERT" == "$CERT" ]] || { echo 'App bundle signature differs from the APK signature'; exit 1; }
+          if [[ -n "${PAKSAP_ANDROID_EXPECTED_CERT:-}" ]]; then
+            [[ "$VERSION_CODE" -gt "$PAKSAP_ANDROID_PREVIOUS_VERSION" ]] || { echo 'APK version is not newer than the installed release. Refusing to publish.'; exit 1; }
+            [[ "$CERT" == "$PAKSAP_ANDROID_EXPECTED_CERT" ]] || { echo 'APK signer differs from the pinned certificate. Refusing to publish.'; exit 1; }
+            echo 'public_ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'public_ready=false' >> "$GITHUB_OUTPUT"
+          fi
+          printf '%s\n' "$CERT" > release-android/ANDROID-CERT-SHA256.txt
+          python3 - <<'PY'
+          import zipfile,re
+          with zipfile.ZipFile('release-android/paksap-android.apk') as apk:
+              names=set(apk.namelist())
+              shell='assets/paksap-web/'
+              assert shell+'index.html' in names,'No bundled APK application shell'
+              html=apk.read(shell+'index.html').decode('utf-8')
+              refs=re.findall(r'(?:src|href)="(/assets/[^"]+)"',html)
+              assert refs and all(shell+ref.lstrip('/') in names for ref in refs),'Missing bundled JS or CSS'
+              assert shell+'paksap-icon-512.png' in names,'Missing owner logo'
+              assert shell+'install-app.js' in names,'Missing installation guidance script'
+              print('Bundled Android application shell and its entry assets verified.')
+          with zipfile.ZipFile('release-android/paksap-android.aab') as bundle:
+              assert 'base/assets/paksap-web/index.html' in bundle.namelist(),'App bundle missing the application shell'
+          PY
+
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-web-build
+          path: |
+            dist/
+            dist-server/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-android-apk
+          path: release-android/paksap-android.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Android app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-android-app-bundle
+          path: |
+            release-android/paksap-android.aab
+            release-android/ANDROID-CERT-SHA256.txt
+            release-android/ANDROID-VERSION-CODE.txt
+            release-android/ANDROID-PACKAGE-NAME.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  github-release:
+    # Prevent publishing debug/preview artifacts as a production release.
+    # Set repository variable PAKSAP_RELEASE_APPROVED=true only after the
+    # readiness audit, signed platform builds, and external smoke tests pass.
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PAKSAP_RELEASE_APPROVED == 'true'
+    needs: [verify, ios-simulator, windows-desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Publish GitHub release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/paksap-web-build/**
+
+  ios-simulator:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.12.0
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build web assets
+        run: npm run build
+      - name: Generate and sync iOS Capacitor project
+        run: |
+          npx cap add ios
+          npx cap sync ios
+          # iOS requires a user-facing purpose description before media permission requests.
+          plist=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription PAKSAP uses your camera for video calls and QR device linking." "$plist" || /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string PAKSAP uses your camera for video calls and QR device linking." "$plist"
+          /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription PAKSAP uses your microphone for encrypted calls and voice notes." "$plist" || /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string PAKSAP uses your microphone for encrypted calls and voice notes." "$plist"
+          /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription PAKSAP shares your location only with contacts you choose while the app is active." "$plist" || /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string PAKSAP shares your location only with contacts you choose while the app is active." "$plist"
+          # Keep the owner's PAKSAP logo in the simulator app icon as well.
+          find ios/App/App/Assets.xcassets/AppIcon.appiconset -name '*.png' -print0 | while IFS= read -r -d '' icon; do
+            width=$(sips -g pixelWidth "$icon" | awk '/pixelWidth:/{print $2}')
+            height=$(sips -g pixelHeight "$icon" | awk '/pixelHeight:/{print $2}')
+            sips -z "$height" "$width" public/paksap-maskable-512.png --out "$icon" >/dev/null
+          done
+      - name: Confirm Xcode and Swift toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Build iOS simulator application
+        run: xcodebuild -project ios/App/App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build
+      - name: Upload iOS simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-ios-simulator-app
+          path: ios/build/Build/Products/Debug-iphonesimulator/App.app
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build Windows desktop client
+        run: dotnet publish windows/Paksap.Desktop/Paksap.Desktop.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PaksapReleaseCode=${{ github.run_number }} --output windows/publish
+      - name: Package Windows desktop client
+        shell: pwsh
+        run: Compress-Archive -Path windows/publish/* -DestinationPath paksap-windows.zip -Force
+      - name: Upload Windows desktop client
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-windows-desktop
+          path: paksap-windows.zip
+          if-no-files-found: error
+          retention-days: 14
+
+
+
+  public-downloads:
+    # Windows can publish independently of Android. Only the pinned, verified
+    # persistent signer may replace the permanent Android download. An unsigned
+    # or disposable build must never be advertised as an in-place update.
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/free' && (needs.verify.result == 'success' || needs.windows-desktop.result == 'success')
+    needs: [verify, windows-desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    concurrency:
+      group: paksap-public-downloads
+      cancel-in-progress: false
+    steps:
+      - name: Check that this is still the latest production (free) commit
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HEAD="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/free" --jq .object.sha)"
+          if [[ "$HEAD" == "$GITHUB_SHA" ]]; then echo 'ready=true' >> "$GITHUB_OUTPUT"; else echo 'ready=false' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@v4
+        if: steps.current.outputs.ready == 'true' && needs.verify.result == 'success'
+        with:
+          name: paksap-android-apk
+          path: android-download
+      - uses: actions/download-artifact@v4
+        if: steps.current.outputs.ready == 'true' && needs.verify.result == 'success'
+        with:
+          name: paksap-android-app-bundle
+          path: android-bundle
+      - uses: actions/download-artifact@v4
+        if: steps.current.outputs.ready == 'true' && needs.windows-desktop.result == 'success'
+        with:
+          name: paksap-windows-desktop
+          path: windows-download
+      - name: Publish verified platform packages and accurate checksums
+        if: steps.current.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_PUBLIC_READY: ${{ needs.verify.outputs.android_release_ready }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-files checksums
+          if [[ -f windows-download/paksap-windows.zip ]]; then
+            cp windows-download/paksap-windows.zip release-files/
+          fi
+          if [[ -f android-download/paksap-android.apk ]]; then
+            if [[ "$ANDROID_PUBLIC_READY" == true ]]; then
+              cp android-download/paksap-android.apk release-files/
+              cp android-bundle/ANDROID-CERT-SHA256.txt release-files/
+            else
+              # A disposable signer cannot update a previous preview. Publish
+              # a commit-specific, explicitly distinct test package only.
+              PREVIEW="paksap-android-preview-${GITHUB_SHA:0:12}.apk"
+              cp android-download/paksap-android.apk "release-files/$PREVIEW"
+              cp android-bundle/ANDROID-CERT-SHA256.txt "release-files/${PREVIEW%.apk}-CERT-SHA256.txt"
+            fi
+          fi
+          if ! gh release view downloads --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create downloads --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "PAKSAP direct-install downloads" --notes "Verified direct-install packages. See the download page for platform instructions."
+          fi
+          # Retain and checksum the untouched platform asset too, without
+          # re-uploading it or misrepresenting its build date.
+          for file in paksap-android.apk paksap-windows.zip; do
+            if [[ -f "release-files/$file" ]]; then
+              cp "release-files/$file" checksums/
+            elif gh release view downloads --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$file"; then
+              gh release download downloads --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir checksums
+            fi
+          done
+          if [[ -n "$(ls -A checksums)" ]]; then
+            (cd checksums && sha256sum *) > release-files/SHA256SUMS.txt
+          fi
+          if [[ -n "${PREVIEW:-}" ]]; then
+            (cd release-files && sha256sum "$PREVIEW") > "release-files/${PREVIEW%.apk}-SHA256.txt"
+          fi
+          gh release upload downloads --repo "$GITHUB_REPOSITORY" release-files/* --clobber
+          gh release edit downloads --repo "$GITHUB_REPOSITORY" --title "PAKSAP direct-install downloads" --prerelease --notes "Windows: unsigned self-contained WebView2 desktop client. Android: paksap-android.apk retains its prior signer until the permanent release certificate is configured. Commit-specific paksap-android-preview-*.apk packages are verified test builds with disposable signers, not in-place updates: keep your previous installation and verify encrypted backup recovery before any removal. See https://paksap.com/downloads.html for installation guidance."
+
+      - name: Publish verified packages to the official PAKSAP website
+        if: steps.current.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="https://paksap.com/api/downloads/publish"
+          publish() {
+            local file="$1" name="$2" digest token
+            local -a metadata=()
+            if [[ "$name" == paksap-android.apk ]]; then
+              local version package
+              version="$(cat android-bundle/ANDROID-VERSION-CODE.txt)"
+              package="$(cat android-bundle/ANDROID-PACKAGE-NAME.txt)"
+              [[ "$package" == com.paksap.app || "$package" == com.paksap.messenger ]]
+              [[ "$version" =~ ^[0-9]+$ ]]
+              metadata=(-H "X-Package-Version-Code: $version" -H "X-Package-Name: $package")
+            elif [[ "$name" == paksap-windows.zip ]]; then
+              metadata=(-H "X-Package-Version-Code: $GITHUB_RUN_NUMBER")
+            fi
+            digest="$(sha256sum "$file" | cut -d ' ' -f 1)"
+            token="$(curl --fail --silent --show-error --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=paksap-production-download-publisher" | jq -er .value)"
+            echo "::add-mask::$token"
+            curl --fail --silent --show-error --retry 4 --retry-delay 5 --retry-all-errors --max-time 180 -H "Authorization: Bearer $token" -H "X-Package-SHA256: $digest" "${metadata[@]}" -H "Content-Type: application/octet-stream" --upload-file "$file" "$endpoint/$name"
+          }
+          for file in paksap-windows.zip paksap-android.apk; do
+            if [[ -f "release-files/$file" ]]; then publish "release-files/$file" "$file"; fi
+          done
+          shopt -s nullglob
+          for file in release-files/paksap-android-preview-*.apk; do
+            publish "$file" paksap-android-preview.apk
+          done

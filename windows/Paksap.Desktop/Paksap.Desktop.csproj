@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>PAKSAP</AssemblyName>
+    <RootNamespace>Paksap.Desktop</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>paksap.ico</ApplicationIcon>
+    <PaksapReleaseCode Condition="'$(PaksapReleaseCode)' == ''">1</PaksapReleaseCode>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="paksap.ico" />
+    <AssemblyMetadata Include="PaksapReleaseCode" Value="$(PaksapReleaseCode)" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+</Project>

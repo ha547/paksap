@@ -1,0 +1,57 @@
+/** Local-only connection watchdog. Transport activity is not proof that an
+ * unauthenticated WebSocket can route messages. Use independent deadlines. */
+export const SIGNAL_CONNECT_TIMEOUT_MS = 15000;
+export const SIGNAL_AUTH_TIMEOUT_MS = 20000;
+export const SIGNAL_IDLE_TIMEOUT_MS = 45000;
+
+export function signalingStalled(input:{
+  now:number; readyState:number; createdAt:number; openedAt:number|null;
+  lastSignalAt:number; authenticated:boolean; expectsAuthentication:boolean;
+}):boolean {
+  if(input.readyState===0)return input.now-input.createdAt>=SIGNAL_CONNECT_TIMEOUT_MS;
+  if(input.readyState!==1)return false;
+  if(!input.authenticated)return input.expectsAuthentication&&input.openedAt!==null&&input.now-input.openedAt>=SIGNAL_AUTH_TIMEOUT_MS;
+  return input.now-input.lastSignalAt>=SIGNAL_IDLE_TIMEOUT_MS;
+}
+
+/** Only the current authenticated open socket may carry signaling or relays. */
+export function authenticatedSocket<T extends {readyState:number}>(socket:T|null,registered:T|null):T|null {
+  return socket&&socket===registered&&socket.readyState===1?socket:null;
+}
+
+// Best effort while the OS allows the app to execute. Visibility is not a
+// prerequisite for an authenticated device to remain reachable.
+export const SIGNAL_PING_INTERVAL_MS = 15000;
+export function shouldPingSignaling(online:boolean,readyState:number,authenticated:boolean,now:number,lastPingAt:number):boolean {
+  return online&&readyState===1&&authenticated&&now-lastPingAt>=SIGNAL_PING_INTERVAL_MS;
+}
+export function callIceNeedsRecovery(connectionState:string,iceConnectionState:string):boolean {
+  return connectionState==='failed'||connectionState==='disconnected'||iceConnectionState==='failed'||iceConnectionState==='disconnected';
+}
+
+// An answered call may recover before its first media connection succeeds.
+// Ringing/calling sessions cannot renegotiate: the recipient has not accepted.
+export function callCanRecover(status:string|undefined):boolean {
+  return status==='connecting'||status==='connected';
+}
+
+// Old WebViews may expose ICE state but not the aggregate connectionState.
+// On newer engines never declare the call connected before DTLS completes.
+export function callMediaConnected(connectionState:string|undefined,iceConnectionState:string):boolean {
+  if(iceConnectionState==='failed'||iceConnectionState==='disconnected'||iceConnectionState==='closed')return false;
+  return connectionState===undefined
+    ? iceConnectionState==='connected'||iceConnectionState==='completed'
+    : connectionState==='connected';
+}
+
+// Audio/video must only negotiate direct host/STUN-discovered candidates.
+// Reject TURN URLs even if an ICE response contains mixed STUN/TURN entries.
+export function directMediaIceServers(servers:readonly RTCIceServer[],fallback:readonly RTCIceServer[]=[]):RTCIceServer[] {
+  const filter=(list:readonly RTCIceServer[])=>list.flatMap(server=>{
+    const urls=(typeof server?.urls==='string'?[server.urls]:Array.isArray(server?.urls)?server.urls:[])
+      .filter((url):url is string=>typeof url==='string'&&/^stuns?:[^\s]+$/i.test(url));
+    return urls.length?[{urls}]:[];
+  });
+  const selected=filter(servers);
+  return selected.length?selected:filter(fallback);
+}

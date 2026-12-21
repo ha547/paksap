@@ -1,0 +1,505 @@
+<!doctype html><html><head><meta charset="utf-8"><title>PAKSAP device outbox browser verification</title></head><body>
+<pre id="result">Ready</pre>
+<script type="module">
+import React from 'react';
+import '../src/index.css';
+import {EMPTY_CALL_STATS,configureVideoQuality,summarizeCallStats} from '../src/services/callQuality.ts';
+import {setupRelayFixture,relayCallTest,closeRelayFixture} from './browser-relay-call.mjs';
+Object.assign(window,{setupRelayFixture,relayCallTest,closeRelayFixture});
+import {createRoot} from 'react-dom/client';
+import {CallOverlay} from '../src/components/CallOverlay.tsx';
+import {AccountForm} from '../src/components/AccountForm.tsx';
+import {ReactionPicker,MessageReaction} from '../src/components/ReactionPicker.tsx';
+import {isCustomReaction} from '../src/services/customReactions.ts';
+import {composeCameraTracks,replaceCameraFeed} from '../src/services/dualCamera.ts';
+import {GroupCallsPanel} from '../src/components/GroupCallsPanel.tsx';
+import {GROUP_UPDATE_PREFIX,groupTicketPayload,newGroupRoomId,receiveGroupUpdate,loadSavedGroups} from '../src/services/managedGroups.ts';
+import {signCallPayload} from '../src/crypto/paksapCallCrypto.ts';
+import {GroupCallRooms} from '../src/server/groupCallRooms.ts';
+import { saveLocalMessage, readLocalMessage, readLocalMessages, clearLocalHistory, mutateLocalMessage, restoreLocalOwnerSnapshot } from '../src/services/localEncryptedHistory.ts';
+import { isPendingDelivery, applyDeliveryReceipt } from '../src/services/deviceOutbox.ts';
+import { P2PDataChannelTransport } from '../src/services/p2pDataChannel.ts';
+import { generateIdentityBundle, encryptMessageForPeer, decryptMessageEnvelope } from '../src/crypto/paksapCrypto.ts';
+import {authenticateOwned,restoreOwnedUser,ownedAccountCapability,publishOwnedProfile,getOwnedProfile,signOwnedSocketChallenge,saveOwnedIdentity,loadOwnedIdentity,mutateOwnedWorkspace,loadOwnedWorkspace,logoutOwned,importLegacyWorkspace} from '../src/services/ownedAccountClient.ts';
+import {createDeviceBackup,restoreDeviceBackup} from '../src/services/deviceBackup.ts';
+import {prepareChatWallpaper,saveChatWallpaper,loadChatWallpaper} from '../src/services/chatWallpaper.ts';
+import {getDeterministicConvId} from '../src/services/paksapPrivacy.ts';
+import {createEncryptedFileManifest,encryptFileChunk,encodeEncryptedChunk,storeEncryptedFileChunk,clearLocalFiles,downloadEncryptedFile,verifyEncryptedFileChunk} from '../src/services/paksapFileTransfer.ts';
+window.fixtureBootId = crypto.randomUUID();
+const owner = 'outbox_browser_alice', peer = 'outbox_browser_bob', conversationId = 'browser_test_chat';
+const check = (value, message) => { if (!value) throw new Error(message); };
+const read = () => readLocalMessages(conversationId, owner);
+window.mountReactionFixture=()=>{
+  const host=document.createElement('div');host.id='reaction-fixture';document.body.prepend(host);
+  const root=createRoot(host);
+  window.reactionFixtureValue='';
+  function Fixture(){
+    const [value,setValue]=React.useState('');
+    return React.createElement(React.Fragment,null,
+      React.createElement(ReactionPicker,{busy:false,onSelect:async next=>{window.reactionFixtureValue=next;setValue(next);}}),
+      React.createElement(MessageReaction,{value}));
+  }
+  root.render(React.createElement(Fixture));
+  window.closeReactionFixture=()=>{root.unmount();host.remove();};
+  window.reactionFixtureValid=()=>isCustomReaction(window.reactionFixtureValue);
+};
+window.accountFormRaceTest=async()=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  let calls=0,rejectFirst;
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const until=async(test,label)=>{for(let i=0;i<80;i++){if(test())return;await wait(25);}throw Error(label);};
+  try{
+    root.render(React.createElement(AccountForm,{onSubmit:()=>{calls++;return calls===1?new Promise((_,reject)=>{rejectFirst=reject;}):Promise.resolve(true);}}));
+    await until(()=>host.querySelector('#paksap-continue-guest'),'Guest action unavailable');
+    const guest=host.querySelector('#paksap-continue-guest');
+    guest.click();guest.click();
+    await until(()=>guest.disabled,'Submission did not disable guest action');
+    check(calls===1&&host.querySelector('#account-password').disabled,'Account submission accepted a second action or left fields editable');
+    rejectFirst(new Error('internal testing detail'));
+    await until(()=>!guest.disabled&&host.querySelector('[role=alert]')?.textContent.includes('Unable to complete this request'),'Failed account action could not be retried');
+    check(!host.textContent.includes('internal testing detail'),'Raw account exception leaked to the interface');
+    guest.click();await until(()=>calls===2&&!guest.disabled,'Retry did not complete');
+    return 'Account submit lock, safe error recovery and retry: PASS';
+  }finally{root.unmount();host.remove();}
+};
+window.queueTest = async () => {
+  const alice = await generateIdentityBundle();
+  const bob = await generateIdentityBundle();
+  await saveOwnedIdentity(owner,alice);
+  await saveOwnedIdentity(peer,bob);
+  const plaintext = 'Browser-only pending message';
+  const env = await encryptMessageForPeer({senderUid:owner,recipientUid:peer,plaintext,ratchetCounter:1,senderIdentity:alice,recipientEcdhPub:bob.ecdhPub});
+  const envelope = {...env,id:'outbox-browser-test',senderUid:owner,recipientUid:peer,msgType:'text',status:'sent',createdAtMs:Date.now(),expiresAtMs:0};
+  await saveLocalMessage({id:owner+':'+envelope.id,conversationId,ownerId:owner,createdAt:envelope.createdAtMs,payload:{envelope,plaintext,verifiedSignature:true,pendingDelivery:true}});
+  const rows = await read();
+  check(rows.length === 1 && isPendingDelivery(rows[0],owner,peer),'Queue not persisted');
+  check((await readLocalMessages(conversationId,peer)).length === 0,'Cross-account history leaked');
+  check((await readLocalMessage(rows[0].id,owner))?.payload.plaintext===plaintext,'Direct record lookup failed');
+  check(!(await readLocalMessage(rows[0].id,peer)),'Single record lookup leaked another owner');
+  check(!(await readLocalMessage('unknown',owner)),'Missing record was not handled');
+  return 'Encrypted IndexedDB save and owner isolation: PASS';
+};
+window.voiceCancelTest=async()=>{
+  const base={id:owner+':voice-cas',ownerId:owner,conversationId:'voice-cas-test',createdAt:Date.now(),payload:{pendingDelivery:true,deliveryAttempted:false}};
+  await saveLocalMessage(base);
+  const wrongOwner=await mutateLocalMessage(base.id,peer,()=>null);
+  check(!wrongOwner.changed,'Wrong account can cancel recording');
+  const [claim,cancel]=await Promise.all([
+    mutateLocalMessage(base.id,owner,p=>p.pendingDelivery?{...p,deliveryAttempted:true}:undefined),
+    mutateLocalMessage(base.id,owner,p=>p.pendingDelivery&&!p.deliveryAttempted?null:undefined)
+  ]);
+  check(claim.changed!==cancel.changed,'Send and cancellation both won');
+  const rows=await readLocalMessages(base.conversationId,owner);
+  check(claim.changed?rows[0]?.payload.deliveryAttempted===true:rows.length===0,'Atomic claim/cancel failed');
+  await clearLocalHistory(base.conversationId,owner);
+  return 'Encrypted voice cancel and send race: PASS';
+};
+window.deliveryTest = async () => {
+  const rows = await read();
+  check(rows.length===1 && isPendingDelivery(rows[0],owner,peer),'Queue lost after page reload');
+  const alice = await loadOwnedIdentity(owner);
+  const bob = await loadOwnedIdentity(peer);
+  check(alice && bob,'Encrypted keys lost after reload');
+  let left, right, chainA=Promise.resolve(),chainB=Promise.resolve();
+  let received=0, rejectDelivery;
+  const receipt = new Promise((resolve,reject) => {
+    rejectDelivery=reject;
+    left = new P2PDataChannelTransport({iceServers:[],getLocalUid:()=>owner,sendSignal:signal=>{
+      chainB=chainB.then(()=>right.handleSignal({...signal,fromUid:owner})).catch(reject);
+    },onMessage:async (_,packet)=>{
+      try {
+        check(packet.kind==='receipt','Not a receipt');
+        const local=(await read())[0];
+        const updated=applyDeliveryReceipt(local.payload,owner,peer,packet.status);
+        check(updated,'Invalid receipt');
+        await saveLocalMessage({...local,payload:updated});
+        resolve();
+      } catch(e) {reject(e);}
+    }});
+    right = new P2PDataChannelTransport({iceServers:[],getLocalUid:()=>peer,sendSignal:signal=>{
+      chainA=chainA.then(()=>left.handleSignal({...signal,fromUid:peer})).catch(reject);
+    },onMessage:async (_,packet)=>{
+      try {
+        const e=packet.envelope;
+        const decrypted=await decryptMessageEnvelope({...e,myIdentity:bob,senderIdentitySignPub:alice.identitySignPub});
+        check(decrypted.verifiedSignature&&decrypted.plaintext==='Browser-only pending message','Invalid E2EE message');
+        received++;
+        await saveLocalMessage({id:peer+':'+e.id,conversationId,ownerId:peer,createdAt:e.createdAtMs,payload:{envelope:e,plaintext:decrypted.plaintext,verifiedSignature:true}});
+        right.send(owner,{kind:'receipt',status:'delivered'});
+      } catch(e) {reject(e);}
+    }});
+  });
+  const timer=setTimeout(()=>rejectDelivery(new Error('WebRTC or receipt timed out')),20000);
+  try {
+    await left.connect(peer);
+    for(let i=0;i<100&&!left.isConnected(peer);i++) await new Promise(r=>setTimeout(r,100));
+    check(left.isConnected(peer),'Direct WebRTC connection failed');
+    for(let i=0;i<100&&(!left.getPspStats(peer).negotiated||!right.getPspStats(owner).negotiated);i++)await new Promise(r=>setTimeout(r,50));
+    check(left.getPspStats(peer).negotiated&&right.getPspStats(owner).negotiated,'PSP negotiation failed');
+    await left.sendWithBackpressure(peer,{kind:'paksap:message:v1',envelope:rows[0].payload.envelope});
+    check(left.getPspStats(peer).sentFrames>0,'Message did not use PSP binary frames');
+    await receipt;
+    check(received===1,'Unexpected number of deliveries');
+    const result=(await read())[0];
+    check(!isPendingDelivery(result,owner,peer)&&result.payload.envelope.status==='delivered','Receipt not persisted');
+    check((await readLocalMessages(conversationId,peer)).length===1,'Recipient history not stored');
+    return 'Reload recovery, actual WebRTC DataChannel, E2EE decryption, persisted receipt: PASS';
+  } finally {clearTimeout(timer);left.closeAll();right.closeAll();}
+};
+// Real encrypted file bytes travel over two actual WebRTC endpoints.
+window.pspFileTransportTest=async(enableRemote)=>{
+  const file=new File([crypto.getRandomValues(new Uint8Array(65536)),crypto.getRandomValues(new Uint8Array(65536))],'psp-fixture.bin');
+  const manifest=await createEncryptedFileManifest({file,conversationId,senderUid:owner,recipientUid:peer});
+  const encrypted=await encryptFileChunk(file,manifest,0);
+  const chunk={kind:'paksap:file-chunk:v1',conversationId,senderUid:owner,recipientUid:peer,fileId:manifest.fileId,index:0,chunkCount:1,data:encodeEncryptedChunk(encrypted)};
+  let left,right,chainA=Promise.resolve(),chainB=Promise.resolve(),finish,fail;
+  const received=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});void received.catch(()=>{});
+  const timer=setTimeout(()=>fail(Error('PSP file transport timed out')),20000);
+  try{
+    left=new P2PDataChannelTransport({iceServers:[],enablePsp:true,maxMessageBytes:1024*1024,getLocalUid:()=>owner,
+      sendSignal:s=>{chainB=chainB.then(()=>right.handleSignal({...s,fromUid:owner})).catch(fail);},
+      onMessage:(_,p)=>{if(p.kind==='paksap:file-ack:v1'&&p.fileId===manifest.fileId)finish();}});
+    right=new P2PDataChannelTransport({iceServers:[],enablePsp:enableRemote,maxMessageBytes:1024*1024,getLocalUid:()=>peer,
+      sendSignal:s=>{chainA=chainA.then(()=>left.handleSignal({...s,fromUid:peer})).catch(fail);},
+      onMessage:async(_,p)=>{try{
+        check(p.kind===chunk.kind&&p.fileId===chunk.fileId&&p.data===chunk.data,'File chunk changed in transit');
+        await verifyEncryptedFileChunk(manifest,0,p.data);
+        right.send(owner,{kind:'paksap:file-ack:v1',fileId:manifest.fileId,index:0});
+      }catch(error){fail(error);}}});
+    await left.connect(peer);
+    for(let i=0;i<100&&(!left.isConnected(peer)||!right.isConnected(owner));i++)await new Promise(r=>setTimeout(r,50));
+    check(left.isConnected(peer)&&right.isConnected(owner),'File direct route failed');
+    if(enableRemote)for(let i=0;i<100&&(!left.getPspStats(peer).negotiated||!right.getPspStats(owner).negotiated);i++)await new Promise(r=>setTimeout(r,50));
+    check(left.getPspStats(peer).negotiated===enableRemote,'PSP capability fallback failed');
+    const start=performance.now();
+    await left.sendWithBackpressure(peer,chunk,16*1024);
+    await received;
+    const stats=left.getPspStats(peer),rightStats=right.getPspStats(owner);
+    check(enableRemote?stats.sentFrames>0&&stats.sentBytes===rightStats.receivedBytes&&stats.sentBytes<JSON.stringify(chunk).length:stats.sentFrames===0,'Unexpected wire encoding');
+    const route=await left.getSelectedRoute(peer);
+    check(route?.route==='direct','Local test did not select a direct route');
+    return (enableRemote?'PSP binary file':'Legacy fallback')+' verified encrypted chunk: PASS; '+JSON.stringify({bytes:stats.sentBytes,frames:stats.sentFrames,legacyJsonBytes:JSON.stringify(chunk).length,elapsedMs:Math.round(performance.now()-start),route});
+  }finally{clearTimeout(timer);left?.closeAll();right?.closeAll();}
+};
+window.ownedCreateTest = async () => {
+  const capability = await ownedAccountCapability();
+  check(capability.enabled && !capability.legacyGoogle, 'Owned-only account service not configured');
+  const user = await authenticateOwned({username:'browser_fixture',displayName:'Browser Fixture',password:'Fixture-only passphrase 2026'},true);
+  const bundle = await loadOwnedIdentity(user.uid);
+  const profile=await publishOwnedProfile(user,bundle);
+  check(profile.identityKeyPub===bundle.identitySignPub && profile.ecdhKeyPub===bundle.ecdhPub,'Directory key mismatch');
+  const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws');
+  try {
+    await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(new Error('Owned socket proof timed out')),10000);
+      ws.onmessage=async event=>{
+        try{
+          const msg=JSON.parse(event.data);
+          if(msg.type==='auth:challenge'){
+            const deviceId='browser_fixture_device';
+            const deviceProof=await signOwnedSocketChallenge(user,bundle,deviceId,msg.nonce);
+            ws.send(JSON.stringify({type:'auth:register',uid:user.uid,idToken:await user.getIdToken(),deviceId,deviceProof,...profile}));
+          }else if(msg.type==='auth:ready'){clearTimeout(timeout);resolve();}
+          else if(msg.type==='auth:error')throw new Error('Owned socket proof rejected');
+        }catch(error){clearTimeout(timeout);reject(error);}
+      };
+      ws.onerror=()=>{clearTimeout(timeout);reject(new Error('Owned socket connection failed'));};
+      ws.onclose=()=>{clearTimeout(timeout);reject(new Error('Owned socket closed before registration'));};
+    });
+    const ask=(packet,expected)=>new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Managed group signaling timed out: '+expected)),8000);
+      ws.onmessage=event=>{const m=JSON.parse(event.data);if(m.type===expected){clearTimeout(timer);resolve(m);}};
+      ws.send(JSON.stringify(packet));
+    });
+    const roomId=newGroupRoomId(user.uid);
+    await ask({type:'group:join',roomId},'group:error');
+    const wrong=await signCallPayload(groupTicketPayload(roomId,user.uid,'another_member'),bundle);
+    await ask({type:'group:join',roomId,ticket:wrong},'group:error');
+    const ticket=await signCallPayload(groupTicketPayload(roomId,user.uid,user.uid),bundle);
+    await ask({type:'group:join',roomId,ticket},'group:joined');
+    ws.send(JSON.stringify({type:'group:leave',roomId}));
+    const gid='grp_'+crypto.randomUUID().replaceAll('-','');
+    const recipient='managed_group_test_member';
+    const memberTicket=await signCallPayload(groupTicketPayload(roomId,user.uid,recipient),bundle);
+    const group={id:gid,name:'Managed group test',description:'Group details',adminUid:user.uid,members:[{uid:user.uid,name:'Creator'},{uid:recipient,name:'Member'}],revision:1,roomId,ticket:memberTicket};
+    const payload=GROUP_UPDATE_PREFIX+JSON.stringify({kind:'snapshot',group});
+    await receiveGroupUpdate(recipient,user.uid,payload);
+    check((await loadSavedGroups(recipient)).some(g=>g.id===gid&&g.adminUid===user.uid),'Member group data not persisted');
+    await receiveGroupUpdate(recipient,user.uid,GROUP_UPDATE_PREFIX+JSON.stringify({kind:'removed',id:gid,adminUid:user.uid,revision:2}));
+    await receiveGroupUpdate(recipient,user.uid,payload);
+    check((await loadSavedGroups(recipient)).find(g=>g.id===gid)?.removed===true,'Delayed update resurrected removed member');
+  }finally{ws.close();}
+  await mutateOwnedWorkspace(user,w=>({...w,disappearing:{fixture:60}}));
+  check(!document.cookie.includes('paksap_account'),'Session cookie exposed to JavaScript');
+  return 'First-party registration, signed public-key directory, device-authenticated WebSocket and encrypted workspace: PASS';
+};
+window.ownedLoginForLayout=async()=>{
+  const user=await authenticateOwned({username:'browser_fixture',displayName:'Browser Fixture',password:'Fixture-only passphrase 2026'},false);
+  await mutateOwnedWorkspace(user,w=>({...w,calls:[{id:'fixture-log-one',ownerId:user.uid,peerUid:'echo_vault_bot',peerName:'Echo fixture',mediaType:'audio',direction:'incoming',outcome:'missed',durationSeconds:0,sasCode:'',createdAtMs:Date.now()},{id:'fixture-log-two',ownerId:user.uid,peerUid:'echo_vault_bot',peerName:'Second fixture',mediaType:'video',direction:'outgoing',outcome:'connected',durationSeconds:15,sasCode:'',createdAtMs:Date.now()-1000}]}));
+  await mutateOwnedWorkspace(user,w=>({...w,contacts:[...w.contacts,...['Decline','Accept'].map((name,index)=>({id:'pk_request_fixture_'+index,ownerId:user.uid,contactUid:'pk_request_fixture_'+index,alias:name+' request fixture',paksapCode:'PK-REQUEST'+index,verifiedFingerprint:'',isVerified:false,isMuted:false,inbox:'request'}))]}));
+  return user;
+};
+window.ownedRestoreTest = async () => {
+  const user=await restoreOwnedUser();
+  check(user && user.username==='browser_fixture','Owned session lost on reload');
+  const bundle=await loadOwnedIdentity(user.uid);
+  const profile=await getOwnedProfile(user);
+  check(bundle && profile && bundle.identitySignPub===profile.identityKeyPub && bundle.ecdhPub===profile.ecdhKeyPub,'Identity key lost after reload');
+  const workspace=await loadOwnedWorkspace(user);
+  check(workspace.disappearing.fixture===60,'Private workspace lost after reload');
+  await logoutOwned(user);
+  check(await restoreOwnedUser()===null,'Session remains active after logout');
+  return 'Reload session, encrypted identity and settings, logout: PASS';
+};
+// Verify the actual video rendering component with a streamless incoming
+// WebRTC track and decoded frames. This fails if frames are garbled or
+// the overlay does not attach/play the received video.
+// Three independent group-call components with real WebRTC peers, using the
+// actual room registry for membership and signalling on this isolated page.
+window.groupCallTest=async()=>{
+  const id='grp_'+'e'.repeat(32);
+  const registry=new GroupCallRooms((client,message)=>queueMicrotask(()=>client.listener?.(message)),()=>false);
+  const clients=[];
+  const wait=async(fn,label,limit=20000)=>{
+    const end=Date.now()+limit;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw new Error(label);
+  };
+  const create=(uid,name)=>{
+    const host=document.createElement('div');document.body.append(host);
+    const root=createRoot(host),client={uid,name,host,root,listener:null};
+    clients.push(client);
+    const send=message=>{if(message.type==='group:join')registry.join(client,uid,name,message.roomId);else if(message.type==='group:leave')registry.leave(client);else if(message.type==='group:signal')registry.signal(client,uid,message.roomId,message.targetUid,message.signal);return true;};
+    root.render(React.createElement(GroupCallsPanel,{owner:uid,ownerName:name,contacts:[],signTicket:async()=>'',queueUpdate:async()=>({ok:false}),initialInvite:id,onClose:()=>{},send,subscribe:listener=>{client.listener=listener;return()=>{client.listener=null}},iceServers:()=>[]}));
+    return client;
+  };
+  try{
+    for(const [uid,label] of [['group_test_alice','Alice'],['group_test_bob','Bob'],['group_test_charlie','Charlie']]){
+      const client=create(uid,label);
+      await wait(()=>[...client.host.querySelectorAll('button')].some(b=>b.textContent==='Join call'&&!b.disabled),'Group join UI unavailable');
+      [...client.host.querySelectorAll('button')].find(b=>b.textContent==='Join call').click();
+      await wait(()=>client.host.textContent.includes('participants'),'Group join failed');
+    }
+    await wait(()=>clients.every(c=>c.host.textContent.includes('3 / 6 participants')&&[...c.host.querySelectorAll('.paksap-group-feed')].length===3&&c.host.textContent.split('Connected').length===3),'Three-member WebRTC connections did not establish');
+    registry.leave(clients[2]);clients[2].listener({type:'group:disconnected'});
+    await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 / 6 participants')),'Group disconnection did not update member count');
+    clients[2].listener({type:'group:reconnected'});
+    await wait(()=>clients.every(c=>c.host.textContent.includes('3 / 6 participants')&&c.host.textContent.split('Connected').length===3),'Automatic group rejoin after signaling loss failed');
+    clients[0].host.querySelector('[aria-label="Turn camera on"]').click();
+    await wait(()=>clients.slice(1).every(c=>[...c.host.querySelectorAll('.paksap-group-feed')].some(v=>!v.muted&&v.videoWidth>0&&v.readyState>=2)),'Group remote video did not render');
+    [...clients[2].host.querySelectorAll('button')].find(b=>b.textContent.includes('Leave')).click();
+    await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 / 6 participants')),'Group leave did not update member count');
+    return 'Three real WebRTC group participants, remote video, leave and membership updates: PASS';
+  }finally{for(const c of clients){c.root.unmount();registry.leave(c);c.host.remove();await clearLocalHistory('local-groups:'+c.uid,c.uid);}}
+};
+// Real WebRTC validates that both colored source halves reach one receiver.
+window.dualCameraTest=async()=>{
+  const source=(color)=>{
+    const c=document.createElement('canvas');c.width=320;c.height=240;
+    const ctx=c.getContext('2d');const paint=()=>{ctx.fillStyle=color;ctx.fillRect(0,0,320,240);};paint();
+    const timer=setInterval(paint,60),track=c.captureStream(20).getVideoTracks()[0];
+    return {track,close:()=>{clearInterval(timer);track.stop();}};
+  };
+  const front=source('#e02020'),rear=source('#2038e0');
+  const left=new RTCPeerConnection({iceServers:[]}),right=new RTCPeerConnection({iceServers:[]});
+  const video=document.createElement('video');video.muted=true;video.playsInline=true;video.autoplay=true;document.body.append(video);
+  let dual;const lp=[],rp=[];
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  left.onicecandidate=e=>{if(e.candidate){if(right.remoteDescription)void right.addIceCandidate(e.candidate).catch(()=>{});else rp.push(e.candidate)}};
+  right.onicecandidate=e=>{if(e.candidate){if(left.remoteDescription)void left.addIceCandidate(e.candidate).catch(()=>{});else lp.push(e.candidate)}};
+  right.ontrack=e=>{video.srcObject=new MediaStream([e.track]);void video.play().catch(()=>{});};
+  try{
+    const sender=left.addTrack(front.track);
+    await left.setLocalDescription(await left.createOffer());await right.setRemoteDescription(left.localDescription);
+    for(const c of rp.splice(0))await right.addIceCandidate(c);
+    await right.setLocalDescription(await right.createAnswer());await left.setRemoteDescription(right.localDescription);
+    for(const c of lp.splice(0))await left.addIceCandidate(c);
+    dual=await composeCameraTracks(front.track,rear.track,'user',()=>true,()=>{});
+    await replaceCameraFeed(()=>[sender],dual.track,front.track,()=>true);
+    const sample=document.createElement('canvas');sample.width=60;sample.height=100;const ctx=sample.getContext('2d');
+    let both=false;
+    for(let i=0;i<80;i++){await wait(200);if(video.readyState<2||video.videoHeight===0)continue;ctx.drawImage(video,0,0,60,100);const top=ctx.getImageData(30,25,1,1).data,bot=ctx.getImageData(30,75,1,1).data;if(top[0]>top[2]+70&&bot[2]>bot[0]+70){both=true;break;}}
+    check(both,'Both distinct camera views did not reach the remote video');
+    await replaceCameraFeed(()=>[sender],front.track,dual.track,()=>true);dual.close();
+    check(front.track.readyState==='live'&&rear.track.readyState==='ended'&&dual.track.readyState==='ended','Stopping dual view did not restore and release camera resources');
+    return 'Both camera views decoded in a single WebRTC stream; original camera restored: PASS';
+  }finally{dual?.close();front.close();rear.close();left.close();right.close();video.remove();}
+};
+window.videoCallTest=async()=>{
+  const left=new RTCPeerConnection({iceServers:[]}),right=new RTCPeerConnection({iceServers:[]});
+  const canvas=document.createElement('canvas');canvas.width=720;canvas.height=1280;
+  const ctx=canvas.getContext('2d');let counter=0;
+  const timer=setInterval(()=>{ctx.fillStyle=counter++%2?'#168f70':'#b64b23';ctx.fillRect(0,0,720,1280)},100);
+  ctx.fillStyle='#168f70';ctx.fillRect(0,0,720,1280);
+  const local=canvas.captureStream(10),remote=new MediaStream();
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  const config={callId:'video-fixture',peerUid:'fixture-peer',peerName:'Video Fixture',peerPhoto:'',mediaType:'video',direction:'outgoing',status:'connected',startedAtMs:Date.now(),sasCode:'TEST-VIDEO',frameCipherMode:'DTLS-SRTP',isMicMuted:false,isCameraOff:false,isScreenSharing:false,isSpeakerMuted:true};
+  const noop=()=>{};
+  let quality={...EMPTY_CALL_STATS,quality:'good',bitrateKbps:1234,receiveKbps:1500,availableKbps:3000,rttMs:70};
+  const render=()=>root.render(React.createElement(CallOverlay,{call:config,localStream:local,remoteStream:new MediaStream(remote.getTracks()),callStats:quality,onAcceptCall:noop,onDeclineCall:noop,onHangup:noop,onToggleMic:noop,onToggleCamera:noop,onToggleSpeaker:noop,onToggleScreenShare:noop,onUpgradeToVideo:noop}));
+  let leftPending=[],rightPending=[];
+  left.onicecandidate=e=>{if(e.candidate){if(right.remoteDescription)void right.addIceCandidate(e.candidate).catch(()=>{});else rightPending.push(e.candidate)}};
+  right.onicecandidate=e=>{if(e.candidate){if(left.remoteDescription)void left.addIceCandidate(e.candidate).catch(()=>{});else leftPending.push(e.candidate)}};
+  right.ontrack=e=>{if(!remote.getTracks().some(t=>t.id===e.track.id))remote.addTrack(e.track);render()};
+  try{
+    // No stream association is sent: receiving code must use event.track.
+    left.addTrack(local.getVideoTracks()[0]);render();
+    await left.setLocalDescription(await left.createOffer());await right.setRemoteDescription(left.localDescription);
+    for(const c of rightPending.splice(0))await right.addIceCandidate(c);
+    await right.setLocalDescription(await right.createAnswer());await left.setRemoteDescription(right.localDescription);
+    for(const c of leftPending.splice(0))await left.addIceCandidate(c);
+    await configureVideoQuality(left);
+    for(let j=0;j<150;j++){
+      const video=host.querySelector('[data-video-tile=remote] .paksap-call-video');
+      if(remote.getVideoTracks().length&&video&&video.srcObject?.getVideoTracks().some(t=>t.id===remote.getVideoTracks()[0].id)&&video.videoWidth>0&&video.readyState>=2&&video.currentTime>0){
+        // WebRTC often starts with a tiny frame and ramps resolution as
+        // the bandwidth estimator gathers samples. Verify after warm-up.
+        for(let attempt=0;attempt<60&&(video.videoWidth<480||video.videoHeight<640);attempt++)await new Promise(r=>setTimeout(r,250));
+        const decodedResolution=video.videoWidth+'×'+video.videoHeight;
+        check(video.videoWidth>=480&&video.videoHeight>=640,'Warmed-up portrait stream stayed below target: '+decodedResolution);
+        const initialStats=summarizeCallStats((await right.getStats()).values(),new Map(),right.connectionState,true);
+        let liveStats;
+        for(let attempt=0;attempt<10;attempt++){
+          await new Promise(r=>setTimeout(r,250));
+          liveStats=summarizeCallStats((await right.getStats()).values(),initialStats.history,right.connectionState,true).stats;
+          if(liveStats.receiveKbps>0&&liveStats.remoteResolution)break;
+        }
+        check(liveStats.receiveKbps>0&&liveStats.remoteResolution,'Actual decoded video and measured receive bitrate unavailable');
+        const wait=()=>new Promise(r=>setTimeout(r,120));
+        const stage=host.querySelector('.paksap-video-stage'),localTile=host.querySelector('[data-video-tile=local]'),remoteTile=host.querySelector('[data-video-tile=remote]');
+        const localVideo=localTile.querySelector('.paksap-call-video');
+        const bounds=remoteTile.getBoundingClientRect(),overlay=host.querySelector('.paksap-call-overlay').getBoundingClientRect();
+        check(Math.abs(bounds.top-overlay.top)<2&&Math.abs(bounds.left-overlay.left)<2&&Math.abs(bounds.height-overlay.height)<2&&Math.abs(bounds.width-overlay.width)<2,'Remote video is not edge-to-edge');
+        check(getComputedStyle(remoteTile).borderTopWidth==='0px'&&getComputedStyle(localTile).borderTopWidth==='0px','Visible borders on call tiles');
+        const overlayElement=host.querySelector('.paksap-call-overlay'),footer=overlayElement.querySelector('footer');
+        check(stage.dataset.layout==='remote-only'&&localTile.hidden&&overlayElement.dataset.controlsVisible==='false','Default remote-only privacy layout failed');
+        check(getComputedStyle(localTile).display==='none'&&getComputedStyle(footer).visibility==='hidden','Self preview or controls visible before tapping');
+        remoteTile.click();await wait();
+        check(!localTile.hidden&&stage.dataset.selfVisible==='true'&&overlayElement.dataset.controlsVisible==='true','Tap did not reveal self preview and controls');
+        check(footer.getBoundingClientRect().top<innerHeight/2,'Call controls are not over the upper video stage');
+        check(remoteTile.querySelector('.paksap-call-video')===video&&localTile.querySelector('.paksap-call-video')===localVideo,'Showing self remounted video elements');
+        for(let attempt=0;attempt<40&&(!localVideo.srcObject||!localVideo.videoWidth);attempt++)await wait();
+        check(localVideo.srcObject?.getVideoTracks()[0]===local.getVideoTracks()[0]&&localVideo.videoWidth>0,'Revealed self preview is not decoding the live local camera');
+        const beforeMove=localTile.getBoundingClientRect();
+        localTile.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));await wait();
+        const moved=localTile.getBoundingClientRect(),r=remoteTile.getBoundingClientRect();
+        check(moved.left<beforeMove.left-5&&moved.left>=0&&moved.right<=innerWidth+1,'Self preview cannot move safely within the viewport');
+        check(Math.abs(r.top-bounds.top)<2&&Math.abs(r.left-bounds.left)<2&&Math.abs(r.width-bounds.width)<2&&Math.abs(r.height-bounds.height)<2,'Moving self preview displaced remote video');
+        remoteTile.click();await wait();
+        check(localTile.hidden&&overlayElement.dataset.controlsVisible==='false'&&video.srcObject?.getVideoTracks()[0]===remote.getVideoTracks()[0],'Hiding self interrupted the remote call');
+        remoteTile.click();await wait();
+        check(!localTile.hidden&&remoteTile.querySelector('.paksap-call-video')===video,'Revealing self again replaced the remote video');
+        check(host.querySelector('.paksap-call-network').dataset.quality==='good','Good connection status missing');
+        host.querySelector('.paksap-call-network').click();await wait();
+        check(host.querySelector('.paksap-call-network-details').textContent.includes('3.0 Mbps'),'Upload capacity not displayed');
+        quality={...quality,quality:'weak',rttMs:600};render();await wait();
+        check(host.querySelector('.paksap-call-network').dataset.quality==='weak','Weak connection indicator did not update');
+        return 'Real WebRTC remote video '+decodedResolution+', remote-only layout, movable self preview and live connection-quality indicator: PASS';
+      }
+      await new Promise(r=>setTimeout(r,100));
+    }
+    throw new Error('Remote video did not render a decoded frame');
+  }finally{clearInterval(timer);local.getTracks().forEach(t=>t.stop());remote.getTracks().forEach(t=>t.stop());left.close();right.close();root.unmount();host.remove();}
+};
+window.localStreamingDownloadTest=async()=>{
+  const {createEncryptedFileManifest,encryptFileChunk,storeEncryptedFileChunk,encodeEncryptedChunk,clearLocalFiles,readEncryptedFileChunk,receivedFilePrefix,LARGE_FILE_CHUNK_BYTES,HASHED_MANIFEST_MAX_BYTES:MAX_FILE_BYTES,freezeFileManifest,verifyEncryptedFileChunk}=await import('../src/services/paksapFileTransfer.ts');
+  const {sha256Hex}=await import('../src/crypto/cryptoPrimitives.ts');
+  const {prepareLocalFileDownload}=await import('../src/services/localFileDownload.ts');
+  const owner='stream_alice',peer='stream_bob',conversationId=[owner,peer].sort().join('_');
+  const other='stream_other';
+  const bytes=new Uint8Array(LARGE_FILE_CHUNK_BYTES).fill(79);
+  const file=new File([bytes,new Uint8Array([1,2,3])],'stream-fixture.bin',{type:'application/octet-stream'});
+  const manifest=await createEncryptedFileManifest({file,conversationId,senderUid:owner,recipientUid:peer});
+  const fileId=encodeEncryptedChunk(crypto.getRandomValues(new Uint8Array(16))),key=encodeEncryptedChunk(crypto.getRandomValues(new Uint8Array(32)));
+  const hash=await sha256Hex(bytes);
+  const MAX_FILE_CHUNKS=MAX_FILE_BYTES/LARGE_FILE_CHUNK_BYTES;
+  const huge=freezeFileManifest({version:1,fileId,name:'max-5GB.bin',mimeType:'application/octet-stream',size:MAX_FILE_BYTES,chunkSize:LARGE_FILE_CHUNK_BYTES,chunkCount:MAX_FILE_CHUNKS,chunkHashes:Array(MAX_FILE_CHUNKS).fill(hash),key,storagePath:'conversations/'+conversationId+'/files/'+owner+'/'+peer+'/'+fileId});
+  try{
+    for(let i=0;i<manifest.chunkCount;i++){
+      const data=encodeEncryptedChunk(await encryptFileChunk(file,manifest,i));
+      await storeEncryptedFileChunk({conversationId,fileId:manifest.fileId,index:i,chunkCount:manifest.chunkCount,data});
+      if(i===0)await storeEncryptedFileChunk({conversationId:other,fileId:manifest.fileId,index:i,chunkCount:manifest.chunkCount,data});
+    }
+    check(await receivedFilePrefix(conversationId,manifest.fileId,manifest.chunkCount)===manifest.chunkCount,'Completed file checkpoint was not persisted');
+    check(await receivedFilePrefix(other,manifest.fileId,manifest.chunkCount)===1,'The partial checkpoint did not persist independently');
+    const fixture={size:MAX_FILE_BYTES,slice:(a,b)=>{check(a===MAX_FILE_BYTES-LARGE_FILE_CHUNK_BYTES&&b===MAX_FILE_BYTES,'Incorrect last chunk range');return new Blob([bytes]);}};
+    const final=await encryptFileChunk(fixture,huge,MAX_FILE_CHUNKS-1),data=encodeEncryptedChunk(final);
+    await verifyEncryptedFileChunk(huge,MAX_FILE_CHUNKS-1,data);
+    await storeEncryptedFileChunk({conversationId,fileId,index:MAX_FILE_CHUNKS-1,chunkCount:MAX_FILE_CHUNKS,data});
+    const saved=await readEncryptedFileChunk(conversationId,fileId,MAX_FILE_CHUNKS-1);
+    check(saved.length===LARGE_FILE_CHUNK_BYTES+16,'Large encrypted chunk was not stored intact');
+    check(await receivedFilePrefix(conversationId,fileId,MAX_FILE_CHUNKS)===0,'Non-contiguous chunk incorrectly advanced resume checkpoint');
+    const hugeV2=await createEncryptedFileManifest({file:{name:'10GB.bin',type:'application/octet-stream',size:10*1024**3},conversationId,senderUid:owner,recipientUid:peer});
+    check(hugeV2.version===2&&JSON.stringify(hugeV2).length<1000,'Version 2 descriptor exceeds compact format');
+
+    await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    for(let i=0;i<50&&!navigator.serviceWorker.controller;i++)await new Promise(r=>setTimeout(r,100));
+    check(!!navigator.serviceWorker.controller,'Local streaming service worker not active');
+    const url=await prepareLocalFileDownload(manifest);
+    const response=await fetch(url);
+    check(response.ok&&response.headers.get('content-length')===String(file.size),'Streaming download size incorrect');
+    const read=await response.arrayBuffer();
+    check(await sha256Hex(new Uint8Array(read))===await sha256Hex(new Uint8Array(await file.arrayBuffer())),'Local streaming download content mismatch');
+    check((await fetch(url)).status===404,'Local download URL was reusable');
+    await clearLocalFiles(conversationId);
+    let gone=false;try{await readEncryptedFileChunk(conversationId,fileId,MAX_FILE_CHUNKS-1)}catch{gone=true}
+    check(gone,'Large-file cleanup did not delete the intended range');
+    check((await readEncryptedFileChunk(other,manifest.fileId,0)).length>0,'Scoped cleanup removed another conversation');
+    return '5 GiB descriptor boundary, real final 512 KiB encrypted chunk in IndexedDB, secure streaming download, one-time URL and scoped cleanup: PASS';
+  }finally{await clearLocalFiles(conversationId);await clearLocalFiles(other);}
+};
+window.backupTest=async()=>{
+  const owner='pk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',peer='pk_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',user={uid:owner,username:'backup_fixture'},passphrase='Backup-only passphrase 2026 #1';
+  const bundle=await generateIdentityBundle(),bob=await generateIdentityBundle();await saveOwnedIdentity(owner,bundle);
+  let imports=0;
+  const original=await importLegacyWorkspace(user,async()=>{imports++;return {contacts:[],blocked:[],calls:[],disappearing:{},settings:{ownerId:owner,email:'fixture',securityNotifications:true,defaultDisappearingSeconds:0,appLockEnabled:false,appLockPinHash:'',twoStepEnabled:false,twoStepPinHash:''}}});
+  await mutateOwnedWorkspace(user,w=>({...w,removedContacts:[peer],settings:{...w.settings,defaultDisappearingSeconds:60}}));
+  const workspace=await importLegacyWorkspace(user,async()=>{imports++;return original;});
+  check(imports===1&&workspace.removedContacts.includes(peer)&&workspace.settings.defaultDisappearingSeconds===60,'Re-import replaced local changes or removed contacts');
+  const conversationId=getDeterministicConvId(owner,peer),file=new File(['exact attachment bytes'],'fixture.txt',{type:'text/plain'});
+  const manifest=await createEncryptedFileManifest({file,conversationId,senderUid:owner,recipientUid:peer});
+  const data=encodeEncryptedChunk(await encryptFileChunk(file,manifest,0));await storeEncryptedFileChunk({conversationId,fileId:manifest.fileId,index:0,chunkCount:1,data});
+  const plaintext='PAKSAP_FILE_V1:'+JSON.stringify(manifest),env=await encryptMessageForPeer({senderUid:owner,recipientUid:peer,plaintext,ratchetCounter:1,senderIdentity:bundle,recipientEcdhPub:bob.ecdhPub});
+  const envelope={...env,id:'backup-fixture-file',senderUid:owner,recipientUid:peer,msgType:'file',status:'sent',createdAtMs:Date.now(),expiresAtMs:0};
+  await saveLocalMessage({id:owner+':'+envelope.id,conversationId,ownerId:owner,createdAt:envelope.createdAtMs,payload:{envelope,plaintext,pendingDelivery:true,verifiedSignature:true}});
+  const group={id:'grp_'+'a'.repeat(32),name:'Private backup group'};
+  await saveLocalMessage({id:'local-groups:'+owner+':'+group.id,conversationId:'local-groups:'+owner,ownerId:owner,createdAt:Date.now(),payload:group});
+  const wallpaperCanvas=document.createElement('canvas');wallpaperCanvas.width=16;wallpaperCanvas.height=16;
+  wallpaperCanvas.getContext('2d').fillRect(0,0,16,16);
+  const wallpaperBlob=await new Promise(resolve=>wallpaperCanvas.toBlob(resolve,'image/png'));
+  const wallpaper=await prepareChatWallpaper(new File([wallpaperBlob],'fixture.png',{type:'image/png'}));
+  await saveChatWallpaper(owner,wallpaper);check(await loadChatWallpaper(owner)===wallpaper,'Wallpaper did not persist');
+  const blob=await createDeviceBackup(owner,passphrase);
+  check(!(await blob.text()).includes('exact attachment bytes')&&!(await blob.text()).includes(owner),'Backup includes unencrypted data');
+  await clearLocalHistory(undefined,owner);await clearLocalFiles(conversationId);
+  let wrong=false;try{await restoreDeviceBackup(blob,'wrong backup passphrase')}catch{wrong=true}check(wrong&&!(await loadOwnedIdentity(owner)),'Wrong passphrase wrote data');
+  let wrongOwner=false;try{await restoreDeviceBackup(blob,passphrase,peer)}catch{wrongOwner=true}check(wrongOwner&&!(await loadOwnedIdentity(owner)),'Foreign account restore wrote records');
+  await restoreDeviceBackup(new File([blob],'browser-download.paksap',{type:'application/octet-stream'}),passphrase,owner);
+  check((await loadOwnedIdentity(owner)).keyFingerprint===bundle.keyFingerprint,'Identity did not restore');
+  check((await loadChatWallpaper(owner))===wallpaper,'Wallpaper did not restore');
+  check((await loadOwnedWorkspace(user)).removedContacts.includes(peer),'Removed contact not restored');
+  check((await readLocalMessages('local-groups:'+owner,owner))[0].payload.name===group.name,'Saved group not restored');
+  check((await readLocalMessages(conversationId,owner))[0].payload.pendingDelivery===true,'Queued file did not restore');
+  check(await (await downloadEncryptedFile(manifest)).text()==='exact attachment bytes','Attachment bytes did not restore');
+  await mutateOwnedWorkspace(user,w=>({...w,settings:{...w.settings,defaultDisappearingSeconds:120}}));
+  await saveLocalMessage({id:peer+':other-data',conversationId:'other-data',ownerId:peer,createdAt:0,payload:'Other owner'});
+  let conflict=false;try{await restoreDeviceBackup(blob,passphrase,owner)}catch{conflict=true}
+  check(conflict&&(await loadOwnedWorkspace(user)).settings.defaultDisappearingSeconds===120,'Restore silently overwrote newer settings');
+  await restoreDeviceBackup(blob,passphrase,owner,undefined,true);
+  check((await loadOwnedWorkspace(user)).settings.defaultDisappearingSeconds===60,'Confirmed snapshot did not restore exact settings');
+  check((await readLocalMessages('other-data',peer))[0].payload==='Other owner','Restore touched another account');
+  await restoreDeviceBackup(blob,passphrase,owner);
+  const burnedEnvelope={...envelope,id:'burned-fixture',msgType:'text',retention:'seen',ciphertext:'',iv:'',ephemeralPub:''};
+  const burnedId=owner+':'+burnedEnvelope.id;
+  await saveLocalMessage({id:burnedId,conversationId,ownerId:owner,createdAt:burnedEnvelope.createdAtMs,payload:{envelope:burnedEnvelope,plaintext:'',verifiedSignature:true,burned:true,pendingDelivery:false}});
+  await restoreDeviceBackup(blob,passphrase,owner,undefined,true);
+  check((await readLocalMessage(burnedId,owner))?.payload?.burned===true,'Confirmed snapshot discarded a disappearing-message deletion record');
+  await restoreDeviceBackup(blob,passphrase,owner);
+  check((await readLocalMessage(burnedId,owner))?.payload?.burned===true,'Identical restore discarded a disappearing-message deletion record');
+  let replayRejected=false;
+  try{await restoreLocalOwnerSnapshot(owner,[{id:burnedId,conversationId,ownerId:owner,createdAt:burnedEnvelope.createdAtMs,payload:{envelope:{...burnedEnvelope,retention:undefined},plaintext:'old message',verifiedSignature:true}}],true);}catch{replayRejected=true;}
+  check(replayRejected&&(await readLocalMessage(burnedId,owner))?.payload?.burned===true&&(await loadOwnedIdentity(owner)).keyFingerprint===bundle.keyFingerprint,'Replacement restored an already deleted message or damaged the account');
+  await clearLocalHistory(undefined,peer);
+  return 'Encrypted backup, wrong passphrase, exact attachment, wallpaper, keys, safe conflict handling and deletion-preserving confirmed restore: PASS';
+};
+document.querySelector('#result').textContent='Ready: run queueTest(), reload, run deliveryTest()';
+</script></body></html>
