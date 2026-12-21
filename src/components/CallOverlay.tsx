@@ -1,4 +1,4 @@
-import {requestAutomaticVideo,registerAutomaticVideo,backgroundNativeCall} from '../services/ongoingCall';
+import {requestAutomaticVideo,guardCallTab,watchCallPlayback,registerAutomaticVideo,backgroundNativeCall} from '../services/ongoingCall';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
 import {MonogramAvatar} from './MonogramAvatar';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
@@ -131,6 +131,13 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [call?.status, call?.startedAtMs]);
+
+  useEffect(()=>{
+    if(call?.status!=='connected'&&call?.status!=='connecting')return;
+    const unguard=guardCallTab();
+    const stop=watchCallPlayback(()=>[remoteAudioRef.current,remoteVideoRef.current,localVideoRef.current]);
+    return ()=>{stop();unguard();};
+  },[call?.callId,call?.status]);
 
   // Video is always muted; the separate audio element owns speaker output.
   // Explicit play on mount / track arrival handles WebView autoplay policies.

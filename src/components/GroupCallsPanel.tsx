@@ -1,6 +1,7 @@
 import {deviceMediaPolicy,tierConstraints,groupMediaTier,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,adaptCapture} from '../services/adaptiveMedia.js';
+import {groupIceRecovery} from '../services/groupIceRecovery';
 import {publicOrigin} from '../services/publicOrigin';
-import {startOngoingCall,stopOngoingCall,backgroundNativeCall,registerAutomaticVideo} from '../services/ongoingCall';
+import {startOngoingCall,stopOngoingCall,backgroundNativeCall,guardCallTab,watchCallPlayback,registerAutomaticVideo} from '../services/ongoingCall';
 import {MonogramAvatar} from './MonogramAvatar';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
@@ -15,7 +16,7 @@ import {changeCamera,cameraFacingOf,oppositeFacing,type CameraFacing} from '../s
 import {requestScreenCapture,stopScreenCapture,screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
 import {isManagedGroup,newGroupRoomId,groupRoom,saveSavedGroup,loadSavedGroups,MAX_GROUP_MEMBERS,type SavedGroup as Group,type ManagedGroup,type GroupMember,type GroupUpdate} from '../services/managedGroups';
 type ConnectedPeer={uid:string;name:string;stream:MediaStream|null;status:string};
-type PeerConnection={pc:RTCPeerConnection;video:RTCRtpSender|null;remote:MediaStream;queued:RTCIceCandidateInit[]};
+type PeerConnection={retry?:()=>Promise<boolean>;pc:RTCPeerConnection;video:RTCRtpSender|null;remote:MediaStream;queued:RTCIceCandidateInit[]};
 interface Props{
   owner:string;ownerName:string;contacts:GroupMember[];initialInvite?:string;acceptedGroup?:ManagedGroup;onClose:()=>void;onCallActiveChange?:(active:boolean)=>void;
   signTicket:(roomId:string,memberUid:string)=>Promise<string>;queueUpdate:(memberUid:string,update:GroupUpdate)=>Promise<{ok:boolean;error?:string}>;
@@ -26,10 +27,21 @@ interface Props{
 }
 function MediaTile({stream,name,status,local=false}:{stream:MediaStream|null;name:string;status:string;local?:boolean}){
   const ref=useRef<HTMLVideoElement>(null);
-  useEffect(()=>{const el=ref.current;if(el){el.srcObject=stream;if(stream)void el.play().catch(()=>{});}},[stream]);
+  const audio=useRef<HTMLAudioElement>(null);
+  useEffect(()=>{
+    const media=[ref.current,audio.current];
+    for(const el of media)if(el){
+      el.srcObject=stream;
+      if(stream)void el.play().catch(()=>{});
+    }
+    if(!stream)return;
+    const stop=watchCallPlayback(()=>media);
+    return ()=>{stop();for(const el of media)if(el)el.srcObject=null;};
+  },[stream,local]);
   return <div className="paksap-group-tile min-w-0 relative aspect-video bg-[#132529] overflow-hidden">
     <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 flex items-center justify-center text-2xl">{<MonogramAvatar name={name}/>}</div>
-    <video ref={ref} autoPlay playsInline muted={local} className="paksap-group-feed absolute inset-0 w-full h-full object-contain"/>
+    {!local&&<audio ref={audio} autoPlay playsInline hidden/>}
+    <video ref={ref} autoPlay playsInline muted className="paksap-group-feed absolute inset-0 w-full h-full object-contain"/>
     <div className="absolute bottom-0 inset-x-0 bg-black/60 py-2 px-3 flex items-center justify-between gap-1 text-xs"><span className="truncate">{name}</span><span className="shrink-0 text-[#C2D6D2]">{status}</span></div>
   </div>;
 }
@@ -209,12 +221,15 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     const cameraTrack=screenRef.current?.getVideoTracks()[0]||dualRef.current?.track||localRef.current.getVideoTracks()[0];
     if(cameraTrack&&video)await video.replaceTrack(cameraTrack);
     if(roomRef.current!==scope||generation.current!==epoch||dead.current||reconnecting.current){pc.close();return;}
-    const state={pc,video,remote,queued:pending.current.get(peer.uid)||[]};
+    const state:PeerConnection={pc,video,remote,queued:pending.current.get(peer.uid)||[]};
     pending.current.delete(peer.uid);pcs.current.set(peer.uid,state);
+    const current=()=>!dead.current&&!reconnecting.current&&generation.current===epoch&&pcs.current.get(peer.uid)===state;
+    if(offer)state.retry=groupIceRecovery(pc,current,packet=>signal(peer.uid,packet));
     // A peer might arrive while a camera mode change awaits replaceTrack.
     // Register the sender before checking the currently selected feed.
     const latest=screenRef.current?.getVideoTracks()[0]||dualRef.current?.track||localRef.current?.getVideoTracks()[0];
     if(video&&latest&&video.track!==latest)await video.replaceTrack(latest);
+    if(!current())return;
     setPeers(prev=>prev.some(p=>p.uid===peer.uid)?prev:[...prev,{...peer,stream:null,status:'Connecting'}]);
     pc.ontrack=event=>{
       if(!remote.getTracks().some(t=>t.id===event.track.id))remote.addTrack(event.track);
@@ -222,12 +237,31 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     };
     pc.onconnectionstatechange=()=>{
       const connection=pc.connectionState;
-      updatePeer(peer.uid,{status:connection==='connected'?'Connected':connection==='failed'?'Connection failed':connection==='disconnected'?'Reconnecting':'Connecting'});
-      if(connection==='failed')setError('A direct media connection could not be established. A TURN relay may be required on this network.');
+      updatePeer(peer.uid,{status:connection==='connected'?'Connected':connection==='failed'||connection==='disconnected'?'Reconnecting':'Connecting'});
+      if(connection==='failed')void state.retry?.();
     };
     pc.onicecandidate=event=>{if(event.candidate&&pcs.current.get(peer.uid)?.pc===pc){try{signal(peer.uid,{kind:'ice',candidate:event.candidate.toJSON()});}catch{setError('Connection to Paksap was lost.');}}};
-    if(offer){const sdp=await pc.createOffer();await pc.setLocalDescription(sdp);signal(peer.uid,{kind:'offer',sdp:{type:'offer',sdp:pc.localDescription?.sdp||sdp.sdp}});}
+    if(offer){const sdp=await pc.createOffer();if(!current())return;await pc.setLocalDescription(sdp);if(!current())return;signal(peer.uid,{kind:'offer',sdp:{type:'offer',sdp:pc.localDescription?.sdp||sdp.sdp}});}
   };
+  useEffect(()=>{
+    if(status!=='joined')return;
+    const wake=()=>{
+      if(!navigator.onLine||dead.current||reconnecting.current)return;
+      for(const peer of pcs.current.values())void peer.retry?.();
+    };
+    const timer=window.setInterval(wake,6000);
+    window.addEventListener('online',wake);
+    window.addEventListener('pageshow',wake);
+    document.addEventListener('resume',wake);
+    document.addEventListener('visibilitychange',wake);
+    return ()=>{
+      window.clearInterval(timer);
+      window.removeEventListener('online',wake);
+      window.removeEventListener('pageshow',wake);
+      document.removeEventListener('resume',wake);
+      document.removeEventListener('visibilitychange',wake);
+    };
+  },[status]);
   useEffect(()=>{
     let chain=Promise.resolve();
     return subscribe(message=>{
@@ -280,12 +314,16 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
             if(state.pc.remoteDescription)await state.pc.addIceCandidate(packet.candidate).catch(()=>{});
             else if(state.queued.length<64)state.queued.push(packet.candidate);
           }else{
+            const current=()=>!dead.current&&pcs.current.get(uid)===state;
             await state.pc.setRemoteDescription(packet.sdp);
+            if(!current())return;
             for(const candidate of state.queued.splice(0))await state.pc.addIceCandidate(candidate).catch(()=>{});
+            if(!current())return;
             if(packet.kind==='offer'){
               const transceiver=state.pc.getTransceivers().find(t=>t.receiver.track.kind==='video');
               if(transceiver){transceiver.direction='sendrecv';state.video=transceiver.sender;const cameraTrack=screenRef.current?.getVideoTracks()[0]||dualRef.current?.track||localRef.current?.getVideoTracks()[0];if(cameraTrack)await state.video.replaceTrack(cameraTrack);}
               const answer=await state.pc.createAnswer();await state.pc.setLocalDescription(answer);
+              if(!current())return;
               signal(uid,{kind:'answer',sdp:{type:'answer',sdp:state.pc.localDescription?.sdp||answer.sdp}});
             }
           }
@@ -300,10 +338,13 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     try{
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
       if(dead.current||generation.current!==current){stream.getTracks().forEach(t=>t.stop());return;}
+      // Give reset() ownership before the next await, including failed
+      // refreshes and a user closing the panel while credentials are pending.
+      localRef.current=stream;
       // Refresh short-lived relay credentials at every join, not only at sign-in.
       if(refreshIceServers)await refreshIceServers();
       if(dead.current||generation.current!==current){stream.getTracks().forEach(t=>t.stop());return;}
-      localRef.current=stream;setLocal(stream);roomRef.current=group;setRoom(group);setStatus('joining');
+      setLocal(stream);roomRef.current=group;setRoom(group);setStatus('joining');
       if(!send({type:'group:join',roomId:groupRoom(group),...(isManagedGroup(group)?{ticket:group.ticket}:{})}))throw new Error('Paksap is still connecting. Try again in a moment.');
       timeout.current=window.setTimeout(()=>{if(roomRef.current?.id===group.id){reset();setError('Group join timed out. Rejoin to try again.');}},12000);
       if(!isManagedGroup(group))void remember(group).catch(()=>setError('Group joined, but it could not be saved on this device.'));
@@ -445,6 +486,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   useEffect(()=>{onCallActiveChange?.(status!=='idle');return()=>onCallActiveChange?.(false);},[status,onCallActiveChange]);
   const hasPeerVideo=peers.some(p=>p.stream?.getVideoTracks().some(t=>t.readyState==='live'));
   const nativeGroupId=status!=='idle'&&room&&local?'group_'+room.id:'';
+  useEffect(()=>{if(nativeGroupId)return guardCallTab();},[nativeGroupId]);
   useEffect(()=>{if(!nativeGroupId)return;return()=>stopOngoingCall(nativeGroupId);},[nativeGroupId]);
   useEffect(()=>{
     if(!nativeGroupId)return;
@@ -454,7 +496,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     window.addEventListener('paksap:call-end',end);window.addEventListener('paksap:call-chat',chat);window.addEventListener('paksap:call-background',back);
     return()=>{window.removeEventListener('focus',keep);document.removeEventListener('visibilitychange',keep);window.removeEventListener('paksap:call-end',end);window.removeEventListener('paksap:call-chat',chat);window.removeEventListener('paksap:call-background',back);};
   },[nativeGroupId,camera,sharing,status,hasPeerVideo]);
-  useEffect(()=>{if(status!=='joined')return;return registerAutomaticVideo(()=>groupStage.current?.querySelector<HTMLVideoElement>('.paksap-group-tile .paksap-group-feed')||null);},[status,nativeGroupId]);
+  useEffect(()=>{if(status!=='joined')return;return registerAutomaticVideo(()=>Array.from(groupStage.current?.querySelectorAll<HTMLVideoElement>('.paksap-group-remote .paksap-group-feed')??[]).find(video=>video.readyState>=2&&video.videoWidth>0)||null);},[status,nativeGroupId]);
   return <div role="dialog" aria-modal={!minimized} aria-label="Group calls" data-group-call-active={status!=='idle'} data-group-live={status==='joined'&&!minimized} className={minimized?"fixed right-2 top-24 z-50 w-52 max-w-[calc(100vw-16px)] shadow-xl":status==='joined'?"fixed inset-0 z-[80] bg-[#101F25] flex items-stretch justify-center":"fixed inset-0 z-[80] bg-black/70 flex items-stretch sm:items-center justify-center sm:p-5"}>
     <div className={`bg-[#101F25] border border-[#36515A] w-full flex flex-col min-h-0 max-h-full text-[#E9EDEF] shadow-2xl ${!minimized&&status==='joined'?'h-full':'max-w-3xl sm:rounded-2xl'}`}>
       <header className="px-4 py-4 border-b border-[#36515A] flex items-center gap-3">
