@@ -256,9 +256,16 @@ function inspectMediaInterval(before,after,elapsed,video=false){
  const concealment=concealed!==null&&samples>0?100*concealed/samples:null;
  const loss=lost!==null&&packets!==null&&packets+lost>0?100*lost/(packets+lost):null;
  const fps=frames===null||seconds<=0?null:frames/seconds;
- const strict=concealment!==null&&loss!==null&&energy!==null&&(!video||freezes!==null);
- const ok=seconds>=1.5&&after.direct&&audio>0&&packets>=seconds*25&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(energy===null||energy>0)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
- return {ok,strict,fps,concealment,loss,freezes};
+ // RTP packetization intervals vary (e.g. 20-60 ms). Use decoded sample
+ // throughput against the negotiated audio clock rather than a packet-rate
+ // assumption. A muted sink is not proof of decoded audible signal.
+ const clockRate=finite(after.audioClockRate),sampleRate=samples===null||seconds<=0?null:samples/seconds;
+ const signal=finite(after.signalRms);
+ const samplesFlow=sampleRate!==null&&clockRate>0?sampleRate>=clockRate*.8:packets>0&&seconds>0&&packets/seconds>=8;
+ const signalFlow=signal!==null?signal>.0001:energy!==null&&energy>0;
+ const strict=concealment!==null&&loss!==null&&sampleRate!==null&&clockRate>0&&signal!==null&&(!video||freezes!==null);
+ const ok=seconds>=1.5&&after.direct&&audio>0&&samplesFlow&&signalFlow&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
+ return {ok,strict,fps,concealment,loss,freezes,sampleRate,clockRate,signal,packetRate:seconds>0&&packets!==null?packets/seconds:null};
 }
 const mediaSenderWork=new WeakMap(),mediaTrackWork=new WeakMap(),mediaTrackTier=new WeakMap(),audioConfigured=new WeakSet();
 function serializeMedia(map,key,work){
@@ -492,7 +499,7 @@ async function localMediaSelfTest(){
 }
 async function localMediaPhase(mode){
  let a,b,ctx,timer,channelA,channelB,media=[];
- const tracks=[],nodes=[],videos=[],canvases=[];
+ const tracks=[],nodes=[],videos=[],canvases=[],analysers=new Map();
  try{
   const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;
   if(!Audio||!globalThis.RTCPeerConnection)throw Error('WebRTC or Web Audio is unavailable in this browser.');
@@ -516,7 +523,19 @@ async function localMediaPhase(mode){
     c.draw.fillStyle='#ffbe55';c.draw.fillRect((frame*97)%280,(frame*47)%115,40,65);
    }frame++;},1000/30);
   a=new RTCPeerConnection(iceConfig(true));b=new RTCPeerConnection(iceConfig(true));
-  const attachRemote=pc=>{const remote=new MediaStream();const v=document.createElement('video');v.muted=true;v.playsInline=true;v.autoplay=true;v.srcObject=remote;v.style.cssText='position:fixed;width:2px;height:2px;opacity:0;pointer-events:none';document.body.append(v);videos.push(v);pc.ontrack=e=>{remote.addTrack(e.track);void v.play().catch(()=>{});};};
+  const attachRemote=pc=>{
+   const remote=new MediaStream(),v=document.createElement('video');v.muted=true;v.playsInline=true;v.autoplay=true;v.srcObject=remote;v.style.cssText='position:fixed;width:2px;height:2px;opacity:0;pointer-events:none';document.body.append(v);videos.push(v);
+   pc.ontrack=e=>{
+    remote.addTrack(e.track);void v.play().catch(()=>{});
+    if(e.track.kind==='audio'){
+     // Decode the incoming track into a real Web Audio graph. Analyse before
+     // the silent output gain so local test tones never disturb a user.
+     const source=ctx.createMediaStreamSource(new MediaStream([e.track])),analyser=ctx.createAnalyser(),silent=ctx.createGain();
+     analyser.fftSize=1024;silent.gain.value=0;source.connect(analyser);analyser.connect(silent);silent.connect(ctx.destination);
+     nodes.push(source,analyser,silent);analysers.set(pc,{analyser,buffer:new Float32Array(analyser.fftSize)});
+    }
+   };
+  };
   attachRemote(a);attachRemote(b);
   first.getTracks().forEach(t=>a.addTrack(t,first));second.getTracks().forEach(t=>b.addTrack(t,second));
   let aReceived=false,bReceived=false;
@@ -541,9 +560,12 @@ async function localMediaPhase(mode){
    const q=summarizeMedia(all,null);
    const audioRows=all.filter(r=>r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio'),videoRows=all.filter(r=>r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='video');
    const sum=(rows,key)=>rows.length&&rows.every(r=>Number.isFinite(r[key])&&r[key]>=0)?rows.reduce((n,r)=>n+r[key],0):null;
-   return {audio:q.sums.audio,video:q.sums.video,frames:q.sums.frames,audioPackets:sum(audioRows,'packetsReceived'),audioLost:sum(audioRows,'packetsLost'),concealed:sum(audioRows,'concealedSamples'),audioSamples:sum(audioRows,'totalSamplesReceived'),energy:sum(audioRows,'totalAudioEnergy'),freezes:sum(videoRows,'freezeCount'),direct:!!local&&!!remote&&local.candidateType==='host'&&remote.candidateType==='host'};
+   const sampler=analysers.get(pc);let signalRms=null;
+   if(sampler&&typeof sampler.analyser.getFloatTimeDomainData==='function'){sampler.analyser.getFloatTimeDomainData(sampler.buffer);signalRms=Math.sqrt(sampler.buffer.reduce((n,v)=>n+v*v,0)/sampler.buffer.length);}
+   const audioClockRate=audioRows.map(r=>reports.get(r.codecId)?.clockRate).find(v=>Number.isFinite(v)&&v>0)||null;
+   return {audio:q.sums.audio,video:q.sums.video,frames:q.sums.frames,audioPackets:sum(audioRows,'packetsReceived'),audioLost:sum(audioRows,'packetsLost'),concealed:sum(audioRows,'concealedSamples'),audioSamples:sum(audioRows,'totalSamplesReceived'),audioClockRate,signalRms,energy:sum(audioRows,'totalAudioEnergy'),freezes:sum(videoRows,'freezeCount'),direct:!!local&&!!remote&&local.candidateType==='host'&&remote.candidateType==='host'};
   };
-  const until=Date.now()+18000;let baseline=null,passedIntervals=0,strict=true;
+  const until=Date.now()+18000;let baseline=null,passedIntervals=0,strict=true,lastIntervals=[];
   while(Date.now()<until){
    media=await Promise.all([inspect(a),inspect(b)]);
    const ready=aReceived&&bReceived&&media.every(q=>q.audio>0&&q.direct&&q.audioPackets>0&&(mode==='audio'?q.video===0&&q.frames===0:q.video>0&&q.frames>0));
@@ -551,7 +573,7 @@ async function localMediaPhase(mode){
     if(!baseline)baseline={time:Date.now(),media};
     else if(Date.now()-baseline.time>=1500){
      const elapsed=Date.now()-baseline.time;
-     const intervals=media.map((q,i)=>inspectMediaInterval(baseline.media[i],q,elapsed,mode==='video'));
+     const intervals=media.map((q,i)=>inspectMediaInterval(baseline.media[i],q,elapsed,mode==='video'));lastIntervals=intervals;
      if(intervals.every(i=>i.ok)){
       passedIntervals++;strict&&=intervals.every(i=>i.strict);
       if(passedIntervals>=2)return {strict};
@@ -561,7 +583,7 @@ async function localMediaPhase(mode){
    }else{baseline=null;passedIntervals=0;strict=true;}
    await new Promise(r=>setTimeout(r,250));
   }
-  throw Error(mode+' call timed out before sustained media and messaging were verified.');
+  throw Error(mode+' call timed out; last interval: '+JSON.stringify(lastIntervals.map(i=>({fps:i.fps,concealment:i.concealment,loss:i.loss,freezes:i.freezes,samplesPerSecond:i.sampleRate,clock:i.clockRate,signal:i.signal,packetsPerSecond:i.packetRate,ok:i.ok}))));
  }
  finally{
   clearInterval(timer);for(const t of tracks)t.stop();for(const n of nodes){try{n.stop?.();n.disconnect();}catch{}}

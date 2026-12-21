@@ -160,9 +160,16 @@ function inspectMediaInterval(before,after,elapsed,video=false){
  const concealment=concealed!==null&&samples>0?100*concealed/samples:null;
  const loss=lost!==null&&packets!==null&&packets+lost>0?100*lost/(packets+lost):null;
  const fps=frames===null||seconds<=0?null:frames/seconds;
- const strict=concealment!==null&&loss!==null&&energy!==null&&(!video||freezes!==null);
- const ok=seconds>=1.5&&after.direct&&audio>0&&packets>=seconds*25&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(energy===null||energy>0)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
- return {ok,strict,fps,concealment,loss,freezes};
+ // RTP packetization intervals vary (e.g. 20-60 ms). Use decoded sample
+ // throughput against the negotiated audio clock rather than a packet-rate
+ // assumption. A muted sink is not proof of decoded audible signal.
+ const clockRate=finite(after.audioClockRate),sampleRate=samples===null||seconds<=0?null:samples/seconds;
+ const signal=finite(after.signalRms);
+ const samplesFlow=sampleRate!==null&&clockRate>0?sampleRate>=clockRate*.8:packets>0&&seconds>0&&packets/seconds>=8;
+ const signalFlow=signal!==null?signal>.0001:energy!==null&&energy>0;
+ const strict=concealment!==null&&loss!==null&&sampleRate!==null&&clockRate>0&&signal!==null&&(!video||freezes!==null);
+ const ok=seconds>=1.5&&after.direct&&audio>0&&samplesFlow&&signalFlow&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
+ return {ok,strict,fps,concealment,loss,freezes,sampleRate,clockRate,signal,packetRate:seconds>0&&packets!==null?packets/seconds:null};
 }
 const mediaSenderWork=new WeakMap(),mediaTrackWork=new WeakMap(),mediaTrackTier=new WeakMap(),audioConfigured=new WeakSet();
 function serializeMedia(map,key,work){

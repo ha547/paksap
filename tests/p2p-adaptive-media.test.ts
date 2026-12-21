@@ -154,10 +154,11 @@ test('audio concealment on a struggling receiver reduces both its local video an
  assert.equal(audioOnly.receiveTier,first.receiveTier);
 });
 test('extreme-motion test rejects stalled frames, audio concealment, packet loss, or absent audio',()=>{
- const before={direct:true,audio:1000,audioPackets:100,audioLost:0,concealed:0,audioSamples:96000,energy:1,video:1000,frames:20,freezes:0};
+ const before={direct:true,audio:1000,audioPackets:100,audioLost:0,concealed:0,audioSamples:96000,audioClockRate:48000,signalRms:.02,energy:1,video:1000,frames:20,freezes:0};
  const good={...before,audio:2000,audioPackets:200,audioSamples:192000,concealed:1000,energy:2,video:9000,frames:44};
  const checked=inspectMediaInterval(before,good,2000,true);
  assert.equal(checked.ok,true);assert.equal(checked.strict,true);assert.equal(checked.fps,12);
- for(const bad of [{frames:30},{freezes:1},{audioPackets:110},{concealed:12000},{audioLost:20},{energy:1},{direct:false}])assert.equal(inspectMediaInterval(before,{...good,...bad},2000,true).ok,false);
+ assert.equal(inspectMediaInterval(before,{...good,audioPackets:134},2000,true).ok,true);
+ for(const bad of [{frames:30},{freezes:1},{audioSamples:110000},{concealed:12000},{audioLost:20},{signalRms:0},{direct:false}])assert.equal(inspectMediaInterval(before,{...good,...bad},2000,true).ok,false);
  assert.equal(inspectMediaInterval({...before,freezes:null},{...good,freezes:null},2000,true).strict,false);
 });
