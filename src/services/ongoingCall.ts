@@ -63,3 +63,34 @@ export function registerAutomaticVideo(getVideo:()=>HTMLVideoElement|null){
     if(activeVideo&&document.pictureInPictureElement===activeVideo)void document.exitPictureInPicture().catch(()=>{});
   };
 }
+/** Warn only while a web call is live. A browser may suppress the prompt. */
+export function guardCallTab(){
+  if(typeof window==='undefined'||bridge()||desktop())return ()=>{};
+  const warn=(event:BeforeUnloadEvent)=>{
+    event.preventDefault();
+    event.returnValue='Call in progress';
+  };
+  window.addEventListener('beforeunload',warn);
+  return ()=>window.removeEventListener('beforeunload',warn);
+}
+
+/** Resume existing media after suspension. Never request devices or change mute settings. */
+export function watchCallPlayback(elements:()=>Array<HTMLMediaElement|null>){
+  const pending=new WeakSet<HTMLMediaElement>();
+  const resume=()=>{
+    for(const el of elements()){
+      if(!el?.srcObject||!el.paused||pending.has(el))continue;
+      pending.add(el);
+      try{void el.play().catch(()=>{}).finally(()=>pending.delete(el));}
+      catch{pending.delete(el);}
+    }
+  };
+  const visible=()=>{if(document.visibilityState==='visible')resume();};
+  const controller=new AbortController();
+  const options={signal:controller.signal};
+  for(const event of ['pageshow','focus','online','pointerdown','keydown'])
+    window.addEventListener(event,resume,options);
+  document.addEventListener('resume',resume,options);
+  document.addEventListener('visibilitychange',visible,options);
+  return ()=>controller.abort();
+}

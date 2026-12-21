@@ -9,13 +9,18 @@ export async function prepareLocalFileDownload(manifest:PaksapFileManifest,onPro
   if(!worker)throw new Error('Large files need streaming downloads. Open PAKSAP in Chrome or Edge, refresh, and save the attachment.');
   const token=crypto.randomUUID().replace(/-/g,'');
   const release=holdAppUpdate();
-  let idleTimer=window.setTimeout(release,120000);
+  const abort=new AbortController();
+  // If the service worker disappears without cancelling its transferred
+  // stream, end the abandoned download before removing update protection.
+  const idle=()=>abort.abort(new Error('The local download stopped responding. Try again.'));
+  let idleTimer=window.setTimeout(idle,120000);
   const finish=()=>{window.clearTimeout(idleTimer);release();};
   const stream=fileDownloadStream(manifest,percent=>{
-    window.clearTimeout(idleTimer);
-    if(percent>=100)finish();else idleTimer=window.setTimeout(release,120000);
-    onProgress?.(percent);
-  });
+    if(!abort.signal.aborted){
+      window.clearTimeout(idleTimer);idleTimer=window.setTimeout(idle,120000);
+      onProgress?.(percent);
+    }
+  },{signal:abort.signal,onSettled:finish});
   const channel=new MessageChannel();
   try{
     await new Promise<void>((resolve,reject)=>{
@@ -27,6 +32,6 @@ export async function prepareLocalFileDownload(manifest:PaksapFileManifest,onPro
       try{worker.postMessage({type:'paksap:local-download',token,name:manifest.name,size:manifest.size,stream},[stream,channel.port2]);}
       catch{window.clearTimeout(timer);channel.port1.close();reject(new Error('This browser does not support streaming downloads. Open PAKSAP in an updated Chrome or Edge.'));}
     });
-  }catch(error){finish();if(!stream.locked)await stream.cancel().catch(()=>{});throw error;}
+  }catch(error){abort.abort(error);finish();throw error;}
   return '/__paksap_download/'+token;
 }

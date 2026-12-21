@@ -42,7 +42,11 @@ function openDb(): Promise<IDBDatabase> {
   }
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    let rejected=false;
     request.onupgradeneeded = () => {
+      // IndexedDB cannot cancel a blocked open request. If it wakes after
+      // the caller already received an error, abort the abandoned upgrade.
+      if(rejected){try{request.transaction?.abort();}catch{/* already closed */}return;}
       const db = request.result;
       if (!db.objectStoreNames.contains(KEY_STORE)) db.createObjectStore(KEY_STORE);
       if (!db.objectStoreNames.contains(MESSAGE_STORE)) {
@@ -51,9 +55,15 @@ function openDb(): Promise<IDBDatabase> {
         store.createIndex('createdAt', 'createdAt', { unique: false });
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Could not open local history database.'));
-    request.onblocked = () => reject(new Error('Local history database upgrade is blocked by another tab.'));
+    request.onsuccess = () => {
+      const db=request.result;
+      // Never hold an abandoned connection or prevent another tab's upgrade.
+      db.onversionchange=()=>db.close();
+      if(rejected){db.close();return;}
+      resolve(db);
+    };
+    request.onerror = () => {rejected=true;reject(request.error ?? new Error('Could not open local history database.'));};
+    request.onblocked = () => {rejected=true;reject(new Error('Local history database upgrade is blocked by another tab. Close other PAKSAP tabs and try again.'));};
   });
 }
 
@@ -65,10 +75,32 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 function transactionDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
+  const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Local history transaction was aborted.'));
     tx.onerror = () => reject(tx.error ?? new Error('Local history transaction failed.'));
+  });
+  // A request and its enclosing transaction can both fail. If the request
+  // rejects first, keep the transaction rejection handled without hiding it
+  // from callers that await completion.
+  void done.catch(() => {});
+  return done;
+}
+
+/** Only used when a key is missing. Never replace a lost encryption key
+ * while ciphertext associated with that key still exists. A cursor avoids
+ * loading every account's entire chat history into memory at once. */
+function hasEncryptedRowsForKey(store:IDBObjectStore,keyId:string):Promise<boolean>{
+  return new Promise((resolve,reject)=>{
+    const request=store.openCursor();
+    request.onerror=()=>reject(request.error??new Error('Could not inspect encrypted history.'));
+    request.onsuccess=()=>{
+      const cursor=request.result;
+      if(!cursor){resolve(false);return;}
+      const row=cursor.value as CipherRecord;
+      if((row.keyId||LEGACY_KEY_ID)===keyId){resolve(true);return;}
+      cursor.continue();
+    };
   });
 }
 
@@ -89,21 +121,23 @@ async function getOrCreateKey(db: IDBDatabase, keyId: string): Promise<CryptoKey
     ['encrypt', 'decrypt']
   );
 
-  // add() is atomic across tabs. If another tab won the race, use its key;
-  // never overwrite it, because that would make earlier history unreadable.
-  const writeTx = db.transaction(KEY_STORE, 'readwrite');
+  // Recheck under a read/write lock covering both stores. Other tabs may
+  // have created this key during WebCrypto generation. The same transaction
+  // also prevents a missing-key check from racing an existing history write.
+  const writeTx = db.transaction([KEY_STORE,MESSAGE_STORE], 'readwrite');
   const writeDone = transactionDone(writeTx);
   try {
-    await requestResult(writeTx.objectStore(KEY_STORE).add(generated, keyId));
+    const keys=writeTx.objectStore(KEY_STORE);
+    const winner=await requestResult(keys.get(keyId)) as CryptoKey|undefined;
+    if(winner){await writeDone;return winner;}
+    if(await hasEncryptedRowsForKey(writeTx.objectStore(MESSAGE_STORE),keyId))
+      throw new Error('The local-history encryption key is missing. Existing encrypted data was not changed. Restore a verified backup.');
+    await requestResult(keys.add(generated,keyId));
     await writeDone;
     return generated;
   } catch (error) {
     try { writeTx.abort(); } catch { /* transaction may already be inactive */ }
-    const retryTx = db.transaction(KEY_STORE, 'readonly');
-    const retryDone = transactionDone(retryTx);
-    const winner = await requestResult(retryTx.objectStore(KEY_STORE).get(keyId)) as CryptoKey | undefined;
-    await retryDone;
-    if (winner) return winner;
+    await writeDone.catch(()=>{});
     throw error;
   }
 }
@@ -146,7 +180,17 @@ export async function saveLocalMessage<T>(
     const tx = db.transaction(MESSAGE_STORE, 'readwrite');
     const done = transactionDone(tx);
     const store=tx.objectStore(MESSAGE_STORE);
-    if(onlyIfAbsent && await requestResult(store.getKey(record.id))!==undefined){await done;return false;}
+    const existing=await requestResult(store.get(record.id)) as CipherRecord|undefined;
+    if(existing){
+      // The primary key is global to this device. Even an accidental ID
+      // collision must not allow one local account to replace another's row.
+      if((existing.ownerId||'legacy')!==ownerId){
+        try{tx.abort();}catch{/* already closed */}
+        await done.catch(()=>{});
+        throw new Error('Local history record belongs to a different account.');
+      }
+      if(onlyIfAbsent){await done;return false;}
+    }
     await requestResult(store.put({
       id: record.id,
       conversationId: record.conversationId,
@@ -342,4 +386,17 @@ export async function restoreLocalOwnerSnapshot(ownerId:string,records:LocalHist
       await done;
     }catch(error){try{tx.abort();}catch{/* transaction already closed */}await done.catch(()=>{});throw error;}
   }finally{db.close();}
+}
+
+/** Read only keys in the requested namespace, without scanning chat payloads. */
+export async function listLocalRecordIds(prefix:string):Promise<string[]> {
+  if(!prefix) throw Error('A record prefix is required.');
+  const db=await openDb();
+  try {
+    const tx=db.transaction(MESSAGE_STORE,'readonly'), done=transactionDone(tx);
+    const keys=await requestResult(tx.objectStore(MESSAGE_STORE).getAllKeys(
+      IDBKeyRange.bound(prefix,prefix+'\uffff')));
+    await done;
+    return keys.filter((key):key is string=>typeof key==='string' && key.startsWith(prefix));
+  } finally { db.close(); }
 }

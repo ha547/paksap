@@ -2,7 +2,12 @@ import type {DecryptedMessage} from '../types/paksap';
 
 // Votes are encrypted text records on the wire for backward compatibility.
 // Their internal payload is not a chat message to display, search or export.
-const votePattern=/^Vote for (msg_\d+_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}): ([1-6])\. (.+)$/i;
+// Reserve the machine-generated ID prefix even if the rest of a restored
+// vote is malformed. Validity for counting is checked separately below.
+const votePattern=/^Vote for msg_\d+_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:/i;
+const availableAt=(message:DecryptedMessage,now:number)=>
+  Number.isFinite(message.createdAtMs)&&message.createdAtMs>0&&
+  (message.expiresAtMs===0||(Number.isFinite(message.expiresAtMs)&&message.expiresAtMs>now));
 
 export function isPollVoteMessage(message:DecryptedMessage):boolean {
   return message.msgType==='text' && votePattern.test(message.plaintext);
@@ -20,8 +25,8 @@ export function pollVoteText(pollId:string,index:number,choice:string):string {
   return 'Vote for '+pollId+': '+(index+1)+'. '+choice;
 }
 
-export function pollView(message:DecryptedMessage,history:DecryptedMessage[],viewer:string) {
-  if(message.msgType!=='text'||!message.verifiedSignature||
+export function pollView(message:DecryptedMessage,history:DecryptedMessage[],viewer:string,now=Date.now()) {
+  if(message.msgType!=='text'||!message.verifiedSignature||!availableAt(message,now)||
     (viewer!==message.senderUid&&viewer!==message.recipientUid))return null;
   const poll=pollParts(message.plaintext);
   if(!poll)return null;
@@ -29,7 +34,7 @@ export function pollView(message:DecryptedMessage,history:DecryptedMessage[],vie
   const latest=new Map<string,{index:number;time:number;id:string}>();
   for(const vote of history){
     if(!isPollVoteMessage(vote)||!vote.verifiedSignature||
-      !Number.isFinite(vote.createdAtMs)||vote.createdAtMs<message.createdAtMs)continue;
+      !availableAt(vote,now)||vote.createdAtMs<message.createdAtMs)continue;
     const inConversation=(vote.senderUid===message.senderUid&&vote.recipientUid===message.recipientUid)||
       (vote.senderUid===message.recipientUid&&vote.recipientUid===message.senderUid);
     if(!inConversation)continue;

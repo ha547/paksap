@@ -40,3 +40,11 @@ export function downloadPreparedBackup(file: File): void {
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 }
+
+
+/** Replacement permission applies to one selected File object and account,
+ * never a filename (a different snapshot may have the same name). */
+export type BackupReplacementConsent={readonly file:File;readonly ownerId:string};
+export function backupReplacementConfirmed(consent:BackupReplacementConsent|null,file:File|null,ownerId:string|undefined):boolean{
+  return !!consent&&!!file&&!!ownerId&&consent.file===file&&consent.ownerId===ownerId;
+}

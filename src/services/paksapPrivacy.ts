@@ -1,4 +1,4 @@
-import { PrivacyScope, UserPublicProfile } from '../types/paksap';
+import type { PrivacyScope, UserPublicProfile } from '../types/paksap';
 
 export function generateDeterministicPaksapCode(uid: string): string {
   let hash = 0;

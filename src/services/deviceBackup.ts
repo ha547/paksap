@@ -6,7 +6,7 @@ import { isDeletionTombstone, readLocalOwnerRecords, restoreLocalOwnerSnapshot, 
 import { loadOwnedIdentity } from './ownedAccountClient';
 import {credentialsId,profileId,validCredentialRecord,indexCredentials,findLocalUid,guestRecordId,validGuestRecord,assertGuestIndexAvailable,indexGuestRecord,openDeviceCredentials,type GuestRecord,type CredentialRecord} from './deviceCredentials';
 import { getDeterministicConvId } from './paksapPrivacy';
-import { isValidFileManifest, readEncryptedFileChunk, encodeEncryptedChunk, verifyEncryptedFileChunk, storeEncryptedFileChunk, type PaksapFileManifest } from './paksapFileTransfer';
+import { isValidFileManifest, listEncryptedFileChunkIndices, MissingEncryptedFileChunkError, FILE_CHUNK_BYTES, readEncryptedFileChunk, encodeEncryptedChunk, verifyEncryptedFileChunk, storeEncryptedFileChunk, type PaksapFileManifest } from './paksapFileTransfer';
 import type { StoredIdentityBundle } from '../crypto/paksapCrypto';
 import { importEcdsaPrivate, importEcdsaPublic, importEcdhPrivate, importEcdhPublic, sha256Hex } from '../crypto/cryptoPrimitives';
 import {GROUP_ROOM_ID} from './groupCallProtocol';
@@ -17,6 +17,25 @@ export const MAX_BACKUP_BYTES=256*1024*1024;
 const idPattern=/^[A-Za-z0-9_-]{1,128}$/;
 type Attachment={manifest:PaksapFileManifest;conversationId:string;chunks:{index:number;data:string}[]};
 type Archive={version:1;ownerId:string;records:LocalHistoryRecord[];attachments:Attachment[]};
+type AttachmentReference={manifest:PaksapFileManifest;conversationId:string;complete:boolean;expired:boolean};
+/** A file ID must identify the same encrypted attachment throughout an archive.
+ * Repeated references strengthen completeness and cannot hide a live reference. */
+function registerAttachment(refs:Map<string,AttachmentReference>,ref:AttachmentReference){
+  const prior=refs.get(ref.manifest.fileId);
+  if(!prior){refs.set(ref.manifest.fileId,ref);return;}
+  if(prior.conversationId!==ref.conversationId||JSON.stringify(prior.manifest)!==JSON.stringify(ref.manifest))throw new Error('Conflicting attachment descriptors in backup. No data was overwritten or skipped.');
+  prior.complete=prior.complete||ref.complete;
+  prior.expired=prior.expired&&ref.expired;
+}
+function registerRecordAttachments(refs:Map<string,AttachmentReference>,row:LocalHistoryRecord,owner:string,now:number){
+  for(const manifest of reelManifests(row,owner))registerAttachment(refs,{manifest,conversationId:statusSourceConversation(owner),complete:true,expired:false});
+  const manifest=messageManifest(row,owner);
+  if(manifest){
+    const p=row.payload as PaksapLocalMessage;
+    registerAttachment(refs,{manifest,conversationId:row.conversationId,complete:p.fileTransferComplete===true||p.envelope.senderUid===owner,expired:!!p.envelope.expiresAtMs&&p.envelope.expiresAtMs<=now});
+  }
+}
+
 function buffer(bytes:Uint8Array){return Uint8Array.from(bytes).buffer;}
 function secret(passphrase:string){if([...passphrase].length<15||new TextEncoder().encode(passphrase).length>256)throw new Error('Use a backup passphrase of 15–256 characters.');return new TextEncoder().encode(passphrase);}
 async function derive(passphrase:string,salt:Uint8Array){const key=await crypto.subtle.importKey('raw',secret(passphrase),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:ITERATIONS,salt:buffer(salt)},key,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
@@ -103,15 +122,23 @@ export async function createDeviceBackup(ownerId:string,passphrase:string,progre
   const identity=records.find(r=>r.id===`owned-vault:identity:${ownerId}`)?.payload as StoredIdentityBundle|undefined;
   if(!identity)throw new Error('Open this account on its primary device before creating a backup.');
   await verifyIdentity(identity);
-  let total=0;const attachments:Attachment[]=[];const seen=new Set<string>();
-  for(const row of records){validRecord(row,ownerId);total+=JSON.stringify(row).length*2;if(total>MAX_BACKUP_BYTES)throw new Error('Backup exceeds the 256 MiB preview limit. No data was skipped.');
-    const ownReels=reelManifests(row,ownerId);for(const manifest of [...ownReels,...(messageManifest(row,ownerId)?[messageManifest(row,ownerId)!]:[])]){if(seen.has(manifest.fileId))continue;seen.add(manifest.fileId);const conversationId=ownReels.length?statusSourceConversation(ownerId):row.conversationId;
+  let total=0;const attachments:Attachment[]=[];const manifests=new Map<string,AttachmentReference>(),now=Date.now();
+  for(const row of records){
+    validRecord(row,ownerId);total+=JSON.stringify(row).length*2;
+    if(total>MAX_BACKUP_BYTES)throw new Error('Backup exceeds the 256 MiB preview limit. No data was skipped.');
+    registerRecordAttachments(manifests,row,ownerId,now);
+  }
+  for(const {manifest,conversationId,complete} of manifests.values()){
     const item:Attachment={manifest,conversationId,chunks:[]};
     progress?.(`Preparing attachment ${attachments.length+1}…`);
-    for(let index=0;index<manifest.chunkCount;index++){
-      let data:string;try{data=encodeEncryptedChunk(await readEncryptedFileChunk(conversationId,manifest.fileId,index));}catch(error){if(ownReels.length||(row.payload as PaksapLocalMessage).fileTransferComplete||((row.payload as PaksapLocalMessage).envelope.senderUid===ownerId))throw error;continue;}
+    // Even the smallest full chunk is 128 KiB. Bound metadata reads by the
+    // maximum number that can fit in the existing backup size limit.
+    const indices=await listEncryptedFileChunkIndices(conversationId,manifest.fileId,manifest.chunkCount,Math.ceil(MAX_BACKUP_BYTES/FILE_CHUNK_BYTES)+1);
+    if(complete&&indices.length!==manifest.chunkCount)throw new Error('Complete attachment is missing chunks on this device. No data was skipped.');
+    for(const index of indices){
+      const data=encodeEncryptedChunk(await readEncryptedFileChunk(conversationId,manifest.fileId,index,manifest.chunkCount));
       await verifyEncryptedFileChunk(manifest,index,data);total+=data.length;if(total>MAX_BACKUP_BYTES)throw new Error('Backup exceeds the 256 MiB preview limit. No data was skipped.');item.chunks.push({index,data});
-    }attachments.push(item);}
+    }attachments.push(item);
   }
   progress?.('Encrypting backup on this device…');return sealBackup({version:1,ownerId,records,attachments},passphrase);
 }
@@ -128,8 +155,8 @@ export async function restoreDeviceBackup(file:Blob,passphrase:string,expectedOw
     return false;
   });
   archive.attachments=archive.attachments.filter(item=>!excluded.has(item.manifest?.fileId));
-  const ids=new Set<string>();const manifests=new Map<string,{manifest:PaksapFileManifest;conversationId:string;complete:boolean;expired:boolean}>();
-  for(const row of archive.records){validRecord(row,owner);if(ids.has(row.id))throw new Error('Duplicate backup record.');ids.add(row.id);for(const manifest of reelManifests(row,owner))manifests.set(manifest.fileId,{manifest,conversationId:statusSourceConversation(owner),complete:true,expired:false});const manifest=messageManifest(row,owner);if(manifest){const p=row.payload as PaksapLocalMessage;manifests.set(manifest.fileId,{manifest,conversationId:row.conversationId,complete:p.fileTransferComplete===true||p.envelope.senderUid===owner,expired:!!p.envelope.expiresAtMs&&p.envelope.expiresAtMs<=Date.now()});}}
+  const ids=new Set<string>(),manifests=new Map<string,AttachmentReference>(),now=Date.now();
+  for(const row of archive.records){validRecord(row,owner);if(ids.has(row.id))throw new Error('Duplicate backup record.');ids.add(row.id);registerRecordAttachments(manifests,row,owner,now);}
   const identity=archive.records.find(r=>r.id===`owned-vault:identity:${owner}`)?.payload as StoredIdentityBundle;
   await verifyIdentity(identity);
   const credential=archive.records.find(r=>r.id===credentialsId(owner))?.payload as CredentialRecord|undefined;
@@ -138,14 +165,14 @@ export async function restoreDeviceBackup(file:Blob,passphrase:string,expectedOw
   const guest=archive.records.find(r=>r.id===guestRecordId(owner))?.payload as GuestRecord|undefined;
   if(guest){
     if(!credential||credential.username!==guest.username)throw Error('Guest backup is missing its account credentials.');
-    assertGuestIndexAvailable(owner);
+    await assertGuestIndexAvailable(owner);
     await openDeviceCredentials(credential,guest.password);
   }
   const existing=await loadOwnedIdentity(owner);
   if(existing&&(existing.identitySignPub!==identity.identitySignPub||existing.ecdhPub!==identity.ecdhPub))throw new Error('This device has a different identity for that account. Nothing was overwritten.');
   // Validate ALL chunks before writing. Repeated restores are idempotent.
   const filesSeen=new Set<string>();
-  for(const item of archive.attachments){const target=manifests.get(item.manifest?.fileId);if(!target||filesSeen.has(item.manifest.fileId)||JSON.stringify(target.manifest)!==JSON.stringify(item.manifest)||target.conversationId!==item.conversationId||!Array.isArray(item.chunks))throw new Error('Backup attachment mismatch.');filesSeen.add(item.manifest.fileId);const indices=new Set<number>();for(const chunk of item.chunks){if(indices.has(chunk.index))throw new Error('Duplicate attachment chunk.');indices.add(chunk.index);await verifyEncryptedFileChunk(item.manifest,chunk.index,chunk.data);let existing:Uint8Array|undefined;try{existing=await readEncryptedFileChunk(item.conversationId,item.manifest.fileId,chunk.index);}catch{/* Chunk not present. */}if(existing&&encodeEncryptedChunk(existing)!==chunk.data)throw new Error("An existing attachment has different bytes. No records were overwritten.");}if(target.complete&&indices.size!==item.manifest.chunkCount)throw new Error("Complete attachment is missing chunks in backup.");}
+  for(const item of archive.attachments){const target=manifests.get(item.manifest?.fileId);if(!target||filesSeen.has(item.manifest.fileId)||JSON.stringify(target.manifest)!==JSON.stringify(item.manifest)||target.conversationId!==item.conversationId||!Array.isArray(item.chunks))throw new Error('Backup attachment mismatch.');filesSeen.add(item.manifest.fileId);const indices=new Set<number>();for(const chunk of item.chunks){if(indices.has(chunk.index))throw new Error('Duplicate attachment chunk.');indices.add(chunk.index);await verifyEncryptedFileChunk(item.manifest,chunk.index,chunk.data);let existing:Uint8Array|undefined;try{existing=await readEncryptedFileChunk(item.conversationId,item.manifest.fileId,chunk.index,item.manifest.chunkCount);}catch(error){if(!(error instanceof MissingEncryptedFileChunkError))throw error;}if(existing&&encodeEncryptedChunk(existing)!==chunk.data)throw new Error("An existing attachment has different bytes. No records were overwritten.");}if(target.complete&&indices.size!==item.manifest.chunkCount)throw new Error("Complete attachment is missing chunks in backup.");}
   if(filesSeen.size!==manifests.size)throw new Error('Backup is missing an attachment descriptor.');
   const records=archive.records.filter(row=>{const p=row.payload as PaksapLocalMessage;return !p?.envelope?.expiresAtMs||p.envelope.expiresAtMs>Date.now();});
   const echo=records.find(r=>r.id===`owned-vault:echo:${owner}`);
@@ -161,6 +188,6 @@ export async function restoreDeviceBackup(file:Blob,passphrase:string,expectedOw
   progress?.('Restoring local records…');
   await restoreLocalOwnerSnapshot(owner,records,replaceExisting);
   if(credential)await indexCredentials(credential);
-  if(guest)indexGuestRecord(guest);
+  if(guest)await indexGuestRecord(guest);
   return {guest:!!guest,ownerId:owner,records:records.length,attachments:archive.attachments.filter(a=>!manifests.get(a.manifest.fileId)?.expired).length};
 }
