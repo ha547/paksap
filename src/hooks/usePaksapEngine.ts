@@ -17,7 +17,7 @@ import {
 } from '../crypto/paksapCallCrypto';
 import {PROFILE_MEDIA_PREFIX,parseProfileMedia,validProfilePicture,type ProfileMedia} from '../services/profileMedia';
 import { notifyDevice, clearCallNotification, configureBackgroundCalls, backgroundPushStatus, disableBackgroundCalls, deviceNotificationsEnabled, updateNotificationMutes } from '../services/deviceNotifications';
-import { HD_CAMERA, EMPTY_CALL_STATS, configureVideoQuality, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
+import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
 import {openDualCamera,replaceCameraFeed,type DualCameraSession} from '../services/dualCamera';
 import {changeCamera,cameraFacingOf,oppositeFacing,type CameraFacing} from '../services/cameraSwitch';
 import {requestScreenCapture,stopScreenCapture,screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
@@ -283,6 +283,8 @@ export function usePaksapEngine() {
   const callEphPrivRef = useRef<CryptoKey | null>(null);
   const callFrameKeyRef = useRef<Uint8Array | null>(null);
   const peerCallControlRef=useRef<PeerCallControl|null>(null);
+  const remoteMediaBudgetRef=useRef<{callId:string;maxTier:number}|null>(null);
+  const mediaAdaptationRef=useRef<{pc:RTCPeerConnection;state:ReturnType<typeof newMediaAdaptation>}|null>(null);
   const directCallPeerVerifiedRef=useRef(false);
   const dispatchPeerCallSignal=useRef<(msg:Record<string,unknown>)=>void>(()=>{});
   const sendCallControl=(signal:Record<string,unknown>)=>{
@@ -297,7 +299,7 @@ export function usePaksapEngine() {
     if(channel.label!==PEER_CALL_CONTROL_LABEL||peerCallControlRef.current||pcRef.current!==pc){channel.close();return;}
     peerCallControlRef.current=new PeerCallControl(channel,callId,role,()=>directCallPeerVerifiedRef.current?callFrameKeyRef.current:null,
       ()=>pcRef.current===pc&&activeUidRef.current===owner&&activeCallRef.current?.callId===callId&&activeCallRef.current.peerUid===peerUid&&!blockedUidSetRef.current.has(peerUid),
-      signal=>dispatchPeerCallSignal.current({...signal,fromUid:peerUid}));
+      signal=>{if(signal.type==='call:media-budget'){remoteMediaBudgetRef.current={callId,maxTier:Number(signal.maxTier)};return;}dispatchPeerCallSignal.current({...signal,fromUid:peerUid});});
   };
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   const ringtoneTimerRef = useRef<number | null>(null);
@@ -451,6 +453,7 @@ export function usePaksapEngine() {
     cameraOperation.current=null;setCameraSwitching(false);setCameraFacing('user');setCameraNotice('');
     setLocalStream(null);
     setRemoteStream(null);
+    remoteMediaBudgetRef.current=null;mediaAdaptationRef.current=null;
     setCallStats(EMPTY_CALL_STATS);
   }, [stopRingtone]);
 
@@ -900,38 +903,50 @@ export function usePaksapEngine() {
     }catch(error){return {ok:false,error:error instanceof Error?error.message:'Could not clear call history.'};}
   };
 
-  // Live per-RTP-stream deltas avoid mixing audio and video byte counters.
-  // No speed-test downloads or telemetry; only the existing call transport.
+  // Adapt locally to CPU/decoder pressure, real transport capacity and audio
+  // loss. Hysteresis protects against oscillation; peer receive budgets travel
+  // only on the authenticated direct call data channel, never through Railway.
   useEffect(() => {
     if (!activeCall || activeCall.status !== 'connected') return;
-    let cancelled=false, busy=false;
-    let history:CallStatsHistory=new Map();
-    let sampledPc:RTCPeerConnection|null=null;
-    let preferResolution=true, weakSamples=0,goodSamples=0;
+    let cancelled=false,busy=false;
+    let history:CallStatsHistory=new Map(),pressureHistory=new Map();
+    let sampledPc:RTCPeerConnection|null=null,lastSentTier=-1,lastSentAt=0;
+    const policy=deviceMediaPolicy();
     const sample=async()=>{
-      const pc=pcRef.current;
-      if(!pc||busy)return;
+      const pc=pcRef.current;if(!pc||busy)return;
       busy=true;
       try{
-        if(sampledPc!==pc){sampledPc=pc;history=new Map();weakSamples=0;goodSamples=0;await configureVideoQuality(pc,preferResolution,activeCall.isScreenSharing);}
-        const reports=await pc.getStats();
+        if(sampledPc!==pc){
+          sampledPc=pc;history=new Map();pressureHistory=new Map();lastSentTier=-1;
+          if(mediaAdaptationRef.current?.pc!==pc)mediaAdaptationRef.current={pc,state:newMediaAdaptation(policy)};
+          const current=mediaAdaptationRef.current.state;
+          await configureAdaptiveMediaQuality(pc,current.tier,activeCall.isScreenSharing);
+        }
         if(cancelled||pcRef.current!==pc)return;
-        const result=summarizeCallStats(reports.values(),history,pc.connectionState,activeCall.mediaType==='video'&&!activeCall.isCameraOff);
-        history=result.history;
-        setCallStats(result.stats);
-        // Hysteresis avoids rapid encoder switches during short network spikes.
-        weakSamples=result.stats.quality==='weak'?weakSamples+1:0;
-        goodSamples=result.stats.quality==='good'?goodSamples+1:0;
-        if((preferResolution&&weakSamples>=2)||(!preferResolution&&goodSamples>=3)){
-          preferResolution=!preferResolution;
-          await configureVideoQuality(pc,preferResolution,activeCall.isScreenSharing);
+        const reports=await pc.getStats();
+        if(cancelled||pcRef.current!==pc||mediaAdaptationRef.current?.pc!==pc)return;
+        const rows=[...reports.values()];
+        const result=summarizeCallStats(rows,history,pc.connectionState,activeCall.mediaType==='video'&&!activeCall.isCameraOff);
+        history=result.history;setCallStats(result.stats);
+        const pressure=mediaObservation(rows,pressureHistory);pressureHistory=pressure.history;
+        const previous=mediaAdaptationRef.current.state;
+        const peer=remoteMediaBudgetRef.current;
+        const next=advanceMediaAdaptation(previous,pressure.observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
+        mediaAdaptationRef.current.state=next;
+        if(next.tier!==previous.tier){
+          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing);
+        }
+        if(next.receiveTier!==previous.receiveTier&&loopbackPcRef.current)await configureAdaptiveMediaQuality(loopbackPcRef.current,next.receiveTier,false,false);
+        if(cancelled||pcRef.current!==pc)return;
+        if(next.receiveTier!==lastSentTier||Date.now()-lastSentAt>15000){
+          if(peerCallControlRef.current?.send({type:'call:media-budget',callId:activeCall.callId,maxTier:next.receiveTier})){lastSentTier=next.receiveTier;lastSentAt=Date.now();}
         }
       }catch{
         if(!cancelled&&pcRef.current===pc)setCallStats({...EMPTY_CALL_STATS,quality:pc.connectionState==='disconnected'||pc.connectionState==='failed'?'weak':'measuring'});
       }finally{busy=false;}
     };
     void sample();
-    const timer=window.setInterval(sample,1000);
+    const timer=window.setInterval(sample,2500);
     return()=>{cancelled=true;window.clearInterval(timer);};
   }, [activeCall?.callId,activeCall?.status,activeCall?.mediaType,activeCall?.isCameraOff,activeCall?.isScreenSharing]);
 
@@ -3136,14 +3151,7 @@ export function usePaksapEngine() {
     pendingIceCandidatesRef.current = [];
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: mediaType === 'video' ? HD_CAMERA : false,
-      });
+      stream = await acquireCallMedia(mediaType==='video');
     } catch {
       if(pendingIceCallIdRef.current!==callId)return;
       setAuthError(mediaType==='video'?'Camera or microphone access failed. Allow both permissions and try the video call again.':'Microphone access failed. Allow microphone permission and try again.');
@@ -3151,6 +3159,7 @@ export function usePaksapEngine() {
     }
 
     if(pendingIceCallIdRef.current!==callId){stream.getTracks().forEach(t=>t.stop());return;}
+    if(mediaType==='video'&&!stream.getVideoTracks().length)setAuthError('Camera unavailable. Continuing with audio and receiving remote video.');
     localStreamRef.current = stream;
     setCameraFacing(cameraFacingOf(stream.getVideoTracks()[0])||'user');
     setLocalStream(stream);
@@ -3310,15 +3319,10 @@ export function usePaksapEngine() {
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: asVideo ? HD_CAMERA : false,
-      });
+      stream = await acquireCallMedia(asVideo);
+      if(asVideo&&!stream.getVideoTracks().length)setAuthError('Camera unavailable. You can still see the caller’s video; your camera is off.');
     } catch {
-      try {
-        stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
-        if(asVideo)setAuthError('Camera unavailable. You can still see the caller’s video; your camera is off.');
-      }catch{acceptingCallRef.current='';setAuthError('Microphone or camera permission was denied. Allow access and try again.');startRingtone('incoming');return;}
+      acceptingCallRef.current='';setAuthError('Microphone access failed. Allow access and try again.');startRingtone('incoming');return;
     }
 
     if(activeCallRef.current?.callId!==call.callId||acceptingCallRef.current!==call.callId){stream.getTracks().forEach(t=>t.stop());return;}
@@ -3486,17 +3490,10 @@ export function usePaksapEngine() {
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: mediaType === 'video' ? HD_CAMERA : false,
-      });
+      stream = await acquireCallMedia(mediaType==='video');
+      if(mediaType==='video'&&!stream.getVideoTracks().length)setAuthError('Camera unavailable. Continuing with audio and receiving remote video.');
     } catch {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      } catch {
-        const ctx = new AudioContext();
-        stream = ctx.createMediaStreamDestination().stream;
-      }
+      setAuthError('Microphone access failed. Allow microphone access and try again.');cleanupCallMedia();return;
     }
     localStreamRef.current = stream;
     setCameraFacing(cameraFacingOf(stream.getVideoTracks()[0])||'user');
@@ -3576,7 +3573,7 @@ export function usePaksapEngine() {
     const operation=Symbol();cameraOperation.current=operation;setCameraSwitching(true);setCameraNotice('');
     const current=()=>cameraOperation.current===operation&&pcRef.current===pc&&activeCallRef.current?.callId===call.callId&&localStreamRef.current===stream;
     try{
-      const result=await changeCamera({stream,senders:cameraSenders,currentFacing,targetFacing:target,quality:HD_CAMERA,isCurrent:current});
+      const result=await changeCamera({stream,senders:cameraSenders,currentFacing,targetFacing:target,quality:adaptiveCameraConstraints(),isCurrent:current});
       if(!current()||result.cancelled)return;
       setCameraFacing(result.facing);setLocalStream(new MediaStream(stream.getTracks()));
       setActiveCall(prev=>prev?.callId===call.callId?{...prev,isCameraOff:!result.track?.enabled}:prev);
@@ -3716,7 +3713,7 @@ export function usePaksapEngine() {
     let video:MediaStream|null=null;let changed=false;
     const current=()=>cameraOperation.current===operation&&activeCallRef.current?.callId===call.callId&&pcRef.current===pc;
     try{
-      video=await navigator.mediaDevices.getUserMedia({video:HD_CAMERA,audio:false});
+      video=await navigator.mediaDevices.getUserMedia({video:adaptiveCameraConstraints(),audio:false});
       const track=video.getVideoTracks()[0];if(!current()||!track)return;
       const previous=local.getVideoTracks().find(t=>t.readyState==='live')||null;
       try{await Promise.all(senders.map(sender=>sender.replaceTrack(track)));}

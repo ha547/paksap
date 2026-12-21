@@ -1,4 +1,5 @@
 import {cameraFacingOf,oppositeFacing,type CameraFacing} from './cameraSwitch';
+import {deviceMediaPolicy} from './adaptiveMedia.js';
 
 export type DualCameraSession={track:MediaStreamTrack;primary:MediaStreamTrack;secondary:MediaStreamTrack;facing:CameraFacing;close:()=>void};
 export const DUAL_CAMERA_WIDTH=720,DUAL_CAMERA_HEIGHT=1280,DUAL_CAMERA_FPS=20;
@@ -32,7 +33,8 @@ async function waitForFrame(video:HTMLVideoElement,track:MediaStreamTrack,curren
 /** Compose a single ordinary WebRTC video track. No server, recording or audio. */
 export async function composeCameraTracks(primary:MediaStreamTrack,secondary:MediaStreamTrack,facing:CameraFacing,current:()=>boolean,onUnavailable:()=>void):Promise<DualCameraSession>{
   const canvas=document.createElement('canvas');
-  canvas.width=DUAL_CAMERA_WIDTH;canvas.height=DUAL_CAMERA_HEIGHT;
+  const policy=deviceMediaPolicy(),fps=policy.constrained?12:policy.maxTier<=3?15:DUAL_CAMERA_FPS;
+  canvas.width=policy.constrained?360:policy.maxTier<=3?480:DUAL_CAMERA_WIDTH;canvas.height=policy.constrained?640:policy.maxTier<=3?854:DUAL_CAMERA_HEIGHT;
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx||typeof canvas.captureStream!=='function')throw Error('Dual camera is not supported by this browser.');
   const makeVideo=(track:MediaStreamTrack)=>{
@@ -68,9 +70,9 @@ export async function composeCameraTracks(primary:MediaStreamTrack,secondary:Med
         draw(front,0,'Front');draw(back,canvas.height/2,'Rear');
       }catch{clearInterval(timer);onUnavailable();}
     };
-    render();output=canvas.captureStream(DUAL_CAMERA_FPS).getVideoTracks()[0];
+    render();output=canvas.captureStream(fps).getVideoTracks()[0];
     if(!output||output.readyState!=='live')throw Error('Dual camera video could not be created.');
-    output.contentHint='motion';timer=window.setInterval(render,1000/DUAL_CAMERA_FPS);
+    output.contentHint='motion';timer=window.setInterval(render,1000/fps);
     return {track:output,primary,secondary,facing,close};
   }catch(error){close();throw error;}
 }
@@ -81,7 +83,7 @@ export async function openDualCamera(primary:MediaStreamTrack,facing:CameraFacin
   if(!primary.enabled||primary.readyState!=='live')throw Error('Turn on your camera first.');
   const target=oppositeFacing(facing),id=primary.getSettings().deviceId;
   let secondary:MediaStreamTrack|undefined;
-  const quality={width:{ideal:720},height:{ideal:480},frameRate:{ideal:20,max:24}};
+  const policy=deviceMediaPolicy(),quality=policy.constrained?{width:{ideal:480},height:{ideal:270},frameRate:{ideal:12,max:15}}:{width:{ideal:720},height:{ideal:480},frameRate:{ideal:20,max:24}};
   try{
     let stream:MediaStream;
     try{stream=await devices.getUserMedia({audio:false,video:{...quality,facingMode:{exact:target}}});}

@@ -1,0 +1,174 @@
+/** Pure device-side WebRTC adaptation. No network requests, telemetry, or relay. */
+const MEDIA_TIERS=Object.freeze([
+ {width:320,height:180,fps:10,bitrate:120000},
+ {width:480,height:270,fps:15,bitrate:260000},
+ {width:640,height:360,fps:20,bitrate:500000},
+ {width:960,height:540,fps:24,bitrate:1050000},
+ {width:1280,height:720,fps:30,bitrate:2200000},
+ {width:1920,height:1080,fps:30,bitrate:4000000}
+].map(Object.freeze));
+const clampTier=(n)=>Number.isInteger(n)?Math.max(0,Math.min(MEDIA_TIERS.length-1,n)):2;
+const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
+function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
+ const memory=finite(nav.deviceMemory),cores=finite(nav.hardwareConcurrency);
+ const constrained=(memory!==null&&memory<=2)||(cores!==null&&cores<=2);
+ const modest=(memory!==null&&memory<=4)||(cores!==null&&cores<=4);
+ const powerful=memory!==null&&memory>=8&&cores!==null&&cores>=8;
+ // Absent browser hints are not evidence that the device is powerful.
+ const maxTier=constrained?2:modest?3:powerful?5:4;
+ const connection=nav.connection||nav.mozConnection||nav.webkitConnection;
+ const dataSaver=connection?.saveData===true||['slow-2g','2g'].includes(connection?.effectiveType);
+ const slow=connection?.effectiveType==='3g';
+ const startTier=Math.min(maxTier,dataSaver?1:slow?2:powerful?4:constrained?1:modest?2:3);
+ return {maxTier:dataSaver?Math.min(2,maxTier):maxTier,startTier,receiveTier:maxTier,constrained,dataSaver};
+}
+function tierConstraints(tier,facing='user',portrait=false,bounded=true){
+ const p=MEDIA_TIERS[clampTier(tier)],w=portrait?p.height:p.width,h=portrait?p.width:p.height;
+ return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:p.fps,max:p.fps},...(facing?{facingMode:{ideal:facing}}:{})};
+}
+const AUDIO_CAPTURE={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:{ideal:1}};
+async function captureAdaptiveMedia(devices,video,policy=deviceMediaPolicy()){
+ const audioOnly=async()=>{try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:false});}catch(error){if(!['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error?.name))throw error;return devices.getUserMedia({audio:true,video:false});}};
+ if(!video)return audioOnly();
+ const bounded=tierConstraints(policy.startTier);
+ try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:bounded});}catch(error){
+  // Old WebViews and cameras can reject optional bounds. First retry softer
+  // constraints; then keep speech available if a camera cannot be opened.
+  if(['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error?.name)){
+   try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:tierConstraints(policy.startTier,'user',false,false)});}catch{}
+  }
+  return audioOnly();
+ }
+}
+function newMediaAdaptation(policy=deviceMediaPolicy()){
+ return {tier:policy.startTier,receiveTier:policy.receiveTier,weak:0,good:0,decodeBad:0,decodeGood:0,lastChange:0,lastReceiveChange:0};
+}
+function mediaBudgetTier(availableKbps){
+ if(finite(availableKbps)===null)return null;
+ // Leave space for speech, control packets and congestion-control headroom.
+ const videoBudget=Math.max(0,(availableKbps-90)*0.78*1000);
+ let tier=0;for(let n=1;n<MEDIA_TIERS.length;n++)if(MEDIA_TIERS[n].bitrate<=videoBudget)tier=n;
+ return tier;
+}
+function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),peerLimit=null,now=Date.now()){
+ const o=observation||{},max=Math.min(clampTier(policy.maxTier),peerLimit===null?5:clampTier(peerLimit));
+ const s={...previous,tier:Math.min(clampTier(previous.tier),max),receiveTier:Math.min(clampTier(previous.receiveTier),clampTier(policy.receiveTier))};
+ const network=mediaBudgetTier(o.availableKbps);
+ const audioBad=finite(o.audioLoss)!==null&&o.audioLoss>=5;
+ const packetBad=finite(o.outboundLoss)!==null&&o.outboundLoss>=5;
+ const overloaded=o.cpuLimited===true||o.encodeOverloaded===true;
+ const bandwidth=o.bandwidthLimited===true&&(network===null||network<s.tier)||(network!==null&&network<s.tier)||packetBad;
+ // RTT by itself is not a reason to ruin picture quality across oceans.
+ const bad=overloaded||bandwidth||audioBad||(finite(o.rttMs)!==null&&o.rttMs>700&&packetBad);
+ const severe=audioBad&&o.audioLoss>=12||network!==null&&network<=s.tier-2;
+ const measured=o.measured===true;
+ const nextTier=Math.min(max,s.tier+1);
+ const enoughForNext=network!==null?network>=nextTier:finite(o.outgoingVideoKbps)!==null&&o.outgoingVideoKbps>=MEDIA_TIERS[s.tier].bitrate/1000*.65;
+ s.weak=bad?s.weak+1:0;s.good=!bad&&measured&&enoughForNext?s.good+1:0;
+ if(s.tier!==previous.tier){s.lastChange=now;s.good=0;}
+ if(bad&&s.tier>0&&(severe||s.weak>=2)){
+   const drop=overloaded?Math.max(0,s.tier-1):network===null?Math.max(0,s.tier-1):Math.min(s.tier-1,network);
+   s.tier=Math.max(0,drop-(audioBad&&s.tier>2?1:0));s.lastChange=now;s.weak=0;s.good=0;
+ }else if(s.good>=5&&s.tier<max&&now-s.lastChange>=12000){
+   s.tier++;s.lastChange=now;s.good=0;s.weak=0;
+ }
+ // A low-end receiver asks its authenticated peer to lower the video stream.
+ // Reduce quickly on decoding strain, increase only after sustained recovery.
+ s.decodeBad=o.decodeOverloaded===true?s.decodeBad+1:0;
+ s.decodeGood=o.decodingMeasured===true&&o.decodeOverloaded!==true?s.decodeGood+1:0;
+ if(s.decodeBad>=2&&s.receiveTier>0){s.receiveTier--;s.lastReceiveChange=now;s.decodeBad=0;s.decodeGood=0;}
+ else if(s.decodeGood>=8&&s.receiveTier<policy.receiveTier&&now-s.lastReceiveChange>=20000){s.receiveTier++;s.lastReceiveChange=now;s.decodeGood=0;s.decodeBad=0;}
+ return s;
+}
+function mediaObservation(iterable,previous=new Map()){
+ const rows=[...iterable],byId=new Map(rows.map(r=>[r.id,r])),history=new Map();
+ const o={availableKbps:null,rttMs:null,audioLoss:null,outboundLoss:null,outgoingVideoKbps:null,cpuLimited:false,bandwidthLimited:false,encodeOverloaded:false,decodeOverloaded:false,decodingMeasured:false,measured:false};
+ const pair=rows.filter(r=>r.type==='transport').map(r=>byId.get(r.selectedCandidatePairId)).find(r=>r?.state==='succeeded')||rows.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');
+ if(pair){const b=finite(pair.availableOutgoingBitrate),rtt=finite(pair.currentRoundTripTime);o.availableKbps=b===null?null:Math.round(b/1000);o.rttMs=rtt===null?null:Math.round(rtt*1000);o.measured=b!==null||rtt!==null;}
+ let videoRate=0,videoRateKnown=false;
+ for(const r of rows){
+  const kind=r.kind||r.mediaType;
+  if(!['outbound-rtp','inbound-rtp','remote-inbound-rtp'].includes(r.type)||!['audio','video'].includes(kind)||typeof r.id!=='string')continue;
+  const fields={time:finite(r.timestamp),encoded:finite(r.framesEncoded),decoded:finite(r.framesDecoded),dropped:finite(r.framesDropped),encodeTime:finite(r.totalEncodeTime),decodeTime:finite(r.totalDecodeTime),sent:finite(r.bytesSent),received:finite(r.packetsReceived),lost:finite(r.packetsLost),freezes:finite(r.freezeCount)};
+  history.set(r.id,fields);const old=previous.get(r.id);
+  const delta=k=>old&&fields[k]!==null&&old[k]!==null&&fields[k]>=old[k]?fields[k]-old[k]:null;
+  const ms=delta('time');
+  if(r.type==='outbound-rtp'&&kind==='video'){
+   o.cpuLimited||=r.qualityLimitationReason==='cpu';o.bandwidthLimited||=r.qualityLimitationReason==='bandwidth';
+   const frames=delta('encoded'),time=delta('encodeTime'),sent=delta('sent');
+   if(ms>0&&sent!==null){videoRate+=sent*8/ms;videoRateKnown=true;o.measured=true;}
+   if(ms>0&&frames>0&&time!==null){o.encodeOverloaded||=time*1000/ms>.78;}
+  }
+  if(r.type==='inbound-rtp'&&kind==='video'){
+   const frames=delta('decoded'),dropped=delta('dropped'),time=delta('decodeTime');
+   if(ms>0&&frames>0&&time!==null){o.decodingMeasured=true;o.decodeOverloaded||=time*1000/ms>.72;}
+   // Frames dropped despite low packet loss can indicate rendering/decoder load.
+   const rec=delta('received'),lost=delta('lost'),lowLoss=rec!==null&&lost!==null&&rec+lost>0&&lost/(rec+lost)<.02;
+   if(frames!==null&&dropped!==null&&frames+dropped>0){o.decodingMeasured=true;o.decodeOverloaded||=lowLoss&&dropped/(frames+dropped)>.18;}
+   if(delta('freezes')>0&&lowLoss&&frames>0)o.decodeOverloaded=true;
+  }
+  if((r.type==='inbound-rtp'&&kind==='audio')||r.type==='remote-inbound-rtp'){
+   const received=delta('received'),lost=delta('lost'),fraction=finite(r.fractionLost);
+   const loss=received!==null&&lost!==null&&received+lost>0?100*lost/(received+lost):fraction!==null&&fraction<=1?fraction*100:null;
+   if(loss!==null){
+    if(kind==='audio')o.audioLoss=Math.max(o.audioLoss??0,loss);
+    else if(r.type==='remote-inbound-rtp')o.outboundLoss=Math.max(o.outboundLoss??0,loss);
+    o.measured=true;
+   }
+  }
+ }
+ if(videoRateKnown)o.outgoingVideoKbps=Math.round(videoRate);
+ return {observation:o,history};
+}
+const mediaSenderWork=new WeakMap(),mediaTrackWork=new WeakMap(),mediaTrackTier=new WeakMap(),audioConfigured=new WeakSet();
+function serializeMedia(map,key,work){
+ const previous=map.get(key)||Promise.resolve(),next=previous.catch(()=>{}).then(work);map.set(key,next);
+ return next.finally(()=>{if(map.get(key)===next)map.delete(key);});
+}
+function trackSettings(track){try{return track.getSettings?.()||{};}catch{return {};}}
+function adaptCapture(track,tier){
+ if(typeof track?.applyConstraints!=='function')return Promise.resolve();
+ return serializeMedia(mediaTrackWork,track,async()=>{
+  if(track.readyState==='ended'||mediaTrackTier.get(track)===tier)return;
+  const settings=trackSettings(track),portrait=finite(settings.width)!==null&&finite(settings.height)!==null&&settings.width<settings.height;
+  try{await track.applyConstraints(tierConstraints(tier,null,portrait,true));mediaTrackTier.set(track,tier);}
+  catch{try{await track.applyConstraints(tierConstraints(tier,null,portrait,false));mediaTrackTier.set(track,tier);}catch{/* Keep existing track; sender caps still apply. */}}
+ });
+}
+async function applyMediaTier(pc,tier,{screenSharing=false,capture=true}={}){
+ const t=clampTier(tier),p=MEDIA_TIERS[t],senders=pc.getSenders();
+ await Promise.all(senders.map(sender=>serializeMedia(mediaSenderWork,sender,async()=>{
+  const track=sender.track;if(!track||track.readyState==='ended')return;
+  if(track.kind==='audio'){
+   if(audioConfigured.has(sender))return;
+   try{const params=sender.getParameters();if(params.encodings?.length){for(const e of params.encodings){e.priority='high';e.networkPriority='high';}await sender.setParameters(params);audioConfigured.add(sender);}}catch{/* Browser uses its own audio congestion control. */}
+   return;
+  }
+  if(track.kind!=='video')return;
+  try{track.contentHint=screenSharing?'detail':'motion';}catch{}
+  if(capture&&!screenSharing)await adaptCapture(track,t);
+  if(sender.track!==track)return;
+  const settings=trackSettings(track);
+  // Bound actual encoder pixels even if capture constraints are ignored.
+  const short=Math.min(settings.width||p.width,settings.height||p.height),long=Math.max(settings.width||p.width,settings.height||p.height);
+  const scale=screenSharing?1:Math.min(8,Math.max(1,long/p.width,short/p.height));
+  const fps=screenSharing?Math.min(p.fps,t<=1?8:15):p.fps;
+  for(const style of ['full','rate','bitrate']){
+   if(sender.track!==track)return;
+   try{
+    const params=sender.getParameters();if(!params.encodings?.length)return;
+    for(const e of params.encodings){
+     e.maxBitrate=p.bitrate;
+     if(style!=='bitrate')e.maxFramerate=fps;
+     if(style==='full'){e.scaleResolutionDownBy=scale;e.priority='low';e.networkPriority='low';}
+    }
+    if(style==='full')params.degradationPreference=screenSharing?'maintain-resolution':'balanced';
+    await sender.setParameters(params);return;
+   }catch{/* Retry with fresh parameters on older implementations. */}
+  }
+ })));
+}
+function groupMediaTier(policy,peerCount){
+ return Math.min(policy.startTier,peerCount>=5?1:peerCount>=2?2:3);
+}
+export {MEDIA_TIERS,clampTier,deviceMediaPolicy,tierConstraints,AUDIO_CAPTURE,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaBudgetTier,mediaObservation,applyMediaTier,groupMediaTier,adaptCapture};

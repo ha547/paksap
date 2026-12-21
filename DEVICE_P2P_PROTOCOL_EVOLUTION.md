@@ -96,3 +96,6 @@ account IDs are still distinct from the independently generated device IDs;
 normal account services continue to use their existing infrastructure.
 Worldwide independent discovery still requires a reachable user-operated
 node network approved on the device, which is not provisioned by this release.
+
+### Device-aware media quality
+The standard account/guest and independent P2P modes use the same six-level adaptive media controller. Camera capture starts within a conservative device budget (RAM/CPU hints, where exposed), with 180p–1080p ceilings and audio priority. Local WebRTC measurements detect encoding/decoding strain, packet loss, and constrained bandwidth, and the receiver can communicate a validated video ceiling over the direct call channel. Quality recovers gradually; older engines fall back to their supported controls. Group mesh capture is bounded based on peer count. These measurements, media encoding/decoding, and adaptation remain on endpoints: no new server media processing, telemetry or TURN relay is introduced. Maximum resolution and worldwide connection availability remain dependent on available hardware, browser and network reachability.

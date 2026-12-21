@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HD_CAMERA,EMPTY_CALL_STATS,configureVideoQuality,summarizeCallStats,formatCallRate} from '../src/services/callQuality.ts';
+import {EMPTY_CALL_STATS,summarizeCallStats,formatCallRate} from '../src/services/callQuality.ts';
 
 const r=(id:string,type:string,timestamp:number,fields:Record<string,unknown>)=>({id,type,timestamp,...fields});
 function sample(time:number,increment:number,capacity=3_000_000,rtt=.07,lost=0){
@@ -37,56 +37,4 @@ test('new/restarted RTP counters wait for a valid delta instead of producing bog
   const next=summarizeCallStats(sample(3000,0),previous,'connected',true).stats;
   assert.equal(next.bitrateKbps,null);assert.equal(next.receiveKbps,null);
   assert.equal(formatCallRate(1234),'1.2 Mbps');assert.equal(formatCallRate(25),'25 kbps');assert.equal(formatCallRate(null),'—');
-});
-test('camera capture requests full HD without exact constraints; sender ceiling keeps congestion control free to adapt',async()=>{
-  assert.deepEqual(HD_CAMERA.width,{ideal:1920});assert.deepEqual(HD_CAMERA.height,{ideal:1080});
-  let params:any={encodings:[{}]};const track={kind:'video',contentHint:''};
-  const pc={getSenders:()=>[{track,getParameters:()=>params,setParameters:async(p:any)=>{params=p;}},{track:{kind:'audio'},getParameters:()=>{throw Error('audio must be untouched')}}]};
-  await configureVideoQuality(pc as unknown as RTCPeerConnection);
-  assert.equal(track.contentHint,'detail');assert.equal(params.encodings[0].maxBitrate,4000000);
-  assert.equal(params.encodings[0].maxFramerate,30);assert.equal(params.degradationPreference,'maintain-resolution');
-  await configureVideoQuality(pc as unknown as RTCPeerConnection,false);
-  assert.equal(params.degradationPreference,'balanced');assert.equal(track.contentHint,'motion');
-  assert.equal(params.encodings[0].maxBitrate,450000);assert.equal(params.encodings[0].maxFramerate,15);assert.equal(params.encodings[0].scaleResolutionDownBy,2);
-  await configureVideoQuality(pc as unknown as RTCPeerConnection,true);
-  assert.equal(params.encodings[0].maxBitrate,4000000);assert.equal(params.encodings[0].scaleResolutionDownBy,1);
-  assert.equal(params.encodings[0].minBitrate,undefined);
-  await configureVideoQuality({getSenders:()=>[{track,getParameters:()=>{throw Error('unsupported WebView')}}]} as unknown as RTCPeerConnection);
-});
-
-test('unsupported optional video controls fall back to fresh bitrate settings even if content hints fail',async()=>{
-  const track={kind:'video',set contentHint(_value:string){throw Error('unsupported content hint');}};
-  let attempts=0,reads=0,applied:any;
-  const sender={track,getParameters:()=>({transactionId:String(++reads),encodings:[{}]}),setParameters:async(p:any)=>{
-    attempts++;
-    assert.equal(p.transactionId,String(attempts));
-    if(p.degradationPreference!==undefined||p.encodings[0].maxFramerate!==undefined)throw Error('unsupported optional encoding control');
-    applied=p;
-  }};
-  await configureVideoQuality({getSenders:()=>[sender]} as unknown as RTCPeerConnection,false);
-  assert.equal(attempts,3);assert.equal(reads,3);
-  assert.equal(applied.encodings[0].maxBitrate,450000);
-  assert.equal(applied.encodings[0].maxFramerate,undefined);
-  assert.equal(applied.encodings[0].scaleResolutionDownBy,undefined);
-  assert.equal(applied.encodings[0].minBitrate,undefined);
-});
-test('overlapping quality requests serialize sender transactions and latest call profile wins',async()=>{
-  const track={kind:'video',contentHint:''};
-  let active=false,applied:any,overlaps=0;
-  const sender={track,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>{
-    if(active)overlaps++;
-    active=true;await new Promise(resolve=>setTimeout(resolve,5));applied=p;active=false;
-  }};
-  const pc={getSenders:()=>[sender]} as unknown as RTCPeerConnection;
-  await Promise.all([configureVideoQuality(pc,true),configureVideoQuality(pc,false)]);
-  assert.equal(overlaps,0);assert.equal(track.contentHint,'motion');
-  assert.equal(applied.encodings[0].maxBitrate,450000);
-});
-test('quality adaptation preserves screen sharing resolution and provides a lower weak-network ceiling',async()=>{
-  const track={kind:'video',contentHint:''};let applied:any;
-  const pc={getSenders:()=>[{track,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>{applied=p;}}]} as unknown as RTCPeerConnection;
-  await configureVideoQuality(pc,false,true);
-  assert.equal(applied.encodings[0].scaleResolutionDownBy,1);
-  assert.equal(applied.encodings[0].maxBitrate,650000);
-  assert.equal(track.contentHint,'detail');
 });

@@ -3,7 +3,7 @@
  * simply never complete the proof and retain WebSocket signalling. */
 export const PEER_CALL_CONTROL_LABEL='paksap-call-control-v1';
 const MAX_FRAME=65536;
-const TYPES=new Set(['call:ice','call:restart_request','call:restart_offer','call:restart_answer','call:upgrade_video','call:hangup']);
+const TYPES=new Set(['call:ice','call:restart_request','call:restart_offer','call:restart_answer','call:upgrade_video','call:hangup','call:media-budget']);
 type Signal=Record<string,unknown>;
 type Role='incoming'|'outgoing';
 type Channel=Pick<EventTarget,'addEventListener'|'removeEventListener'>&{
@@ -20,6 +20,7 @@ const proofBytes=(s:string)=>Uint8Array.from(s.match(/../g)??[],x=>parseInt(x,16
 const proofText=(callId:string,role:Role)=>JSON.stringify(['paksap-call-control-v1',callId,role]);
 function validPayload(type:unknown,body:Signal):boolean {
   if(typeof type!=='string'||!TYPES.has(type))return false;
+  if(type==='call:media-budget')return Number.isInteger(body.maxTier)&&Number(body.maxTier)>=0&&Number(body.maxTier)<=5;
   if(type==='call:ice')return !!body.candidate&&typeof body.candidate==='object'&&!Array.isArray(body.candidate)&&JSON.stringify(body.candidate).length<=4000;
   if(type==='call:restart_offer'||type==='call:restart_answer'){
     const s=body.sdp as RTCSessionDescriptionInit|undefined;
@@ -75,11 +76,11 @@ export class PeerCallControl {
     if(!this.ready||f.kind!=='signal'||!Number.isSafeInteger(f.seq)||Number(f.seq)<=this.received||!validPayload(f.type,f))return;
     this.received=Number(f.seq);
     // Discard all routing fields supplied by the remote client.
-    this.onSignal({type:f.type,callId:this.callId,...(f.type==='call:ice'?{candidate:f.candidate}:{}),...(f.type==='call:restart_offer'||f.type==='call:restart_answer'?{sdp:f.sdp}:{})});
+    this.onSignal({type:f.type,callId:this.callId,...(f.type==='call:media-budget'?{maxTier:f.maxTier}:{}),...(f.type==='call:ice'?{candidate:f.candidate}:{}),...(f.type==='call:restart_offer'||f.type==='call:restart_answer'?{sdp:f.sdp}:{})});
   }
   send(signal:Signal):boolean{
     if(!this.ready||signal.callId!==this.callId||!validPayload(signal.type,signal)||this.channel.bufferedAmount>MAX_FRAME*2)return false;
-    const data=JSON.stringify({v:1,callId:this.callId,kind:'signal',seq:this.sent+1,type:signal.type,...(signal.type==='call:ice'?{candidate:signal.candidate}:{}),...(signal.type==='call:restart_offer'||signal.type==='call:restart_answer'?{sdp:signal.sdp}:{})});
+    const data=JSON.stringify({v:1,callId:this.callId,kind:'signal',seq:this.sent+1,type:signal.type,...(signal.type==='call:media-budget'?{maxTier:signal.maxTier}:{}),...(signal.type==='call:ice'?{candidate:signal.candidate}:{}),...(signal.type==='call:restart_offer'||signal.type==='call:restart_answer'?{sdp:signal.sdp}:{})});
     if(data.length>MAX_FRAME)return false;
     try{this.channel.send(data);this.sent++;return true;}catch{return false;}
   }

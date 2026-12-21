@@ -61,3 +61,13 @@ test('local discovery is restricted to contacts with all pinned identity materia
   assert.equal(hasPinnedCallIdentity({verifiedFingerprint:'fingerprint',identityKeyPub:'public'}),false);
   assert.equal(hasPinnedCallIdentity({verifiedFingerprint:'fingerprint',identityKeyPub:'public',ecdhKeyPub:'ecdh'}),true);
 });
+
+test('authenticated receiving-device media ceilings are validated and never forwarded centrally',async()=>{
+  const {A,B,right}=pair(new Uint8Array(32).fill(7));
+  await eventually(()=>A.ready&&B.ready);
+  assert.equal(A.send({type:'call:media-budget',callId:'call_123',maxTier:1}),true);
+  await eventually(()=>right.length===1);
+  assert.deepEqual(right[0],{type:'call:media-budget',callId:'call_123',maxTier:1});
+  for(const maxTier of [-1,6,0.5,'1',null])assert.equal(A.send({type:'call:media-budget',callId:'call_123',maxTier}),false);
+  A.dispose();B.dispose();
+});

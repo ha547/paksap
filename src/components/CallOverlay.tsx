@@ -21,7 +21,7 @@ import {
   MessageSquare, SwitchCamera,
 } from './PaksapIcons';
 import { ActiveCallSession } from '../types/paksap';
-import { formatCallRate, type CallStats } from '../services/callQuality';
+import { formatCallRate, deviceMediaPolicy, type CallStats } from '../services/callQuality';
 import {cameraFacingOf,type CameraFacing} from '../services/cameraSwitch';
 import {screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
 
@@ -148,7 +148,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
   // Real WebAudio AnalyserNode for live microphone waveform visualization
   useEffect(() => {
-    if (minimized || !localStream || call?.isMicMuted || call?.status !== 'connected' || call?.mediaType==='video' || call?.isScreenSharing) {
+    if (deviceMediaPolicy().constrained || minimized || !localStream || call?.isMicMuted || call?.status !== 'connected' || call?.mediaType==='video' || call?.isScreenSharing) {
       setAudioLevels([8, 8, 8, 8, 8, 8, 8]);
       return;
     }
@@ -167,6 +167,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       const data = new Uint8Array(analyser.frequencyBinCount);
 
       const tick = () => {
+        if(document.visibilityState!=='visible')return;
         analyser.getByteFrequencyData(data);
         const bars: number[] = [];
         for (let i = 0; i < 7; i++) {
@@ -176,7 +177,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         if(document.visibilityState==='visible')setAudioLevels(previous=>previous.every((v,i)=>v===bars[i])?previous:bars);
       };
       tick();
-      meterTimer=window.setInterval(tick,125);
+      meterTimer=window.setInterval(tick,250);
     } catch {
       // AudioContext unavailable
     }

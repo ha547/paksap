@@ -1,3 +1,4 @@
+import {deviceMediaPolicy,tierConstraints,groupMediaTier,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,adaptCapture} from '../services/adaptiveMedia.js';
 import {publicOrigin} from '../services/publicOrigin';
 import {startOngoingCall,stopOngoingCall,backgroundNativeCall,registerAutomaticVideo} from '../services/ongoingCall';
 import {MonogramAvatar} from './MonogramAvatar';
@@ -155,6 +156,43 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     dead.current=false;
     return()=>{dead.current=true;reset();};
   },[]);
+  // Mesh groups share a single bounded camera capture. Each sender adapts
+  // separately, without repeatedly changing one shared physical camera.
+  useEffect(()=>{
+    if(status!=='joined')return;
+    const policy=deviceMediaPolicy(),cap=groupMediaTier(policy,Math.max(1,peers.length));
+    const bounded={...policy,startTier:cap,maxTier:cap};
+    const histories=new Map<RTCPeerConnection,ReturnType<typeof mediaObservation>['history']>();
+    const states=new Map<RTCPeerConnection,ReturnType<typeof newMediaAdaptation>>();
+    const tracks=new Map<RTCPeerConnection,MediaStreamTrack|null>();
+    let cancelled=false,busy=false;
+    const sample=async()=>{
+      if(cancelled||busy)return;busy=true;
+      try{
+        const physical=localRef.current?.getVideoTracks()[0];
+        if(physical&&!dualRef.current&&!screenRef.current)await adaptCapture(physical,cap);
+        for(const {pc,video} of pcs.current.values()){
+          if(cancelled)break;
+          if(pc.connectionState==='closed'||pc.connectionState==='failed')continue;
+          try{
+            const prior=states.get(pc)||newMediaAdaptation(bounded);
+            const reports=await pc.getStats();
+            if(cancelled)break;
+            const {observation,history}=mediaObservation(reports.values(),histories.get(pc));
+            histories.set(pc,history);
+            const next=advanceMediaAdaptation(prior,observation,bounded);
+            if(!states.has(pc)||next.tier!==prior.tier||tracks.get(pc)!==(video?.track||null)){
+              await applyMediaTier(pc,next.tier,{screenSharing:!!screenRef.current,capture:false});
+              tracks.set(pc,video?.track||null);
+            }
+            states.set(pc,next);
+          }catch{/* Preserve the browser's native congestion controller. */}
+        }
+      }finally{busy=false;}
+    };
+    void sample();const timer=window.setInterval(()=>void sample(),4000);
+    return()=>{cancelled=true;window.clearInterval(timer);};
+  },[status,peers.length,camera,dual,sharing,local]);
   const updatePeer=(uid:string,patch:Partial<ConnectedPeer>)=>setPeers(prev=>prev.map(p=>p.uid===uid?{...p,...patch}:p));
   const signal=(uid:string,packet:GroupSignal)=>{const group=roomRef.current;if(group&&!send({type:'group:signal',roomId:groupRoom(group),targetUid:uid,signal:packet}))throw new Error('Connection to Paksap was lost.');};
   const addPeer=async(peer:GroupPeer,offer:boolean)=>{
@@ -347,10 +385,10 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     try{
       if(camera){for(const p of pcs.current.values())await p.video?.replaceTrack(null);for(const t of localRef.current.getVideoTracks()){localRef.current.removeTrack(t);t.stop();}setCamera(false);}
       else{
-        const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:360},frameRate:{ideal:20,max:24},facingMode:{ideal:facing}},audio:false});
+        const stream=await navigator.mediaDevices.getUserMedia({video:tierConstraints(groupMediaTier(deviceMediaPolicy(),pcs.current.size),facing),audio:false});
         if(current!==generation.current||!localRef.current){stream.getTracks().forEach(t=>t.stop());return;}
         const track=stream.getVideoTracks()[0];localRef.current.addTrack(track);setFacing(cameraFacingOf(track)||facing);
-        for(const p of pcs.current.values()){if(!p.video)continue;await p.video.replaceTrack(track);const params=p.video.getParameters();if(params.encodings?.length){params.encodings[0].maxBitrate=350000;await p.video.setParameters(params).catch(()=>{});}}
+        for(const p of pcs.current.values()){if(!p.video)continue;await p.video.replaceTrack(track);await applyMediaTier(p.pc,groupMediaTier(deviceMediaPolicy(),pcs.current.size),{capture:false});}
         setCamera(true);
       }
       if(localRef.current)setLocal(new MediaStream(localRef.current.getTracks()));
@@ -364,7 +402,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     cameraBusyRef.current=true;setBusy(true);setError('');
     const current=()=>generation.current===epoch&&localRef.current===stream&&roomRef.current?.id===room.id;
     try{
-      const result=await changeCamera({stream,senders:()=>[...pcs.current.values()].map(p=>p.video).filter((sender):sender is RTCRtpSender=>!!sender),currentFacing:previous,targetFacing:oppositeFacing(previous),quality:{width:{ideal:640},height:{ideal:360},frameRate:{ideal:20,max:24}},isCurrent:current});
+      const result=await changeCamera({stream,senders:()=>[...pcs.current.values()].map(p=>p.video).filter((sender):sender is RTCRtpSender=>!!sender),currentFacing:previous,targetFacing:oppositeFacing(previous),quality:tierConstraints(groupMediaTier(deviceMediaPolicy(),pcs.current.size),null),isCurrent:current});
       if(!current()||result.cancelled)return;
       setLocal(new MediaStream(stream.getTracks()));setFacing(result.facing);setCamera(Boolean(result.track));if(result.notice)setError(result.notice);
     }finally{if(current()){cameraBusyRef.current=false;setBusy(false);}}

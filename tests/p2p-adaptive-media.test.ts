@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier} from '../src/services/adaptiveMedia.js';
+const strong=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:12});
+const weak=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
+test('device hints choose bounded capture; unknown devices start conservatively',()=>{
+ assert.equal(weak.startTier,1);assert.equal(weak.maxTier,2);assert.equal(strong.startTier,4);assert.equal(strong.maxTier,5);
+ assert.equal(deviceMediaPolicy({}).startTier,3);
+ assert.equal(deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}}).maxTier,2);
+ assert.deepEqual(tierConstraints(1).width,{ideal:480,max:480});
+ assert.deepEqual(tierConstraints(1,null,true).height,{ideal:480,max:480});
+ assert.equal(groupMediaTier(strong,5),1);assert.equal(groupMediaTier(weak,2),1);
+});
+test('old capture constraints fall back to real microphone; no fake silent audio',async()=>{
+ const attempts:any[]=[];const live={};
+ const device={getUserMedia:async(c:any)=>{attempts.push(c);if(c.video||c.audio!==true)throw Object.assign(Error('constraint'),{name:'OverconstrainedError'});return live;}};
+ assert.equal(await captureAdaptiveMedia(device,true,weak),live);
+ assert.equal(attempts.length,4);assert.equal(attempts[0].video.width.max,480);
+ assert.deepEqual(attempts[3],{audio:true,video:false});
+ await assert.rejects(captureAdaptiveMedia({getUserMedia:async()=>{throw Object.assign(Error('denied'),{name:'NotAllowedError'});}},false,weak),/denied/);
+});
+test('severe congestion drops promptly, CPU strain reduces tier, recovery is gradual',()=>{
+ let state=newMediaAdaptation(strong);
+ state=advanceMediaAdaptation(state,{availableKbps:220,measured:true},strong,null,1000);
+ assert.equal(state.tier,0);
+ for(let i=1;i<=4;i++)state=advanceMediaAdaptation(state,{availableKbps:10000,measured:true},strong,null,1000+i*2500);
+ assert.equal(state.tier,0);
+ state=advanceMediaAdaptation(state,{availableKbps:10000,measured:true},strong,null,14000);assert.equal(state.tier,1);
+ state=advanceMediaAdaptation(state,{cpuLimited:true,availableKbps:10000},strong,null,16500);
+ state=advanceMediaAdaptation(state,{cpuLimited:true,availableKbps:10000},strong,null,19000);assert.equal(state.tier,0);
+ let s=newMediaAdaptation(strong);
+ s=advanceMediaAdaptation(s,{audioLoss:15,availableKbps:10000},strong,null,1000);assert.ok(s.tier<4);
+});
+test('receiver requests lower video; sender obeys; missing stats never imply upgrade',()=>{
+ let s=newMediaAdaptation(weak);
+ for(let i=0;i<2;i++)s=advanceMediaAdaptation(s,{decodeOverloaded:true},weak,null,1000+i*2500);
+ assert.equal(s.receiveTier,1);
+ for(let i=0;i<7;i++)s=advanceMediaAdaptation(s,{decodingMeasured:true},weak,null,8000+i*2500);
+ assert.equal(s.receiveTier,1);
+ s=advanceMediaAdaptation(s,{decodingMeasured:true},weak,null,26000);assert.equal(s.receiveTier,2);
+ let t=newMediaAdaptation(strong);
+ t=advanceMediaAdaptation(t,{availableKbps:10000,measured:true},strong,1,1000);assert.equal(t.tier,1);
+ for(let i=0;i<20;i++)t=advanceMediaAdaptation(t,{},strong,1,50000+i*2500);
+ assert.equal(t.tier,1);
+});
+test('real stats identify encode/decoder overload instead of penalizing propagation alone',()=>{
+ const reports=(timestamp:number,n:number)=>[
+ {id:'p',type:'candidate-pair',timestamp,state:'succeeded',nominated:true,availableOutgoingBitrate:8000000,currentRoundTripTime:.45},
+ {id:'o',type:'outbound-rtp',kind:'video',timestamp,framesEncoded:40*n,totalEncodeTime:.9*n,bytesSent:200000*n},
+ {id:'i',type:'inbound-rtp',kind:'video',timestamp,framesDecoded:30*n,totalDecodeTime:.8*n,framesDropped:10*n,packetsReceived:100*n,packetsLost:0}];
+ const first=mediaObservation(reports(1000,0));
+ const next=mediaObservation(reports(2000,1),first.history).observation;
+ assert.equal(next.encodeOverloaded,true);assert.equal(next.decodeOverloaded,true);
+ assert.equal(next.outgoingVideoKbps,1600);assert.equal(next.rttMs,450);
+ const s=advanceMediaAdaptation(newMediaAdaptation(strong),{rttMs:450,availableKbps:10000,measured:true},strong);
+ assert.equal(s.tier,4);
+});
+test('sender caps camera and gives audio priority; screen share leaves camera settings alone',async()=>{
+ let params:any, audio:any;const constraints:any[]=[];
+ const track={kind:'video',getSettings:()=>({width:1920,height:1080}),applyConstraints:async(c:any)=>{constraints.push(c);}};
+ const make=(t:any,apply:(p:any)=>void)=>({track:t,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>apply(p)});
+ const sender=make(track,p=>params=p);const pc={getSenders:()=>[sender,make({kind:'audio'},p=>audio=p)]};
+ await applyMediaTier(pc,1);
+ assert.equal(params.encodings[0].maxBitrate,MEDIA_TIERS[1].bitrate);assert.equal(params.encodings[0].scaleResolutionDownBy,4);assert.equal(params.encodings[0].minBitrate,undefined);
+ assert.equal(audio.encodings[0].priority,'high');assert.equal(constraints.length,1);
+ await applyMediaTier(pc,0,{screenSharing:true});
+ assert.equal(params.encodings[0].scaleResolutionDownBy,1);assert.equal(constraints.length,1);
+});
+test('old browser optional sender controls fall back and overlapping requests serialize',async()=>{
+ let reads=0,applied:any,active=false,overlap=false;
+ const sender={track:{kind:'video',getSettings:()=>{throw Error('old browser');}},getParameters:()=>({transactionId:String(++reads),encodings:[{}]}),setParameters:async(p:any)=>{
+ if(active)overlap=true;active=true;await new Promise(r=>setTimeout(r,2));active=false;
+ if(p.degradationPreference||p.encodings[0].maxFramerate)throw Error('unsupported');applied=p;}};
+ const pc={getSenders:()=>[sender]};
+ await Promise.all([applyMediaTier(pc,4),applyMediaTier(pc,1)]);
+ assert.equal(overlap,false);assert.equal(applied.encodings[0].maxBitrate,260000);assert.equal(applied.encodings[0].minBitrate,undefined);assert.equal(reads,6);
+});
+test('independent and integrated call modes use the same adaptive controller',()=>{
+ const js=readFileSync('src/services/adaptiveMedia.js','utf8').split('export {')[0].trim();
+ const html=readFileSync('public/device-p2p.html','utf8');assert.equal(html.split('// ADAPTIVE_MEDIA_START\n')[1].split('\n// ADAPTIVE_MEDIA_END')[0].trim(),js);
+ const engine=readFileSync('src/hooks/usePaksapEngine.ts','utf8');assert.ok((engine.match(/await acquireCallMedia\(/g)||[]).length>=3);assert.ok(!engine.includes('HD_CAMERA'));
+ assert.ok(engine.includes("peerCallControlRef.current?.send({type:'call:media-budget'"));
+});
