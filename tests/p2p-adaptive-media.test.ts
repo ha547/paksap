@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture} from '../src/services/adaptiveMedia.js';
+import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture,inspectMediaInterval} from '../src/services/adaptiveMedia.js';
 const strong=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:12});
 const weak=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
 test('device hints choose bounded capture; unknown devices start conservatively',()=>{
@@ -111,7 +111,7 @@ test('complete frames arriving without decoded frames indicate a stalled receive
 test('local browser media test verifies both audio-only and sustained video packet flow',()=>{
  const html=readFileSync('public/device-p2p.html','utf8');
  assert.ok(html.includes("await localMediaPhase('audio')"));assert.ok(html.includes("await localMediaPhase('video')"));
- assert.ok(html.includes("q.audioPackets>=baseline.media[i].audioPackets+5"));assert.ok(html.includes("q.frames>=baseline.media[i].frames+Math.ceil(elapsed*8/1000)"));
+ assert.ok(html.includes("inspectMediaInterval(baseline.media[i],q,elapsed"));assert.ok(html.includes("passedIntervals>=2"));
 });
 
 test('fast-motion encoder pressure lowers resolution promptly but static scenes do not trigger false drops',()=>{
@@ -138,4 +138,26 @@ test('when optional network priority is rejected, retain motion-first frame poli
  const sender={track,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>{tries++;if(p.encodings[0].networkPriority)throw Error('unsupported network priority');params=p;}};
  await applyMediaTier({getSenders:()=>[sender]},1,{capture:false});
  assert.equal(tries,2);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].scaleResolutionDownBy,1280/480);assert.equal(params.encodings[0].maxFramerate,20);
+});
+
+test('audio concealment on a struggling receiver reduces both its local video and peer receive caps',()=>{
+ const first=newMediaAdaptation(strong);
+ const rows=(timestamp:number,n:number)=>[
+  {id:'a',type:'inbound-rtp',kind:'audio',timestamp,packetsReceived:100*n,packetsLost:0,concealedSamples:12000*n,totalSamplesReceived:96000*n},
+  {id:'v',type:'inbound-rtp',kind:'video',timestamp,packetsReceived:300*n,packetsLost:0,framesReceived:20*n,framesDecoded:20*n,framesDropped:0}
+ ];
+ const p=mediaObservation(rows(1000,0)),o=mediaObservation(rows(3000,1),p.history).observation;
+ assert.equal(o.audioLoss,0);assert.equal(o.audioConcealedPercent,12.5);assert.equal(o.inboundVideoActive,true);
+ const next=advanceMediaAdaptation(first,{...o,availableKbps:10000},strong,null,3000);
+ assert.ok(next.tier<first.tier);assert.equal(next.receiveTier,first.receiveTier-1);
+ const audioOnly=advanceMediaAdaptation(first,{...o,inboundVideoActive:false},strong,null,3000);
+ assert.equal(audioOnly.receiveTier,first.receiveTier);
+});
+test('extreme-motion test rejects stalled frames, audio concealment, packet loss, or absent audio',()=>{
+ const before={direct:true,audio:1000,audioPackets:100,audioLost:0,concealed:0,audioSamples:96000,energy:1,video:1000,frames:20,freezes:0};
+ const good={...before,audio:2000,audioPackets:200,audioSamples:192000,concealed:1000,energy:2,video:9000,frames:44};
+ const checked=inspectMediaInterval(before,good,2000,true);
+ assert.equal(checked.ok,true);assert.equal(checked.strict,true);assert.equal(checked.fps,12);
+ for(const bad of [{frames:30},{freezes:1},{audioPackets:110},{concealed:12000},{audioLost:20},{energy:1},{direct:false}])assert.equal(inspectMediaInterval(before,{...good,...bad},2000,true).ok,false);
+ assert.equal(inspectMediaInterval({...before,freezes:null},{...good,freezes:null},2000,true).strict,false);
 });

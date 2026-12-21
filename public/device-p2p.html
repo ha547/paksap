@@ -159,7 +159,10 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
  const o=observation||{},max=Math.min(clampTier(policy.maxTier),peerLimit===null?5:clampTier(peerLimit));
  const s={...previous,tier:Math.min(clampTier(previous.tier),max),receiveTier:Math.min(clampTier(previous.receiveTier),clampTier(policy.receiveTier))};
  const network=mediaBudgetTier(o.availableKbps);
- const audioBad=finite(o.audioLoss)!==null&&o.audioLoss>=5;
+ const audioConcealed=finite(o.audioConcealedPercent);
+ const audioBad=finite(o.audioLoss)!==null&&o.audioLoss>=5||audioConcealed!==null&&audioConcealed>=4;
+ const inboundVoiceBad=o.inboundVideoActive===true&&(o.inboundAudioLoss>=5||audioConcealed!==null&&audioConcealed>=4);
+ const inboundVoiceSevere=inboundVoiceBad&&(o.inboundAudioLoss>=12||audioConcealed!==null&&audioConcealed>=10);
  const packetBad=finite(o.outboundLoss)!==null&&o.outboundLoss>=5;
  // Compare actual encoded cadence with the source and current target only
  // when the browser reports resource pressure; static scenes need fewer frames.
@@ -169,7 +172,7 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
  const bandwidth=o.bandwidthLimited===true&&(network===null||network<s.tier)||(network!==null&&network<s.tier)||packetBad||motionStarved;
  // RTT by itself is not a reason to ruin picture quality across oceans.
  const bad=overloaded||bandwidth||audioBad||(finite(o.rttMs)!==null&&o.rttMs>700&&packetBad);
- const severe=motionStarved||audioBad&&o.audioLoss>=12||network!==null&&network<=s.tier-2;
+ const severe=motionStarved||audioBad&&(o.audioLoss>=12||audioConcealed!==null&&audioConcealed>=10)||network!==null&&network<=s.tier-2;
  const measured=o.measured===true;
  const nextTier=Math.min(max,s.tier+1);
  const enoughForNext=network!==null?network>=nextTier:finite(o.outgoingVideoKbps)!==null&&o.outgoingVideoKbps>=MEDIA_TIERS[s.tier].bitrate/1000*.65;
@@ -183,9 +186,10 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
  }
  // A low-end receiver asks its authenticated peer to lower the video stream.
  // Reduce quickly on decoding strain, increase only after sustained recovery.
- s.decodeBad=o.decodeOverloaded===true?s.decodeBad+1:0;
- s.decodeGood=o.decodingMeasured===true&&o.decodeOverloaded!==true?s.decodeGood+1:0;
- if(s.decodeBad>=2&&s.receiveTier>0){s.receiveTier--;s.lastReceiveChange=now;s.decodeBad=0;s.decodeGood=0;}
+ const inboundStrain=o.decodeOverloaded===true||inboundVoiceBad;
+ s.decodeBad=inboundStrain?s.decodeBad+1:0;
+ s.decodeGood=o.decodingMeasured===true&&!inboundStrain?s.decodeGood+1:0;
+ if((s.decodeBad>=2||inboundVoiceSevere)&&s.receiveTier>0){s.receiveTier--;s.lastReceiveChange=now;s.decodeBad=0;s.decodeGood=0;}
  else if(s.decodeGood>=8&&s.receiveTier<policy.receiveTier&&now-s.lastReceiveChange>=20000){s.receiveTier++;s.lastReceiveChange=now;s.decodeGood=0;s.decodeBad=0;}
  return s;
 }
@@ -194,14 +198,14 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
 function shouldRetuneCapture(previousTier,nextTier,o){return nextTier>previousTier||o?.cpuLimited===true||o?.encodeOverloaded===true;}
 function mediaObservation(iterable,previous=new Map()){
  const rows=[...iterable],byId=new Map(rows.map(r=>[r.id,r])),history=new Map();
- const o={availableKbps:null,rttMs:null,audioLoss:null,outboundLoss:null,outgoingVideoKbps:null,sourceFps:null,encodedFps:null,cpuLimited:false,bandwidthLimited:false,encodeOverloaded:false,decodeOverloaded:false,decodingMeasured:false,measured:false};
+ const o={availableKbps:null,rttMs:null,audioLoss:null,inboundAudioLoss:null,audioConcealedPercent:null,inboundVideoActive:false,outboundLoss:null,outgoingVideoKbps:null,sourceFps:null,encodedFps:null,cpuLimited:false,bandwidthLimited:false,encodeOverloaded:false,decodeOverloaded:false,decodingMeasured:false,measured:false};
  const pair=rows.filter(r=>r.type==='transport').map(r=>byId.get(r.selectedCandidatePairId)).find(r=>r?.state==='succeeded')||rows.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');
  if(pair){const b=finite(pair.availableOutgoingBitrate),rtt=finite(pair.currentRoundTripTime);o.availableKbps=b===null?null:Math.round(b/1000);o.rttMs=rtt===null?null:Math.round(rtt*1000);o.measured=b!==null||rtt!==null;}
  let videoRate=0,videoRateKnown=false;
  for(const r of rows){
   const kind=r.kind||r.mediaType;
   if(!['outbound-rtp','inbound-rtp','remote-inbound-rtp'].includes(r.type)||!['audio','video'].includes(kind)||typeof r.id!=='string')continue;
-  const fields={time:finite(r.timestamp),encoded:finite(r.framesEncoded),decoded:finite(r.framesDecoded),receivedFrames:finite(r.framesReceived),dropped:finite(r.framesDropped),encodeTime:finite(r.totalEncodeTime),decodeTime:finite(r.totalDecodeTime),sent:finite(r.bytesSent),received:finite(r.packetsReceived),lost:finite(r.packetsLost),freezes:finite(r.freezeCount)};
+  const fields={time:finite(r.timestamp),encoded:finite(r.framesEncoded),decoded:finite(r.framesDecoded),receivedFrames:finite(r.framesReceived),dropped:finite(r.framesDropped),encodeTime:finite(r.totalEncodeTime),decodeTime:finite(r.totalDecodeTime),sent:finite(r.bytesSent),received:finite(r.packetsReceived),lost:finite(r.packetsLost),freezes:finite(r.freezeCount),concealed:finite(r.concealedSamples),audioSamples:finite(r.totalSamplesReceived)};
   history.set(r.id,fields);const old=previous.get(r.id);
   const delta=k=>old&&fields[k]!==null&&old[k]!==null&&fields[k]>=old[k]?fields[k]-old[k]:null;
   const ms=delta('time');
@@ -220,6 +224,7 @@ function mediaObservation(iterable,previous=new Map()){
    const rec=delta('received'),lost=delta('lost'),lowLoss=rec!==null&&lost!==null&&rec+lost>0&&lost/(rec+lost)<.02;
    if(frames!==null&&dropped!==null&&frames+dropped>0){o.decodingMeasured=true;o.decodeOverloaded||=lowLoss&&dropped/(frames+dropped)>.18;}
    const arrived=delta('receivedFrames');
+   o.inboundVideoActive||=rec>0||arrived>0||frames>0;
    // A decoder that stalls completely may report zero decoded/dropped frames.
    // Count complete received frames instead of treating that as healthy.
    if(ms>=1500&&arrived!==null&&arrived>=3&&frames===0&&lowLoss){o.decodingMeasured=true;o.decodeOverloaded=true;}
@@ -229,14 +234,31 @@ function mediaObservation(iterable,previous=new Map()){
    const received=delta('received'),lost=delta('lost'),fraction=finite(r.fractionLost);
    const loss=received!==null&&lost!==null&&received+lost>0?100*lost/(received+lost):fraction!==null&&fraction<=1?fraction*100:null;
    if(loss!==null){
-    if(kind==='audio')o.audioLoss=Math.max(o.audioLoss??0,loss);
+    if(kind==='audio'){o.audioLoss=Math.max(o.audioLoss??0,loss);if(r.type==='inbound-rtp')o.inboundAudioLoss=Math.max(o.inboundAudioLoss??0,loss);}
     else if(r.type==='remote-inbound-rtp')o.outboundLoss=Math.max(o.outboundLoss??0,loss);
     o.measured=true;
+   }
+   if(kind==='audio'&&r.type==='inbound-rtp'){
+    const concealed=delta('concealed'),samples=delta('audioSamples');
+    if(concealed!==null&&samples>0){o.audioConcealedPercent=Math.max(o.audioConcealedPercent??0,Math.min(100,100*concealed/samples));o.measured=true;}
    }
   }
  }
  if(videoRateKnown)o.outgoingVideoKbps=Math.round(videoRate);
  return {observation:o,history};
+}
+/** A bounded synthetic media stress test uses actual interval counters.
+ * Optional stats must never be reported as measured when absent. */
+function inspectMediaInterval(before,after,elapsed,video=false){
+ const delta=key=>finite(before[key])!==null&&finite(after[key])!==null&&after[key]>=before[key]?after[key]-before[key]:null;
+ const seconds=elapsed/1000,packets=delta('audioPackets'),audio=delta('audio'),frames=delta('frames'),videoBytes=delta('video');
+ const lost=delta('audioLost'),concealed=delta('concealed'),samples=delta('audioSamples'),energy=delta('energy'),freezes=delta('freezes');
+ const concealment=concealed!==null&&samples>0?100*concealed/samples:null;
+ const loss=lost!==null&&packets!==null&&packets+lost>0?100*lost/(packets+lost):null;
+ const fps=frames===null||seconds<=0?null:frames/seconds;
+ const strict=concealment!==null&&loss!==null&&energy!==null&&(!video||freezes!==null);
+ const ok=seconds>=1.5&&after.direct&&audio>0&&packets>=seconds*25&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(energy===null||energy>0)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
+ return {ok,strict,fps,concealment,loss,freezes};
 }
 const mediaSenderWork=new WeakMap(),mediaTrackWork=new WeakMap(),mediaTrackTier=new WeakMap(),audioConfigured=new WeakSet();
 function serializeMedia(map,key,work){
@@ -466,7 +488,7 @@ el('apply').onclick=()=>task(async()=>{
 async function localMediaSelfTest(){
  const result=el('self-result');
  result.textContent='Testing direct audio-only call…';
- try{await localMediaPhase('audio');result.textContent='Audio-only passed. Testing low-resource video call…';await localMediaPhase('video');result.textContent='PASS: bidirectional audio packets, video frames and messages on a direct host-only connection. No relay used. Audio-only call also passed; rapid-motion video sustained at least 8 decoded frames per second per peer during the sample.';return true;}catch(error){result.textContent='Not verified: '+(error instanceof Error?error.message:String(error));return false;}
+ try{const voice=await localMediaPhase('audio');result.textContent='Audio-only passed. Testing extreme-motion video under the low-resource profile…';const motion=await localMediaPhase('video');result.textContent='PASS: bidirectional audio packets, video frames and messages on a direct host-only connection. No relay used. '+(voice.strict&&motion.strict?'Extreme-motion test passed: two consecutive intervals at 10+ decoded FPS per peer, zero reported video freezes, and audio concealment ≤2%.':'Extreme-motion media flow passed; some detailed audio or freeze statistics are unavailable on this browser.');return true;}catch(error){result.textContent='Not verified: '+(error instanceof Error?error.message:String(error));return false;}
 }
 async function localMediaPhase(mode){
  let a,b,ctx,timer,channelA,channelB,media=[];
@@ -483,16 +505,16 @@ async function localMediaPhase(mode){
    const draw=canvas.getContext('2d');if(!draw||!canvas.captureStream)throw Error('Canvas capture is unavailable.');
    canvases.push({draw,color});
    draw.fillStyle=color;draw.fillRect(0,0,320,180);
-   const stream=new MediaStream([...dest.stream.getAudioTracks(),...canvas.captureStream(20).getVideoTracks()]);
+   const stream=new MediaStream([...dest.stream.getAudioTracks(),...canvas.captureStream(30).getVideoTracks()]);
    tracks.push(...stream.getTracks());return stream;
   };
   const first=makeStream(440,'#244ac3'),second=makeStream(550,'#82aaff');
   let frame=0;timer=setInterval(()=>{for(const c of canvases){
     c.draw.fillStyle=c.color;c.draw.fillRect(0,0,320,180);
     // Rapidly pan a high-contrast patterned scene; force real encoder motion.
-    for(let y=0;y<180;y+=18)for(let x=0;x<340;x+=24){c.draw.fillStyle=((x/24+y/18+frame)&1)?'#f5f7ff':'#162441';c.draw.fillRect(x-(frame*17)%24,y,14,12);}
-    c.draw.fillStyle='#ffbe55';c.draw.fillRect((frame*37)%280,45,40,65);
-   }frame++;},50);
+    for(let y=0;y<180;y+=15)for(let x=0;x<350;x+=20){c.draw.fillStyle=((x/20+y/15+frame)&1)?'#f5f7ff':'#162441';c.draw.fillRect(x-(frame*37)%20,y,12,10);}
+    c.draw.fillStyle='#ffbe55';c.draw.fillRect((frame*97)%280,(frame*47)%115,40,65);
+   }frame++;},1000/30);
   a=new RTCPeerConnection(iceConfig(true));b=new RTCPeerConnection(iceConfig(true));
   const attachRemote=pc=>{const remote=new MediaStream();const v=document.createElement('video');v.muted=true;v.playsInline=true;v.autoplay=true;v.srcObject=remote;v.style.cssText='position:fixed;width:2px;height:2px;opacity:0;pointer-events:none';document.body.append(v);videos.push(v);pc.ontrack=e=>{remote.addTrack(e.track);void v.play().catch(()=>{});};};
   attachRemote(a);attachRemote(b);
@@ -508,17 +530,20 @@ async function localMediaPhase(mode){
   await b.setLocalDescription(await b.createAnswer());await gather(b,4000);
   const answer=await signInvite(right,{kind:'answer',callId,mode,to:left.address,sdp:b.localDescription.sdp});
   const checkedAnswer=await verifyInvite(answer,left.address,right.address);await a.setRemoteDescription({type:'answer',sdp:checkedAnswer.sdp});
-  await Promise.all([applyMediaTier(a,0,{capture:false}),applyMediaTier(b,0,{capture:false})]);
+  const constrainedPolicy=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
+  const stressTier=Math.max(0,constrainedPolicy.startTier-1);
+  await Promise.all([applyMediaTier(a,stressTier,{capture:false}),applyMediaTier(b,stressTier,{capture:false})]);
   const inspect=async pc=>{
    const reports=await pc.getStats(),all=[...reports.values()];
    const transport=all.find(r=>r.type==='transport'&&r.selectedCandidatePairId);const pair=transport?reports.get(transport.selectedCandidatePairId):all.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');
    const local=pair&&reports.get(pair.localCandidateId),remote=pair&&reports.get(pair.remoteCandidateId);
    if(local?.candidateType==='relay'||remote?.candidateType==='relay')throw Error('Relay candidate detected.');
    const q=summarizeMedia(all,null);
-   const audioPackets=all.filter(r=>r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio').reduce((sum,r)=>sum+(r.packetsReceived||0),0);
-   return {audio:q.sums.audio,video:q.sums.video,frames:q.sums.frames,audioPackets,direct:!!local&&!!remote&&local.candidateType==='host'&&remote.candidateType==='host'};
+   const audioRows=all.filter(r=>r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio'),videoRows=all.filter(r=>r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='video');
+   const sum=(rows,key)=>rows.length&&rows.every(r=>Number.isFinite(r[key])&&r[key]>=0)?rows.reduce((n,r)=>n+r[key],0):null;
+   return {audio:q.sums.audio,video:q.sums.video,frames:q.sums.frames,audioPackets:sum(audioRows,'packetsReceived'),audioLost:sum(audioRows,'packetsLost'),concealed:sum(audioRows,'concealedSamples'),audioSamples:sum(audioRows,'totalSamplesReceived'),energy:sum(audioRows,'totalAudioEnergy'),freezes:sum(videoRows,'freezeCount'),direct:!!local&&!!remote&&local.candidateType==='host'&&remote.candidateType==='host'};
   };
-  const until=Date.now()+18000;let baseline=null;
+  const until=Date.now()+18000;let baseline=null,passedIntervals=0,strict=true;
   while(Date.now()<until){
    media=await Promise.all([inspect(a),inspect(b)]);
    const ready=aReceived&&bReceived&&media.every(q=>q.audio>0&&q.direct&&q.audioPackets>0&&(mode==='audio'?q.video===0&&q.frames===0:q.video>0&&q.frames>0));
@@ -526,10 +551,14 @@ async function localMediaPhase(mode){
     if(!baseline)baseline={time:Date.now(),media};
     else if(Date.now()-baseline.time>=1500){
      const elapsed=Date.now()-baseline.time;
-     if(media.every((q,i)=>q.audio>baseline.media[i].audio&&q.audioPackets>=baseline.media[i].audioPackets+5&&(mode==='audio'||q.video>baseline.media[i].video&&q.frames>=baseline.media[i].frames+Math.ceil(elapsed*8/1000))))return true;
+     const intervals=media.map((q,i)=>inspectMediaInterval(baseline.media[i],q,elapsed,mode==='video'));
+     if(intervals.every(i=>i.ok)){
+      passedIntervals++;strict&&=intervals.every(i=>i.strict);
+      if(passedIntervals>=2)return {strict};
+     }else{passedIntervals=0;strict=true;}
      baseline={time:Date.now(),media};
     }
-   }else baseline=null;
+   }else{baseline=null;passedIntervals=0;strict=true;}
    await new Promise(r=>setTimeout(r,250));
   }
   throw Error(mode+' call timed out before sustained media and messaging were verified.');
