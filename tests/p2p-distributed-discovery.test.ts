@@ -90,8 +90,26 @@ test('automatic setup is locally stored and does not silently activate an unappr
   buildDeviceDiscovery(dir);const html=readFileSync(join(dir,'device-discovery.html'),'utf8');
   assert.match(html,/id="remember-discovery"/);assert.match(html,/id="share-setup"/);assert.match(html,/discovery-preference-v2/);
   assert.match(html,/if\(resumeApproved&&sameNodeList\(approved,incoming.nodes\)\)/);
-  assert.match(html,/if\(resumeApproved\)void startDiscovery\(\)/);
+  assert.match(html,/if\(resumeApproved&&hostAllowed\)void startDiscovery\(\)/);
   assert.match(html,/Signed setup link verified/);
   assert.match(html,/paksap-discovery-host/);assert.match(html,/navigator.locks.request/);
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('regular account and guest share a persistent same-origin discovery document and local auth gates',()=>{
+ const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');
+ const gate=readFileSync(new URL('../src/components/AuthGate.tsx',import.meta.url),'utf8');
+ const bridge=readFileSync(new URL('../src/components/IntegratedDeviceDiscovery.tsx',import.meta.url),'utf8');
+ const server=readFileSync(new URL('../server.ts',import.meta.url),'utf8');
+ const client=readFileSync(new URL('../scripts/device-discovery-client.js',import.meta.url),'utf8');
+ assert.match(app,/<IntegratedDeviceDiscovery open=\{open\}/);
+ assert.match(app,/onOpenIndependentP2P=\{openIndependentP2P\}/);assert.match(gate,/independentDiscoveryStatus/);
+ assert.match(bridge,/src="\/device-discovery.html\?embedded=1"/);
+ assert.match(bridge,/event.origin!==window.location.origin\|\|event.source!==frame.current\?\.contentWindow/);
+ assert.match(bridge,/state.active\|\|state.busy\|\|state.ringing/);
+ assert.match(server,/deviceDiscovery=req.path==='\/device-discovery.html'/);
+ assert.match(server,/frame-ancestors 'self'/);assert.match(server,/reelPlayer\|\|deviceDiscovery\?'SAMEORIGIN':'DENY'/);
+ assert.match(client,/event.origin!==location.origin\|\|event.source!==window.parent/);
+ assert.match(client,/if\(!hostAllowed\)\{if\(active\)stop/);
+ assert.match(client,/if\(!newCallAllowed\(\)\|\|active\|\|busy\|\|pendingRing/);
 });

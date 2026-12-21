@@ -63,6 +63,7 @@ import {previewKind} from './services/attachmentPreview';
 import type {DecryptedMessage} from './types/paksap';
 import {MessageReaction,ReactionPicker} from './components/ReactionPicker';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import {IntegratedDeviceDiscovery,EMPTY_DISCOVERY_STATE,discoveryLabel,type DiscoveryAvailability,type DiscoveryState} from './components/IntegratedDeviceDiscovery';
 import { AuthConnectionStatus } from './components/AuthOpeningScreen';
 const AuthGate = lazy(() => import('./components/AuthGate').then(module => ({ default: module.AuthGate })));
 const AppLockScreen = lazy(() => import('./components/AppLockScreen').then(module => ({ default: module.AppLockScreen })));
@@ -136,7 +137,7 @@ function parseVoiceMessagePayload(plaintext: string): { mimeType: string; data: 
   return null;
 }
 
-function PaksapWorkspace() {
+function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independentState}:{onOpenIndependent:()=>void;onIndependentAvailability:(state:DiscoveryAvailability)=>void;independentState:DiscoveryState}) {
   const engine = usePaksapEngine();
   const voice=useVoicePlayback(engine.activeUid||'',engine.activePeerUid||'',engine.isAppLocked,engine.messages);
   const online=useConnectivity();
@@ -452,15 +453,17 @@ function PaksapWorkspace() {
     </section>
   </div>;
 
-  // A dedicated same-origin document keeps the independent engine entirely
-  // separate from account signaling and preserves the site's frame protections.
+  // Keep the local discovery engine mounted independently of the account
+  // interface; prevent new independent calls during ordinary calls or lock.
+  const independentBlocked=Boolean(engine.activeCall||groupCallActive||showGroups||groupRinging.incoming||isRecordingVoice);
+  useLayoutEffect(()=>onIndependentAvailability({ready:engine.authReady&&!engine.signingIn,locked:engine.isAppLocked,blocked:independentBlocked}),[engine.authReady,engine.signingIn,engine.isAppLocked,independentBlocked,onIndependentAvailability]);
   const openIndependentP2P=()=>{
     if(engine.isAppLocked||engine.activeCall||groupCallActive||showGroups||groupRinging.incoming||
       isSending||isRecordingVoice||voiceDraft||editingMessage||messageActionBusy||forwardBusy||bulkBusy||quickBackup||showChatExport||showLinkScanner||showLocation||attachMode||
       Object.values(draftsRef.current).some(text=>text.length>0)||Object.values(unsentTexts).some(items=>items.length>0)||Object.values(preparingTexts).some(n=>n>0)){
       window.alert('Finish your call, draft, transfer or current action before switching to independent device calling.');return;
     }
-    window.location.assign('/device-p2p.html');
+    onOpenIndependent();
   };
 
   const openingPhase = engine.signingIn ? 'sign-in' : !engine.authReady ? 'startup' :
@@ -478,6 +481,7 @@ function PaksapWorkspace() {
       <>
         <Suspense fallback={<main className="min-h-[100dvh] bg-[var(--ps-canvas)] p-6"><AuthConnectionStatus phase={openingPhase||'startup'} onRetry={()=>window.location.reload()}/></main>}><AuthGate
           onOpenIndependentP2P={openIndependentP2P}
+          independentDiscoveryStatus={discoveryLabel(independentState)}
           onSignInOwned={engine.signInOwned}
           onJoinDirectRoom={(roomCode, name, mediaType) =>
             void engine.startDirectRoom(roomCode, mediaType, name)
@@ -1037,7 +1041,7 @@ function PaksapWorkspace() {
               <button type="button" aria-label="Workspace menu" aria-expanded={showWorkspaceMenu} onClick={()=>setShowWorkspaceMenu(v=>!v)} className="paksap-header-menu"><Menu size={22}/></button>
               {showWorkspaceMenu&&<div role="menu" className="absolute z-50 top-full right-0 mt-2 w-60 max-h-[65dvh] overflow-auto p-1 bg-[#202C33] border border-[#34505b] rounded-xl shadow-2xl">
                 <div className="px-3 py-2 border-b border-[#34505b] text-xs text-[#AEBAC1]"><p className="font-semibold">My Paksap ID{engine.isLinkedPcSession?' · Linked device':''}</p><p className="font-mono text-[#00A884] break-all mt-1">{engine.profile.paksapCode}</p></div>
-                <button role="menuitem" type="button" onClick={openIndependentP2P} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><ShieldCheck size={17}/> Independent device calling</button>
+                <button role="menuitem" type="button" onClick={openIndependentP2P} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><ShieldCheck size={17}/> Independent device calling · {discoveryLabel(independentState)}</button>
                 <button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);void handleCopyMyCode();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Copy size={17}/> Copy my ID</button>
                 <button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);void handleShareMyCode();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Share2 size={17}/> Share my ID</button>
                 {!engine.isLinkedPcSession&&<><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setQuickBackup('backup');}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><CloudUpload size={17}/> Back up</button><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setQuickBackup('restore');}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><CloudDownload size={17}/> Restore</button><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setShowLinkScanner(true);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Link2 size={17}/> Link device</button></>}
@@ -1175,7 +1179,7 @@ function PaksapWorkspace() {
 
               {navTab === 'calls' && (
                 <>
-                  <button id="paksap-device-calls" type="button" onClick={openIndependentP2P} className="mx-3 mt-3 p-3 rounded-xl border border-blue-400/40 text-[var(--ps-text)] flex items-center gap-3 text-left"><ShieldCheck size={22}/><span><strong className="block">Independent device calls</strong><small>Use device IDs for direct audio and video</small></span></button>
+                  <button id="paksap-device-calls" type="button" onClick={openIndependentP2P} className="mx-3 mt-3 p-3 rounded-xl border border-blue-400/40 text-[var(--ps-text)] flex items-center gap-3 text-left"><ShieldCheck size={22}/><span><strong className="block">Independent device calls</strong><small>{discoveryLabel(independentState)} · Use device IDs for direct audio and video</small></span></button>
                   <div className="px-3 pt-3 pb-2 border-b border-[#2A3942] space-y-2">
                     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter call history">{(['all','missed','incoming','outgoing'] as const).map(filter=><button key={filter} type="button" aria-pressed={callFilter===filter} onClick={()=>setCallFilter(filter)} className={`rounded-full px-3 py-2 text-xs capitalize border ${callFilter===filter?'bg-[#183C37] border-[#327B69] text-[#9AF0CF]':'bg-[#202C33] border-[#2A3942] text-[#AEBAC1]'}`}>{filter}</button>)}</div>
                     {!engine.isLinkedPcSession&&engine.callHistory.length>0&&<button type="button" disabled={callDeleteBusy} onClick={async()=>{
@@ -1272,7 +1276,7 @@ function PaksapWorkspace() {
 
               {navTab === 'contacts' && (
                 <div className="p-4 space-y-4">
-                  <button id="paksap-device-contacts" type="button" onClick={openIndependentP2P} className="w-full p-3 rounded-xl border border-blue-400/40 text-[var(--ps-text)] flex items-center gap-3 text-left"><ShieldCheck size={22}/><span><strong className="block">Device IDs &amp; contacts</strong><small>Private, locally saved contacts without an account</small></span></button>
+                  <button id="paksap-device-contacts" type="button" onClick={openIndependentP2P} className="w-full p-3 rounded-xl border border-blue-400/40 text-[var(--ps-text)] flex items-center gap-3 text-left"><ShieldCheck size={22}/><span><strong className="block">Device IDs &amp; contacts</strong><small>{discoveryLabel(independentState)} · Private, locally saved contacts</small></span></button>
                   <div className="bg-[#0B141A] border border-[#2A3942] rounded-xl p-4 space-y-2.5">
                     <p className="text-xs text-[#8696A0]">Share your Paksap Code</p>
                     <div className="flex items-center justify-between gap-2">
@@ -1964,10 +1968,21 @@ function PaksapWorkspace() {
   );
 }
 
+function IntegratedWorkspace(){
+  const [open,setOpen]=useState(false);
+  const [availability,setAvailability]=useState<DiscoveryAvailability>({ready:false,locked:false,blocked:true});
+  const [discoveryState,setDiscoveryState]=useState<DiscoveryState>(EMPTY_DISCOVERY_STATE);
+  // Keep the independent document in one React position as sign-in, guest,
+  // account, chat or settings views change. No account data is passed to it.
+  const reportAvailability=React.useCallback((next:DiscoveryAvailability)=>setAvailability(previous=>previous.ready===next.ready&&previous.locked===next.locked&&previous.blocked===next.blocked?previous:next),[]);
+  const showDiscovery=React.useCallback(()=>setOpen(true),[]);
+  return <>
+    <div style={{display:'contents'}} inert={open&&!availability.locked} aria-hidden={open&&!availability.locked?true:undefined}>
+      <PaksapWorkspace onOpenIndependent={showDiscovery} onIndependentAvailability={reportAvailability} independentState={discoveryState}/>
+    </div>
+    <IntegratedDeviceDiscovery open={open} setOpen={setOpen} availability={availability} state={discoveryState} setState={setDiscoveryState}/>
+  </>;
+}
 export default function App() {
-  return (
-    <ErrorBoundary>
-      <PaksapWorkspace />
-    </ErrorBoundary>
-  );
+  return <ErrorBoundary><IntegratedWorkspace /></ErrorBoundary>;
 }

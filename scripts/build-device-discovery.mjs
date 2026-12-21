@@ -18,16 +18,17 @@ export function buildDeviceDiscovery(directory=resolve('dist')){
  replace('<button class="primary" id="create" disabled>Create call invitation</button>','<div class="row"><button class="primary" id="auto-call" disabled>Call by device ID</button><button id="create" disabled>Create manual invitation</button></div>');
  replace('// PROTOCOL_END','// PROTOCOL_END\n'+protocol);
  replace('el(\'lan\').disabled=!!active}',"el('lan').disabled=!!active;meshUI()}");
- replace("el('create').onclick=()=>task(async()=>{","async function createInvitation(automatic=false){");
+ replace("el('create').onclick=()=>task(async()=>{","async function createInvitation(automatic=false){if(!newCallAllowed())throw Error('Finish the regular Paksap call or unlock the app first.');");
  replace("const other=peer(),mode=el('mode').value,c=await newCall('outgoing',crypto.randomUUID(),mode,other);","const other=peer(),mode=el('mode').value,c=await newCall('outgoing',crypto.randomUUID(),mode,other);c.automatic=automatic;");
  replace("deadline(c,TTL);status('Invitation ready. Send it privately to your contact, then paste their signed answer.');","deadline(c,automatic?90000:TTL);if(automatic){await meshSend(invitation);if(active===c)status('Ringing verified device. Waiting for acceptance…');}else status('Invitation ready. Send it privately to your contact, then paste their signed answer.');");
- replace("});\nel('apply').onclick=()=>task(async()=>{\n const raw=el('received').value.trim(),other=active?.other||peer(),p=await verifyInvite(raw,identity.address,other);","}\nel('create').onclick=()=>task(()=>createInvitation(false));\nasync function applyInvitation(raw,other,automatic=false){\n const p=await verifyInvite(raw,identity.address,other);");
+ replace("});\nel('apply').onclick=()=>task(async()=>{\n const raw=el('received').value.trim(),other=active?.other||peer(),p=await verifyInvite(raw,identity.address,other);","}\nel('create').onclick=()=>task(()=>createInvitation(false));\nasync function applyInvitation(raw,other,automatic=false){\n if(!active&&!newCallAllowed())throw Error('Finish the regular Paksap call or unlock the app first.');\n const p=await verifyInvite(raw,identity.address,other);");
  replace("const c=await newCall('incoming',p.callId,p.mode,p.from);","const c=await newCall('incoming',p.callId,p.mode,p.from);c.automatic=automatic;");
  replace("deadline(c,TTL);status('Signed answer ready. Send it privately to your contact.');","deadline(c,automatic?45000:TTL);if(automatic){await meshSend(answer);if(active===c)status('Signed answer sent. Connecting directly…');}else status('Signed answer ready. Send it privately to your contact.');");
  replace("});\nasync function localMediaSelfTest(){","}\nel('apply').onclick=()=>task(()=>applyInvitation(el('received').value.trim(),active?.other||peer(),false));\nasync function localMediaSelfTest(){");
  replace(" return false;\n}\nasync function startRecovery(c)"," if(c.automatic&&meshOnline()){void meshSend(raw).catch(()=>{if(active===c)status('Discovery recovery could not reach the contact. Try reconnect or manual invitation.');});return true;}\n return false;\n}\nasync function startRecovery(c)");
  replace("window.addEventListener('pagehide',()=>{if(active)stop(false);});","window.addEventListener('pagehide',()=>{if(active)stop(false);});\n"+client);
  replace("}catch(e){status(e.message);}update();})();","}catch(e){status(e.message);}await initDiscovery();update();})();");
+ replace("el('self-test').onclick=()=>task(localMediaSelfTest);","el('self-test').onclick=()=>task(()=>{if(!newCallAllowed())throw Error('Finish the regular Paksap call first.');return localMediaSelfTest();});");
  writeFileSync(join(directory,'device-discovery.html'),s);
 }
 if(process.argv[1]?.endsWith('build-device-discovery.mjs'))buildDeviceDiscovery(process.argv[2]||resolve('dist'));

@@ -70,3 +70,29 @@ session token or media candidate. A remote website cannot silently enlist
 a user's computer as a public node, and the first reachable user-operated
 node is still required. Nodes and client software can self-host the entire
 discovery page; the production site serves the static distribution only.
+
+### Embedded account and guest discovery
+
+The regular signed-in workspace and unauthenticated/guest landing page now
+share one persistent, same-origin independent document. The UI opens the
+automatic device-calling panel instead of replacing the account workspace.
+The local identity and previously approved node configuration remain in
+IndexedDB. After the account/guest interface is ready, an opted-in network
+can automatically resume; unapproved networks are not activated. The
+independent UI can explicitly open even before account initialization.
+No account ID, credential, private key, call packet or peer address crosses
+the host/frame UI bridge. Same-origin and window-source checks restrict
+messages to boolean readiness, call state and UI availability. The server
+permits same-origin framing only for this specific independent document
+(and the pre-existing reels player); other routes remain denied.
+
+Incoming verified device calls produce an in-app notification while the
+workspace is idle. Existing regular calls block new independent calls;
+app lock pauses the engine, and the independent panel is not dismissed
+while an independent call or media action is active. Automatic application
+updates are held during active independent calls. Browser background
+execution remains subject to OS policies. Account-level discovery and
+account IDs are still distinct from the independently generated device IDs;
+normal account services continue to use their existing infrastructure.
+Worldwide independent discovery still requires a reachable user-operated
+node network approved on the device, which is not provisioned by this release.

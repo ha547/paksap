@@ -1,16 +1,31 @@
 // Browser-only discovery client. Included only in the opt-in discovery page.
 let discovery=null, pendingRing=null, discoveryStarting=false, setupGeneration=0, resumeApproved=false;
+const UI_BRIDGE='paksap-device-ui-v1';
+const embeddedDiscovery=window.parent!==window&&new URLSearchParams(location.search).get('embedded')==='1';
+let hostAllowed=!embeddedDiscovery,hostBlocked=embeddedDiscovery,bridgeReady=false,lastBridgeState='';
+function hostPost(message){if(embeddedDiscovery)window.parent.postMessage({protocol:UI_BRIDGE,...message},location.origin);}
+function reportHostState(){
+ if(!embeddedDiscovery)return;
+ const state={ready:bridgeReady,online:!!discovery?.sessions.size,configured:!!el('discovery-nodes').value.trim(),ringing:!!pendingRing,active:!!active,busy:!!busy||discoveryStarting};
+ const serialized=JSON.stringify(state);
+ if(serialized!==lastBridgeState){lastBridgeState=serialized;hostPost({type:'state',state});}
+}
+function newCallAllowed(){return hostAllowed&&!hostBlocked;}
+
 const meshNotice=text=>{el('discovery-status').textContent=text};
 const meshOnline=()=>!!discovery?.sessions.size;
 function meshUI(){
- el('discovery-enable').disabled=!identity||discoveryStarting||!!discovery;
+ el('discovery-enable').disabled=!identity||!hostAllowed||discoveryStarting||!!discovery;
  el('discovery-disable').disabled=!discovery&&!discoveryStarting;
  el('discovery-nodes').disabled=!!discovery||discoveryStarting;
  el('remember-discovery').disabled=!!discovery||discoveryStarting;
  el('share-setup').disabled=!identity||!discovery||!meshOnline();
- el('auto-call').disabled=!identity||!meshOnline()||busy||!!active||!!pendingRing;
+ el('auto-call').disabled=!identity||!newCallAllowed()||!meshOnline()||busy||!!active||!!pendingRing;
+ if(!newCallAllowed()&&!active){el('create').disabled=true;el('apply').disabled=true;}
+ el('ring-accept').disabled=!newCallAllowed()||!pendingRing||!!active||busy;
  el('incoming-ring').hidden=!pendingRing;
  if(pendingRing)el('incoming-label').textContent='Incoming '+pendingRing.packet.mode+' call from '+pendingRing.packet.from;
+ reportHostState();
 }
 async function nodePost(origin,path,body,timeout=7000){
  const response=await fetch(origin+'/v1/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(timeout)});
@@ -55,7 +70,7 @@ async function receiveMesh(mesh,envelope){
  if(mesh.seen.size>=4096)return;
  mesh.seen.set(envelope.id,p.expires);mesh.seen.set(token,p.expires);
  if(p.kind==='offer'){
-  if(active||busy||pendingRing||consumed.has(p.callId)&&consumed.get(p.callId)>Date.now())return;
+  if(!newCallAllowed()||active||busy||pendingRing||consumed.has(p.callId)&&consumed.get(p.callId)>Date.now())return;
   pendingRing={raw,packet:p,expires:Math.min(envelope.expires,p.expires)};meshUI();status('Incoming verified device call. Accept to enable camera and microphone.');return;
  }
  if(!active||!active.automatic||active.other!==p.from||active.callId!==p.callId||busy)return;
@@ -98,7 +113,7 @@ async function savePreference(nodes,auto){
  if(db)await put('discovery-preference-v2',{nodes,auto:!!auto}).catch(()=>{});
 }
 async function startDiscovery(){
- if(discovery||discoveryStarting||!identity)return;
+ if(discovery||discoveryStarting||!identity||!hostAllowed)return;
  const generation=++setupGeneration;discoveryStarting=true;meshUI();let release;
  try{
   const nodes=normalizeNodes(el('discovery-nodes').value.split(/\s+/).filter(Boolean));
@@ -131,6 +146,7 @@ el('share-setup').onclick=()=>task(async()=>{
  catch{window.prompt('Copy your signed setup link:',link);}
 });
 el('auto-call').onclick=()=>task(async()=>{
+ if(!newCallAllowed())throw Error('Finish the regular Paksap call or unlock the app first.');
  if(!meshOnline())throw Error('Enable discovery first.');
  // Check reachability BEFORE prompting for camera or microphone.
  const other=peer(),mesh=discovery,owners=await nodeOwners(other,mesh.nodes);
@@ -140,13 +156,13 @@ el('auto-call').onclick=()=>task(async()=>{
  await createInvitation(true);
 });
 el('ring-accept').onclick=()=>task(async()=>{
- const ring=pendingRing;if(!ring||ring.expires<Date.now()||active)return;
+ const ring=pendingRing;if(!newCallAllowed()||!ring||ring.expires<Date.now()||active)return;
  pendingRing=null;meshUI();el('peer-address').value=ring.packet.from;
  await applyInvitation(ring.raw,ring.packet.from,true);
 });
 el('ring-decline').onclick=()=>{pendingRing=null;meshUI();status('Incoming call declined.');};
 async function initDiscovery(){
- if(!identity){meshUI();return;}
+ if(!identity){bridgeReady=true;meshUI();hostPost({type:'ready'});return;}
  let saved=null,previous=null;
  if(db){saved=await get('discovery-preference-v2').catch(()=>null);previous=await get('discovery-nodes-v1').catch(()=>null);}
  let approved=[];
@@ -175,8 +191,25 @@ async function initDiscovery(){
   try{el('discovery-nodes').value=normalizeNodes([location.origin]).join('\n');meshNotice('Your device node was detected automatically. Enable discovery to approve this network.');}
   catch{meshNotice('This node needs a trusted HTTPS or loopback origin.');}
  }
- meshUI();
- if(resumeApproved)void startDiscovery();
+ bridgeReady=true;meshUI();hostPost({type:'ready'});
+ if(resumeApproved&&hostAllowed)void startDiscovery();
 }
 window.addEventListener('pagehide',()=>stopDiscovery(false));
-window.addEventListener('pageshow',event=>{if(event.persisted&&resumeApproved&&!discovery)void startDiscovery();});
+window.addEventListener('pageshow',event=>{if(event.persisted&&resumeApproved&&hostAllowed&&!discovery)void startDiscovery();});
+if(embeddedDiscovery){
+ // A same-origin parent can pause the independent engine during app lock or
+ // sign-in and block new independent calls while a regular call is underway.
+ // This control channel carries booleans, not identity or call credentials.
+ window.addEventListener('message',event=>{
+  if(event.origin!==location.origin||event.source!==window.parent||event.data?.protocol!==UI_BRIDGE||event.data?.type!=='availability'||typeof event.data.allowed!=='boolean'||typeof event.data.blocked!=='boolean')return;
+  hostAllowed=event.data.allowed;hostBlocked=event.data.blocked;
+  if(!hostAllowed){if(active)stop(false,'Device calling paused by the Paksap workspace.');if(discovery||discoveryStarting)stopDiscovery(false);}
+  else if(bridgeReady&&resumeApproved&&!discovery&&!discoveryStarting)void startDiscovery();
+  if(hostBlocked&&pendingRing){pendingRing=null;status('Finish the regular Paksap call before accepting independent calls.');}
+  update();
+ });
+ el('back-to-paksap').onclick=event=>{event.preventDefault();hostPost({type:'close'});};
+ // Navigation must not replace the persistent embedded engine. Manual mode
+ // can still be opened as its own top-level standalone application.
+ for(const link of document.querySelectorAll('a[href="device-p2p.html"]:not([download])')){link.target='_blank';link.rel='noopener noreferrer';}
+}

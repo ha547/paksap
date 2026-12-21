@@ -192,7 +192,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
   if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((req, res, next) => {
-    const reelPlayer=req.path==='/youtube-player.html';
+    const reelPlayer=req.path==='/youtube-player.html',deviceDiscovery=req.path==='/device-discovery.html';
     // Railway redirects HTTP at the edge and supplies the original HTTPS scheme.
     // Scope HSTS to our public domain; local development and health checks stay unchanged.
     if (req.secure && req.hostname.toLowerCase() === 'paksap.com') {
@@ -200,7 +200,8 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', reelPlayer?'strict-origin-when-cross-origin':'no-referrer');
-    res.setHeader('X-Frame-Options', reelPlayer?'SAMEORIGIN':'DENY');
+    res.setHeader('X-Frame-Options', reelPlayer||deviceDiscovery?'SAMEORIGIN':'DENY');
+    if(deviceDiscovery)res.setHeader('Content-Security-Policy',"frame-ancestors 'self'");
     next();
   });
   app.use('/api', (_req, res, next) => {
