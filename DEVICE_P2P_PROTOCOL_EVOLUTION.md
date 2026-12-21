@@ -11,3 +11,41 @@ Contact links carry only a public device fingerprint in a URL fragment. Verify t
 - Maintain recoverable versioned data formats, signed release provenance, reproducible builds, independent security reviews, fuzz/property tests, rollback procedures and device/browser network compatibility testing. Nonextractable browser keys cannot be exported as plaintext recovery keys; future recovery requires a separately reviewed design.
 - For a fully distributed online directory or offline presence, define consent, authenticated discovery, anti-Sybil and abuse policies, local resource limits, revocation, partition behavior, relay consent and user-funded bandwidth before implementing. Do not equate a manual invitation exchange with global discovery. No device should relay unrelated peers' traffic without explicit consent.
 - No fixed global call/contact count is imposed by the standalone client. Local device storage, bandwidth, CPU, OS browser limits, routing and network policies are finite. NAT/firewall combinations can prevent direct WebRTC; device-to-device communication without a relay cannot be guaranteed for every network. A successful local media test is not an international capacity or availability test. No claim of one trillion simultaneous calls or a 100–200-year guarantee is warranted without supporting evidence. Maintain algorithm agility and periodically revalidate assumptions rather than promise perpetual compatibility or security.
+
+## Peer-operated automatic discovery (v1, opt-in)
+
+The discoverable client is built from the unchanged manual engine, available at
+`/device-discovery.html`. Its configurable discovery nodes are ordinary users'
+publicly reachable computers, not Paksap hosting or a default external service.
+Download `paksap-discovery-node.mjs`, run Node.js 24+, and set
+`PAKSAP_DISCOVERY_HOST`, `PAKSAP_DISCOVERY_PORT`, `PAKSAP_TLS_KEY` and
+`PAKSAP_TLS_CERT` to host an HTTPS node on equipment you control. HTTP binds
+only to loopback. Download both HTML files into the same folder to use the
+self-hosted browser application. The main Paksap hosted version only distributes
+the static app; it does not provide a discovery node. Use exactly the same node
+origin list on participating devices. Identities are stable per browser/origin.
+
+Two deterministic rendezvous-hash owners are selected per device ID from the
+configured list. Each user registers short-lived, signed ephemeral ECDH presence
+on their own owners. The caller looks up the ID on the target owners, validates
+the public key fingerprint and signed presence, and sends a signed, ephemeral
+ECDH/HKDF/AES-GCM encrypted signaling envelope. The recipient validates it,
+explicitly accepts, and automatically returns a signed encrypted answer. Only
+WebRTC direct candidates are accepted, and TURN is not used. Recipient
+registrations, tokens and encrypted queues expire; polling acknowledges receipt.
+Node operators can see connection metadata and public IDs, and can withhold
+messages; the node is not an anonymity service. Explicit local budgets and
+rate limits protect device and node resources. The client will not accept
+unknown certificates or silently use default discovery services.
+
+This is a federated/sharded, user-operated rendezvous network, **not** a
+fully automatic public DHT. A fresh installation cannot discover unknown
+nodes without at least a shared bootstrap list. Nodes must be publicly
+reachable for worldwide use; restrictive NATs may still block media without
+TURN. Nodes do not handle media. Unattended web browser notification/background
+ringing is not guaranteed. The configured list must be updated consistently
+when adding nodes; no universal registry, Internet-wide membership consensus,
+or trillions-user test exists. No fixed global user count is enforced by code;
+node capacity must be provisioned and measured and endpoint list size has
+practical processing costs. Nodes default to 10,000 local registrations and
+can be configured with PAKSAP_DISCOVERY_CAPACITY, subject to real resources.
