@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 const dist=resolve('dist');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const pages=['index.html','offline.html','downloads.html','exit.html','install-app.js','manifest.webmanifest','paksap-icon-192.png','paksap-icon-512.png','paksap-maskable-512.png'];
+const pages=['index.html','offline.html','downloads.html','device-p2p.html','exit.html','install-app.js','manifest.webmanifest','paksap-icon-192.png','paksap-icon-512.png','paksap-maskable-512.png'];
 function files(dir){return readdirSync(dir,{withFileTypes:true}).flatMap(entry=>entry.isDirectory()?files(join(dir,entry.name)):[join(dir,entry.name)]);}
 const paths=[...pages,...['assets','src/assets'].flatMap(dir=>files(join(dist,dir)).map(file=>relative(dist,file).split('\\').join('/')))].sort();
 const worker=readFileSync(join(dist,'sw.js'),'utf8');
