@@ -49,3 +49,24 @@ or trillions-user test exists. No fixed global user count is enforced by code;
 node capacity must be provisioned and measured and endpoint list size has
 practical processing costs. Nodes default to 10,000 local registrations and
 can be configured with PAKSAP_DISCOVERY_CAPACITY, subject to real resources.
+
+### Local automatic configuration and signed setup links
+
+The discovery client now stores an explicitly approved network configuration
+in its own device's IndexedDB and automatically reconnects when the page
+reopens if the user enabled that option. Disabling discovery persists the
+opt-out. A Web Lock prevents competing discovery registrations in browser
+tabs where supported. A node that serves the browser app identifies itself
+in its HTML response, allowing the local client to fill its own origin
+without issuing discovery traffic before consent.
+
+A signed setup link includes the sharing device's public ID, public signing
+key and canonical HTTPS node list, bound to a limited validity window.
+The receiving device verifies the signature and fingerprint locally, fills
+the ID and network list, and asks the user to approve any new network;
+the device may reconnect automatically on an already approved network.
+The URL fragment is removed after parsing and carries no private key,
+session token or media candidate. A remote website cannot silently enlist
+a user's computer as a public node, and the first reachable user-operated
+node is still required. Nodes and client software can self-host the entire
+discovery page; the production site serves the static distribution only.

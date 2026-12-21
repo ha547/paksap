@@ -4,7 +4,7 @@ import {readFileSync,copyFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {buildDeviceDiscovery} from '../scripts/build-device-discovery.mjs';
-import {createDiscoveryNode,makeExchange,presence,verifyPresence,seal,openSignal,verifySignal,normalizeNodes,nodeOwners,signValue,challengeValue,digest,b64} from '../public/paksap-discovery-node.mjs';
+import {createDiscoveryNode,makeExchange,presence,verifyPresence,seal,openSignal,verifySignal,normalizeNodes,nodeOwners,signValue,challengeValue,digest,b64,makeSetupLink,readSetupLink,sameNodeList} from '../public/paksap-discovery-node.mjs';
 
 async function identity(){const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']);const bytes=await crypto.subtle.exportKey('spki',pair.publicKey);return {address:await digest(bytes),publicKey:b64(bytes),privateKey:pair.privateKey};}
 const A=await identity(),B=await identity(),C=await identity();
@@ -67,5 +67,31 @@ test('build emits local manual mode with strict CSP and an opt-in automatic UI, 
   const source=readFileSync(join(dir,'device-p2p.html'),'utf8');assert.match(source,/connect-src 'none'/);
   assert.doesNotMatch(source,/\bfetch\s*\(/);
   new Function(html.match(/<script[^>]*>([\s\S]*?)<\/script>/)![1]);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('signed device setup links carry only public configuration and are independently authenticated',async()=>{
+ const nodes=['https://peer-two.example','https://peer-one.example'];
+ const now=Date.now(),hash=await makeSetupLink(A,nodes,now);
+ const decoded=await readSetupLink(hash,now);
+ assert.equal(decoded.id,A.address);assert.deepEqual(decoded.nodes,[...nodes].sort());
+ const record=JSON.parse(Buffer.from(hash.slice(6),'base64url').toString());
+ assert.deepEqual(Object.keys(record).sort(),['created','expires','id','nodes','pub','sig']);
+ assert.equal(sameNodeList(decoded.nodes,[...nodes].sort()),true);assert.equal(sameNodeList(decoded.nodes,nodes),false);
+ const forged='#join='+Buffer.from(JSON.stringify({...record,nodes:['https://untrusted.example']})).toString('base64url');
+ await assert.rejects(readSetupLink(forged,now),/signature/);
+ await assert.rejects(readSetupLink(hash,record.expires+1),/Expired/);
+ await assert.rejects(makeSetupLink(A,['http://127.0.0.1:8787']),/HTTPS/);
+});
+test('automatic setup is locally stored and does not silently activate an unapproved network',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'paksap-auto-'));
+ try{
+  copyFileSync(new URL('../public/device-p2p.html',import.meta.url),join(dir,'device-p2p.html'));copyFileSync(new URL('../public/paksap-discovery-node.mjs',import.meta.url),join(dir,'paksap-discovery-node.mjs'));
+  buildDeviceDiscovery(dir);const html=readFileSync(join(dir,'device-discovery.html'),'utf8');
+  assert.match(html,/id="remember-discovery"/);assert.match(html,/id="share-setup"/);assert.match(html,/discovery-preference-v2/);
+  assert.match(html,/if\(resumeApproved&&sameNodeList\(approved,incoming.nodes\)\)/);
+  assert.match(html,/if\(resumeApproved\)void startDiscovery\(\)/);
+  assert.match(html,/Signed setup link verified/);
+  assert.match(html,/paksap-discovery-host/);assert.match(html,/navigator.locks.request/);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

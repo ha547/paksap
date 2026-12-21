@@ -1,11 +1,13 @@
 // Browser-only discovery client. Included only in the opt-in discovery page.
-let discovery=null, pendingRing=null, discoveryStarting=false;
+let discovery=null, pendingRing=null, discoveryStarting=false, setupGeneration=0, resumeApproved=false;
 const meshNotice=text=>{el('discovery-status').textContent=text};
 const meshOnline=()=>!!discovery?.sessions.size;
 function meshUI(){
  el('discovery-enable').disabled=!identity||discoveryStarting||!!discovery;
  el('discovery-disable').disabled=!discovery&&!discoveryStarting;
  el('discovery-nodes').disabled=!!discovery||discoveryStarting;
+ el('remember-discovery').disabled=!!discovery||discoveryStarting;
+ el('share-setup').disabled=!identity||!discovery||!meshOnline();
  el('auto-call').disabled=!identity||!meshOnline()||busy||!!active||!!pendingRing;
  el('incoming-ring').hidden=!pendingRing;
  if(pendingRing)el('incoming-label').textContent='Incoming '+pendingRing.packet.mode+' call from '+pendingRing.packet.from;
@@ -81,26 +83,53 @@ async function meshTick(mesh){
   if(discovery===mesh)meshNotice(mesh.sessions.size?'Discovery online • '+mesh.sessions.size+' verified node connection(s). Enter a device ID to call.':'No reachable discovery node. Check your node origins and TLS.');
  }finally{mesh.running=false;meshUI();if(discovery===mesh)mesh.timer=setTimeout(()=>void meshTick(mesh),2500);}
 }
+// An automatic reconnect is a prior local opt-in, not a new signup. One
+// discovery session per device/browser origin avoids tabs replacing tokens.
+async function lockDiscovery(){
+ if(!navigator.locks?.request)return ()=>{};
+ return new Promise((resolve,reject)=>{
+  navigator.locks.request('paksap-discovery-'+identity.address,{ifAvailable:true},lock=>{
+   if(!lock){resolve(null);return;}
+   return new Promise(release=>resolve(release));
+  }).catch(reject);
+ });
+}
+async function savePreference(nodes,auto){
+ if(db)await put('discovery-preference-v2',{nodes,auto:!!auto}).catch(()=>{});
+}
 async function startDiscovery(){
  if(discovery||discoveryStarting||!identity)return;
- discoveryStarting=true;meshUI();
+ const generation=++setupGeneration;discoveryStarting=true;meshUI();let release;
  try{
   const nodes=normalizeNodes(el('discovery-nodes').value.split(/\s+/).filter(Boolean));
+  const auto=el('remember-discovery').checked;
+  release=await lockDiscovery();if(!release)throw Error('Discovery is active in another tab on this device. Close that tab before enabling here.');
   const exchange=await makeExchange();
-  if(!discoveryStarting)return;
-  const mesh={nodes,exchange,sessions:new Map(),seen:new Map(),running:false,timer:null};discovery=mesh;
-  if(db)await put('discovery-nodes-v1',nodes).catch(()=>{});
-  meshNotice('Contacting your configured peer-operated nodes…');void meshTick(mesh);
- }catch(e){meshNotice(e.message||'Could not enable discovery.');}
- finally{discoveryStarting=false;meshUI();}
+  if(generation!==setupGeneration){release();return;}
+  const mesh={nodes,exchange,sessions:new Map(),seen:new Map(),running:false,timer:null,release};discovery=mesh;release=null;
+  resumeApproved=auto;el('setup-review').hidden=true;
+  await savePreference(nodes,auto);
+  if(discovery!==mesh||generation!==setupGeneration)return;
+  meshNotice('Contacting your approved peer-operated nodes…');void meshTick(mesh);
+ }catch(e){release?.();meshNotice(e.message||'Could not enable discovery.');}
+ finally{if(generation===setupGeneration){discoveryStarting=false;meshUI();}}
 }
-function stopDiscovery(){
- discoveryStarting=false;const mesh=discovery;discovery=null;pendingRing=null;
- if(mesh){clearTimeout(mesh.timer);for(const [url,s] of mesh.sessions)void nodePost(url,'leave',{id:identity.address,token:s.token}).catch(()=>{});}
+function stopDiscovery(explicit=false){
+ ++setupGeneration;discoveryStarting=false;const mesh=discovery;discovery=null;pendingRing=null;
+ if(mesh){clearTimeout(mesh.timer);for(const [url,s] of mesh.sessions)void nodePost(url,'leave',{id:identity.address,token:s.token}).catch(()=>{});mesh.release?.();}
+ if(explicit){resumeApproved=false;const nodes=mesh?.nodes||el('discovery-nodes').value.split(/\s+/).filter(Boolean);void savePreference(nodes,false);}
  meshNotice('Discovery off. No new lookup or polling requests are made.');meshUI();
 }
 el('discovery-enable').onclick=()=>void startDiscovery();
-el('discovery-disable').onclick=()=>stopDiscovery();
+el('discovery-disable').onclick=()=>stopDiscovery(true);
+el('share-setup').onclick=()=>task(async()=>{
+ if(!discovery||!meshOnline())throw Error('Enable a reachable discovery network first.');
+ const fragment=await makeSetupLink(identity,discovery.nodes);
+ const origin=location.protocol==='file:'?'https://paksap.com':location.origin;
+ const link=origin+'/device-discovery.html'+fragment;
+ try{await navigator.clipboard.writeText(link);status('Automatic setup link copied. Your contact can approve the network and call your device ID directly.');}
+ catch{window.prompt('Copy your signed setup link:',link);}
+});
 el('auto-call').onclick=()=>task(async()=>{
  if(!meshOnline())throw Error('Enable discovery first.');
  // Check reachability BEFORE prompting for camera or microphone.
@@ -117,10 +146,37 @@ el('ring-accept').onclick=()=>task(async()=>{
 });
 el('ring-decline').onclick=()=>{pendingRing=null;meshUI();status('Incoming call declined.');};
 async function initDiscovery(){
- if(db){const saved=await get('discovery-nodes-v1').catch(()=>null);if(Array.isArray(saved))el('discovery-nodes').value=saved.join('\n');}
- // A node serving its own page can suggest itself, but no connection is made
- // until the user explicitly enables discovery. Paksap.com is never a seed.
- if(!el('discovery-nodes').value&&/^https?:$/.test(location.protocol)&&!['paksap.com','www.paksap.com'].includes(location.hostname)&&location.hostname!=='paksap-production.up.railway.app'&&!location.hostname.endsWith('.railway.app'))el('discovery-nodes').placeholder='Enter your peer node origin, e.g. '+location.origin;
+ if(!identity){meshUI();return;}
+ let saved=null,previous=null;
+ if(db){saved=await get('discovery-preference-v2').catch(()=>null);previous=await get('discovery-nodes-v1').catch(()=>null);}
+ let approved=[];
+ try{if(Array.isArray(saved?.nodes))approved=normalizeNodes(saved.nodes);else if(Array.isArray(previous)&&previous.length)approved=normalizeNodes(previous);}catch{}
+ if(approved.length)el('discovery-nodes').value=approved.join('\n');
+ resumeApproved=!!saved?.auto&&approved.length>0;
+ el('remember-discovery').checked=saved?.auto!==false;
+ const hash=location.hash;
+ if(hash.startsWith('#join=')){
+  try{
+   const incoming=await readSetupLink(hash);
+   if(incoming.id!==identity.address)el('peer-address').value=incoming.id;
+   if(resumeApproved&&sameNodeList(approved,incoming.nodes)){
+    meshNotice('Setup verified. Reconnecting to your previously approved network…');
+   }else{
+    el('discovery-nodes').value=incoming.nodes.join('\n');
+    el('setup-review').hidden=false;
+    el('setup-review').textContent='Signed setup link verified. Review the node origins and verify the contact ID before enabling. No requests have been sent.';
+    meshNotice('Network configuration loaded on this device. Enable discovery to approve it.');
+    resumeApproved=false;
+   }
+  }catch{meshNotice('Invalid or expired network setup link. No configuration was accepted.');resumeApproved=false;}
+  try{history.replaceState(history.state,'',location.pathname+location.search);}catch{}
+ }
+ if(!el('discovery-nodes').value&&document.querySelector('meta[name="paksap-discovery-host"]')?.content==='node'){
+  try{el('discovery-nodes').value=normalizeNodes([location.origin]).join('\n');meshNotice('Your device node was detected automatically. Enable discovery to approve this network.');}
+  catch{meshNotice('This node needs a trusted HTTPS or loopback origin.');}
+ }
  meshUI();
+ if(resumeApproved)void startDiscovery();
 }
-window.addEventListener('pagehide',stopDiscovery);
+window.addEventListener('pagehide',()=>stopDiscovery(false));
+window.addEventListener('pageshow',event=>{if(event.persisted&&resumeApproved&&!discovery)void startDiscovery();});

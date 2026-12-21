@@ -68,6 +68,29 @@ async function nodeOwners(id,nodes,replicas=2){
  const scored=await Promise.all(nodes.map(async url=>({url,score:await digest(JSON.stringify([DISCOVERY,id,url]))})));
  return scored.sort((a,b)=>b.score.localeCompare(a.score)||a.url.localeCompare(b.url)).slice(0,replicas).map(x=>x.url);
 }
+// Portable, signed setup links distribute only the public device ID and the
+// node origins. They never carry tokens, private keys or ICE information.
+// A new list still requires local approval before any network request.
+const SETUP_TTL=7*24*60*60*1000, MAX_SETUP_BYTES=12000;
+const setupValue=p=>JSON.stringify([DISCOVERY,'setup-v1',p.id,p.pub,p.nodes,p.created,p.expires]);
+async function makeSetupLink(identity,nodes,now=Date.now()){
+ const normalized=normalizeNodes(nodes,false);
+ const p={id:identity.address,pub:identity.publicKey,nodes:normalized,created:now,expires:now+SETUP_TTL};
+ p.sig=await signValue(identity.privateKey,setupValue(p));
+ const bytes=enc.encode(JSON.stringify(p));if(bytes.length>MAX_SETUP_BYTES)throw Error('Network list is too long to share in one link.');
+ return '#join='+b64(bytes);
+}
+async function readSetupLink(hash,now=Date.now()){
+ if(typeof hash!=='string'||!hash.startsWith('#join=')||hash.length>MAX_SETUP_BYTES*2)throw Error('Invalid setup link.');
+ const encoded=hash.slice(6);if(!codeOK(encoded,MAX_SETUP_BYTES*2))throw Error('Invalid setup link.');
+ const bytes=un64(encoded);if(bytes.length>MAX_SETUP_BYTES)throw Error('Setup link exceeds local safety budget.');
+ const p=JSON.parse(dec.decode(bytes));
+ if(!p||!Array.isArray(p.nodes)||!fresh(p,SETUP_TTL,now)||!p.nodes.every(x=>typeof x==='string'))throw Error('Expired or invalid setup link.');
+ const nodes=normalizeNodes(p.nodes,false);
+ if(JSON.stringify(nodes)!==JSON.stringify(p.nodes)||!await verifyValue(p.pub,p.id,setupValue(p),p.sig))throw Error('Setup link signature is invalid.');
+ return {id:p.id,nodes};
+}
+function sameNodeList(a,b){return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((url,i)=>url===b[i]);}
 const newToken=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
 // DISCOVERY_PROTOCOL_END
 
@@ -78,7 +101,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {dirname,join} from 'node:path';
 const directory=dirname(fileURLToPath(import.meta.url));
 const MAX_BODY=200000;
-export {makeExchange,presence,verifyPresence,seal,openSignal,verifySignal,normalizeNodes,nodeOwners,signValue,challengeValue,digest,b64};
+export {makeExchange,presence,verifyPresence,seal,openSignal,verifySignal,normalizeNodes,nodeOwners,signValue,challengeValue,digest,b64,makeSetupLink,readSetupLink,sameNodeList};
 export function createDiscoveryNode({tls,origins=['https://paksap.com','https://www.paksap.com'],maxSessions=10000,maxPendingBytes=32*1024*1024,clock=Date.now}={}){
  const registrations=new Map(),challenges=new Map(),rates=new Map();let pendingBytes=0;
  const drop=id=>{const old=registrations.get(id);if(old){pendingBytes-=old.bytes;registrations.delete(id);}};
@@ -99,7 +122,7 @@ export function createDiscoveryNode({tls,origins=['https://paksap.com','https://
   if(req.method==='GET'&&['/','/device-discovery.html','/device-p2p.html','/paksap-discovery-node.mjs','/health'].includes(req.url)){
    if(req.url==='/health'){respond(res,200,{protocol:DISCOVERY});return;}
    const file=req.url==='/'?'device-discovery.html':req.url.slice(1);
-   try{const body=readFileSync(join(directory,file));res.writeHead(200,{'Content-Type':file.endsWith('.mjs')?'text/javascript; charset=utf-8':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});res.end(body);}catch{respond(res,404,{error:'Place the downloaded discovery and manual HTML files beside this node.'});}return;
+   try{let body=readFileSync(join(directory,file));if(file==='device-discovery.html')body=body.toString().replace('<meta name="paksap-discovery-host" content="client">','<meta name="paksap-discovery-host" content="node">');res.writeHead(200,{'Content-Type':file.endsWith('.mjs')?'text/javascript; charset=utf-8':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});res.end(body);}catch{respond(res,404,{error:'Place the downloaded discovery and manual HTML files beside this node.'});}return;
   }
   if(req.method!=='POST'||!routes.has(req.url)){respond(res,404,{error:'Not found'});return;}
   if(!limit('ip:'+ip,1200,now)){respond(res,429,{error:'Local node rate limit'});return;}
