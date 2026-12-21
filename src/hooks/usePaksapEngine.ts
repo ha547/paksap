@@ -17,7 +17,7 @@ import {
 } from '../crypto/paksapCallCrypto';
 import {PROFILE_MEDIA_PREFIX,parseProfileMedia,validProfilePicture,type ProfileMedia} from '../services/profileMedia';
 import { notifyDevice, clearCallNotification, configureBackgroundCalls, backgroundPushStatus, disableBackgroundCalls, deviceNotificationsEnabled, updateNotificationMutes } from '../services/deviceNotifications';
-import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
+import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
 import {openDualCamera,replaceCameraFeed,type DualCameraSession} from '../services/dualCamera';
 import {changeCamera,cameraFacingOf,oppositeFacing,type CameraFacing} from '../services/cameraSwitch';
 import {requestScreenCapture,stopScreenCapture,screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
@@ -934,7 +934,7 @@ export function usePaksapEngine() {
         const next=advanceMediaAdaptation(previous,pressure.observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
         mediaAdaptationRef.current.state=next;
         if(next.tier!==previous.tier){
-          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing);
+          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,shouldRetuneCapture(previous.tier,next.tier,pressure.observation));
         }
         if(next.receiveTier!==previous.receiveTier&&loopbackPcRef.current)await configureAdaptiveMediaQuality(loopbackPcRef.current,next.receiveTier,false,false);
         if(cancelled||pcRef.current!==pc)return;

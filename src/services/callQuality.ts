@@ -1,6 +1,6 @@
 // Camera capture and WebRTC transport statistics. All samples stay on-device.
 import {applyMediaTier,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,clampTier} from './adaptiveMedia.js';
-export {deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,groupMediaTier,MEDIA_TIERS} from './adaptiveMedia.js';
+export {deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,groupMediaTier,MEDIA_TIERS,shouldRetuneCapture} from './adaptiveMedia.js';
 export const adaptiveCameraConstraints=()=>tierConstraints(deviceMediaPolicy().startTier) as MediaTrackConstraints;
 export const acquireCallMedia=(video:boolean)=>captureAdaptiveMedia(navigator.mediaDevices,video);
 export const HD_CAMERA: MediaTrackConstraints = {

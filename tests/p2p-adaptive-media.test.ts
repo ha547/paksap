@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier} from '../src/services/adaptiveMedia.js';
+import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture} from '../src/services/adaptiveMedia.js';
 const strong=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:12});
 const weak=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
 test('device hints choose bounded capture; unknown devices start conservatively',()=>{
@@ -63,10 +63,10 @@ test('sender caps camera and gives audio priority; screen share leaves camera se
  const make=(t:any,apply:(p:any)=>void)=>({track:t,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>apply(p)});
  const sender=make(track,p=>params=p);const pc={getSenders:()=>[sender,make({kind:'audio'},p=>audio=p)]};
  await applyMediaTier(pc,1);
- assert.equal(params.encodings[0].maxBitrate,MEDIA_TIERS[1].bitrate);assert.equal(params.encodings[0].scaleResolutionDownBy,4);assert.equal(params.encodings[0].minBitrate,undefined);
+ assert.equal(params.encodings[0].maxBitrate,MEDIA_TIERS[1].bitrate);assert.equal(params.encodings[0].scaleResolutionDownBy,4);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].maxFramerate,20);assert.equal(params.encodings[0].minBitrate,undefined);
  assert.equal(audio.encodings[0].priority,'high');assert.equal(constraints.length,1);
  await applyMediaTier(pc,0,{screenSharing:true});
- assert.equal(params.encodings[0].scaleResolutionDownBy,1);assert.equal(constraints.length,1);
+ assert.equal(params.encodings[0].scaleResolutionDownBy,1);assert.equal(params.degradationPreference,'maintain-resolution');assert.equal(constraints.length,1);
 });
 test('old browser optional sender controls fall back and overlapping requests serialize',async()=>{
  let reads=0,applied:any,active=false,overlap=false;
@@ -75,7 +75,7 @@ test('old browser optional sender controls fall back and overlapping requests se
  if(p.degradationPreference||p.encodings[0].maxFramerate)throw Error('unsupported');applied=p;}};
  const pc={getSenders:()=>[sender]};
  await Promise.all([applyMediaTier(pc,4),applyMediaTier(pc,1)]);
- assert.equal(overlap,false);assert.equal(applied.encodings[0].maxBitrate,260000);assert.equal(applied.encodings[0].minBitrate,undefined);assert.equal(reads,6);
+ assert.equal(overlap,false);assert.equal(applied.encodings[0].maxBitrate,260000);assert.equal(applied.encodings[0].minBitrate,undefined);assert.equal(reads,10);
 });
 test('independent and integrated call modes use the same adaptive controller',()=>{
  const js=readFileSync('src/services/adaptiveMedia.js','utf8').split('export {')[0].trim();
@@ -111,5 +111,31 @@ test('complete frames arriving without decoded frames indicate a stalled receive
 test('local browser media test verifies both audio-only and sustained video packet flow',()=>{
  const html=readFileSync('public/device-p2p.html','utf8');
  assert.ok(html.includes("await localMediaPhase('audio')"));assert.ok(html.includes("await localMediaPhase('video')"));
- assert.ok(html.includes("q.audioPackets>=baseline.media[i].audioPackets+5"));assert.ok(html.includes("q.frames>=baseline.media[i].frames+3"));
+ assert.ok(html.includes("q.audioPackets>=baseline.media[i].audioPackets+5"));assert.ok(html.includes("q.frames>=baseline.media[i].frames+Math.ceil(elapsed*8/1000)"));
+});
+
+test('fast-motion encoder pressure lowers resolution promptly but static scenes do not trigger false drops',()=>{
+ const start=newMediaAdaptation(strong);
+ const highMotion={sourceFps:30,encodedFps:8,bandwidthLimited:true,availableKbps:10000,measured:true};
+ const next=advanceMediaAdaptation(start,highMotion,strong,null,2000);
+ assert.equal(next.tier,3);
+ assert.equal(advanceMediaAdaptation(start,{...highMotion,bandwidthLimited:false},strong,null,2000).tier,4);
+ assert.equal(shouldRetuneCapture(4,3,highMotion),false,'keep physical camera running for transient network pressure');
+ assert.equal(shouldRetuneCapture(4,3,{cpuLimited:true}),true,'lower physical camera workload when CPU constrained');
+ assert.equal(shouldRetuneCapture(3,4,{}),true,'higher capture allowed after sustained recovery');
+ assert.equal(MEDIA_TIERS[0].fps,15);assert.equal(MEDIA_TIERS[1].fps,20);assert.equal(MEDIA_TIERS[2].fps,24);
+});
+test('WebRTC frame cadence is measured against the relevant capture source',()=>{
+ const rows=(timestamp:number,n:number)=>[
+  {id:'src',type:'media-source',kind:'video',timestamp,framesPerSecond:30},
+  {id:'out',type:'outbound-rtp',kind:'video',timestamp,mediaSourceId:'src',framesEncoded:10*n,bytesSent:200000*n,qualityLimitationReason:'bandwidth'}
+ ];
+ const first=mediaObservation(rows(1000,0));const second=mediaObservation(rows(3000,1),first.history).observation;
+ assert.equal(second.sourceFps,30);assert.equal(second.encodedFps,5);
+});
+test('when optional network priority is rejected, retain motion-first frame policy and scale',async()=>{
+ let params:any,tries=0;const track={kind:'video',getSettings:()=>({width:1280,height:720})};
+ const sender={track,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>{tries++;if(p.encodings[0].networkPriority)throw Error('unsupported network priority');params=p;}};
+ await applyMediaTier({getSenders:()=>[sender]},1,{capture:false});
+ assert.equal(tries,2);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].scaleResolutionDownBy,1280/480);assert.equal(params.encodings[0].maxFramerate,20);
 });
