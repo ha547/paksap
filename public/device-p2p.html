@@ -96,9 +96,9 @@ function deviceContactFragment(address){if(!validAddress(address))throw Error('I
 // ADAPTIVE_MEDIA_START
 /** Pure device-side WebRTC adaptation. No network requests, telemetry, or relay. */
 const MEDIA_TIERS=Object.freeze([
- {width:320,height:180,fps:15,bitrate:120000},
- {width:480,height:270,fps:20,bitrate:260000},
- {width:640,height:360,fps:24,bitrate:500000},
+ {width:320,height:180,fps:30,bitrate:240000},
+ {width:480,height:270,fps:30,bitrate:390000},
+ {width:640,height:360,fps:30,bitrate:625000},
  {width:960,height:540,fps:30,bitrate:1050000},
  {width:1280,height:720,fps:30,bitrate:2200000},
  {width:1920,height:1080,fps:30,bitrate:4000000}
@@ -115,7 +115,8 @@ function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
  const connection=nav.connection||nav.mozConnection||nav.webkitConnection;
  const dataSaver=connection?.saveData===true||['slow-2g','2g'].includes(connection?.effectiveType);
  const slow=connection?.effectiveType==='3g';
- const startTier=Math.min(maxTier,dataSaver?1:slow?2:powerful?4:constrained?1:modest?2:3);
+ // Use fewer pixels instead of intentionally capping low-end cameras below 30 FPS.
+ const startTier=Math.min(maxTier,dataSaver||constrained?0:slow?1:powerful?4:modest?2:3);
  const cap=dataSaver?Math.min(2,maxTier):maxTier;
  return {maxTier:cap,startTier:Math.min(startTier,cap),receiveTier:cap,constrained,dataSaver};
 }
@@ -167,7 +168,7 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
  // Compare actual encoded cadence with the source and current target only
  // when the browser reports resource pressure; static scenes need fewer frames.
  const expectedFps=finite(o.sourceFps)===null?null:Math.min(o.sourceFps,MEDIA_TIERS[s.tier].fps);
- const motionStarved=expectedFps!==null&&expectedFps>=12&&finite(o.encodedFps)!==null&&o.encodedFps<expectedFps*.65&&(o.cpuLimited===true||o.bandwidthLimited===true||o.encodeOverloaded===true);
+ const motionStarved=expectedFps!==null&&expectedFps>=12&&finite(o.encodedFps)!==null&&o.encodedFps<expectedFps*.85&&(o.cpuLimited===true||o.bandwidthLimited===true||o.encodeOverloaded===true);
  const overloaded=o.cpuLimited===true||o.encodeOverloaded===true;
  const bandwidth=o.bandwidthLimited===true&&(network===null||network<s.tier)||(network!==null&&network<s.tier)||packetBad||motionStarved;
  // RTT by itself is not a reason to ruin picture quality across oceans.
@@ -264,7 +265,7 @@ function inspectMediaInterval(before,after,elapsed,video=false){
  const samplesFlow=sampleRate!==null&&clockRate>0?sampleRate>=clockRate*.8:packets>0&&seconds>0&&packets/seconds>=8;
  const signalFlow=signal!==null?signal>.0001:energy!==null&&energy>0;
  const strict=concealment!==null&&loss!==null&&sampleRate!==null&&clockRate>0&&signal!==null&&(!video||freezes!==null);
- const ok=seconds>=1.5&&after.direct&&audio>0&&samplesFlow&&signalFlow&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
+ const ok=seconds>=1.5&&after.direct&&audio>0&&samplesFlow&&signalFlow&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(!video||videoBytes>0&&fps!==null&&fps>=27&&(freezes===null||freezes===0));
  return {ok,strict,fps,concealment,loss,freezes,sampleRate,clockRate,signal,packetRate:seconds>0&&packets!==null?packets/seconds:null};
 }
 const mediaSenderWork=new WeakMap(),mediaTrackWork=new WeakMap(),mediaTrackTier=new WeakMap(),audioConfigured=new WeakSet();
@@ -495,7 +496,7 @@ el('apply').onclick=()=>task(async()=>{
 async function localMediaSelfTest(){
  const result=el('self-result');
  result.textContent='Testing direct audio-only call…';
- try{const voice=await localMediaPhase('audio');result.textContent='Audio-only passed. Testing extreme-motion video under the low-resource profile…';const motion=await localMediaPhase('video');result.textContent='PASS: bidirectional audio packets, video frames and messages on a direct host-only connection. No relay used. '+(voice.strict&&motion.strict?'Extreme-motion test passed: two consecutive intervals at 10+ decoded FPS per peer, zero reported video freezes, and audio concealment ≤2%.':'Extreme-motion media flow passed; some detailed audio or freeze statistics are unavailable on this browser.');return true;}catch(error){result.textContent='Not verified: '+(error instanceof Error?error.message:String(error));return false;}
+ try{const voice=await localMediaPhase('audio');result.textContent='Audio-only passed. Testing extreme-motion video under the low-resource profile…';const motion=await localMediaPhase('video');result.textContent='PASS: bidirectional audio packets, video frames and messages on a direct host-only connection. No relay used. '+(voice.strict&&motion.strict?'30 FPS target stress test passed: two consecutive intervals at 27+ decoded FPS per peer, zero reported video freezes, and audio concealment ≤2%. Minimum measured cadence: '+motion.minFps.toFixed(1)+' FPS.':'Extreme-motion media flow passed; some detailed audio or freeze statistics are unavailable on this browser.');return true;}catch(error){result.textContent='Not verified: '+(error instanceof Error?error.message:String(error));return false;}
 }
 async function localMediaPhase(mode){
  let a,b,ctx,timer,channelA,channelB,media=[];
@@ -510,9 +511,13 @@ async function localMediaPhase(mode){
    if(mode==='audio'){const stream=new MediaStream(dest.stream.getAudioTracks());tracks.push(...stream.getTracks());return stream;}
    const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;
    const draw=canvas.getContext('2d');if(!draw||!canvas.captureStream)throw Error('Canvas capture is unavailable.');
-   canvases.push({draw,color});
    draw.fillStyle=color;draw.fillRect(0,0,320,180);
-   const stream=new MediaStream([...dest.stream.getAudioTracks(),...canvas.captureStream(30).getVideoTracks()]);
+   // Drive input slightly ahead of the 30 FPS encoder cap so the test is
+   // not limited by canvas timer quantization. The receiver measures output.
+   let videoTrack=canvas.captureStream(0).getVideoTracks()[0];
+   if(typeof videoTrack.requestFrame!=='function'){videoTrack.stop();videoTrack=canvas.captureStream(30).getVideoTracks()[0];}
+   canvases.push({draw,color,videoTrack});
+   const stream=new MediaStream([...dest.stream.getAudioTracks(),videoTrack]);
    tracks.push(...stream.getTracks());return stream;
   };
   const first=makeStream(440,'#244ac3'),second=makeStream(550,'#82aaff');
@@ -520,8 +525,8 @@ async function localMediaPhase(mode){
     c.draw.fillStyle=c.color;c.draw.fillRect(0,0,320,180);
     // Rapidly pan a high-contrast patterned scene; force real encoder motion.
     for(let y=0;y<180;y+=15)for(let x=0;x<350;x+=20){c.draw.fillStyle=((x/20+y/15+frame)&1)?'#f5f7ff':'#162441';c.draw.fillRect(x-(frame*37)%20,y,12,10);}
-    c.draw.fillStyle='#ffbe55';c.draw.fillRect((frame*97)%280,(frame*47)%115,40,65);
-   }frame++;},1000/30);
+    c.draw.fillStyle='#ffbe55';c.draw.fillRect((frame*97)%280,(frame*47)%115,40,65);c.videoTrack.requestFrame?.();
+   }frame++;},1000/33);
   a=new RTCPeerConnection(iceConfig(true));b=new RTCPeerConnection(iceConfig(true));
   const attachRemote=pc=>{
    const remote=new MediaStream(),v=document.createElement('video');v.muted=true;v.playsInline=true;v.autoplay=true;v.srcObject=remote;v.style.cssText='position:fixed;width:2px;height:2px;opacity:0;pointer-events:none';document.body.append(v);videos.push(v);
@@ -565,7 +570,7 @@ async function localMediaPhase(mode){
    const audioClockRate=audioRows.map(r=>reports.get(r.codecId)?.clockRate).find(v=>Number.isFinite(v)&&v>0)||null;
    return {audio:q.sums.audio,video:q.sums.video,frames:q.sums.frames,audioPackets:sum(audioRows,'packetsReceived'),audioLost:sum(audioRows,'packetsLost'),concealed:sum(audioRows,'concealedSamples'),audioSamples:sum(audioRows,'totalSamplesReceived'),audioClockRate,signalRms,energy:sum(audioRows,'totalAudioEnergy'),freezes:sum(videoRows,'freezeCount'),direct:!!local&&!!remote&&local.candidateType==='host'&&remote.candidateType==='host'};
   };
-  const until=Date.now()+18000;let baseline=null,passedIntervals=0,strict=true,lastIntervals=[];
+  const until=Date.now()+18000;let baseline=null,passedIntervals=0,strict=true,lastIntervals=[],minFps=Infinity;
   while(Date.now()<until){
    media=await Promise.all([inspect(a),inspect(b)]);
    const ready=aReceived&&bReceived&&media.every(q=>q.audio>0&&q.direct&&q.audioPackets>0&&(mode==='audio'?q.video===0&&q.frames===0:q.video>0&&q.frames>0));
@@ -576,11 +581,12 @@ async function localMediaPhase(mode){
      const intervals=media.map((q,i)=>inspectMediaInterval(baseline.media[i],q,elapsed,mode==='video'));lastIntervals=intervals;
      if(intervals.every(i=>i.ok)){
       passedIntervals++;strict&&=intervals.every(i=>i.strict);
-      if(passedIntervals>=2)return {strict};
-     }else{passedIntervals=0;strict=true;}
+      if(mode==='video')minFps=Math.min(minFps,...intervals.map(i=>i.fps));
+      if(passedIntervals>=2)return {strict,minFps:mode==='video'?minFps:null};
+     }else{passedIntervals=0;strict=true;minFps=Infinity;}
      baseline={time:Date.now(),media};
     }
-   }else{baseline=null;passedIntervals=0;strict=true;}
+   }else{baseline=null;passedIntervals=0;strict=true;minFps=Infinity;}
    await new Promise(r=>setTimeout(r,250));
   }
   throw Error(mode+' call timed out; last interval: '+JSON.stringify(lastIntervals.map(i=>({fps:i.fps,concealment:i.concealment,loss:i.loss,freezes:i.freezes,samplesPerSecond:i.sampleRate,clock:i.clockRate,signal:i.signal,packetsPerSecond:i.packetRate,ok:i.ok}))));

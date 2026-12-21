@@ -1,8 +1,8 @@
 /** Pure device-side WebRTC adaptation. No network requests, telemetry, or relay. */
 const MEDIA_TIERS=Object.freeze([
- {width:320,height:180,fps:15,bitrate:120000},
- {width:480,height:270,fps:20,bitrate:260000},
- {width:640,height:360,fps:24,bitrate:500000},
+ {width:320,height:180,fps:30,bitrate:240000},
+ {width:480,height:270,fps:30,bitrate:390000},
+ {width:640,height:360,fps:30,bitrate:625000},
  {width:960,height:540,fps:30,bitrate:1050000},
  {width:1280,height:720,fps:30,bitrate:2200000},
  {width:1920,height:1080,fps:30,bitrate:4000000}
@@ -19,7 +19,8 @@ function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
  const connection=nav.connection||nav.mozConnection||nav.webkitConnection;
  const dataSaver=connection?.saveData===true||['slow-2g','2g'].includes(connection?.effectiveType);
  const slow=connection?.effectiveType==='3g';
- const startTier=Math.min(maxTier,dataSaver?1:slow?2:powerful?4:constrained?1:modest?2:3);
+ // Use fewer pixels instead of intentionally capping low-end cameras below 30 FPS.
+ const startTier=Math.min(maxTier,dataSaver||constrained?0:slow?1:powerful?4:modest?2:3);
  const cap=dataSaver?Math.min(2,maxTier):maxTier;
  return {maxTier:cap,startTier:Math.min(startTier,cap),receiveTier:cap,constrained,dataSaver};
 }
@@ -71,7 +72,7 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
  // Compare actual encoded cadence with the source and current target only
  // when the browser reports resource pressure; static scenes need fewer frames.
  const expectedFps=finite(o.sourceFps)===null?null:Math.min(o.sourceFps,MEDIA_TIERS[s.tier].fps);
- const motionStarved=expectedFps!==null&&expectedFps>=12&&finite(o.encodedFps)!==null&&o.encodedFps<expectedFps*.65&&(o.cpuLimited===true||o.bandwidthLimited===true||o.encodeOverloaded===true);
+ const motionStarved=expectedFps!==null&&expectedFps>=12&&finite(o.encodedFps)!==null&&o.encodedFps<expectedFps*.85&&(o.cpuLimited===true||o.bandwidthLimited===true||o.encodeOverloaded===true);
  const overloaded=o.cpuLimited===true||o.encodeOverloaded===true;
  const bandwidth=o.bandwidthLimited===true&&(network===null||network<s.tier)||(network!==null&&network<s.tier)||packetBad||motionStarved;
  // RTT by itself is not a reason to ruin picture quality across oceans.
@@ -168,7 +169,7 @@ function inspectMediaInterval(before,after,elapsed,video=false){
  const samplesFlow=sampleRate!==null&&clockRate>0?sampleRate>=clockRate*.8:packets>0&&seconds>0&&packets/seconds>=8;
  const signalFlow=signal!==null?signal>.0001:energy!==null&&energy>0;
  const strict=concealment!==null&&loss!==null&&sampleRate!==null&&clockRate>0&&signal!==null&&(!video||freezes!==null);
- const ok=seconds>=1.5&&after.direct&&audio>0&&samplesFlow&&signalFlow&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(!video||videoBytes>0&&fps!==null&&fps>=10&&(freezes===null||freezes===0));
+ const ok=seconds>=1.5&&after.direct&&audio>0&&samplesFlow&&signalFlow&&(loss===null||loss<=2)&&(concealment===null||concealment<=2)&&(!video||videoBytes>0&&fps!==null&&fps>=27&&(freezes===null||freezes===0));
  return {ok,strict,fps,concealment,loss,freezes,sampleRate,clockRate,signal,packetRate:seconds>0&&packets!==null?packets/seconds:null};
 }
 const mediaSenderWork=new WeakMap(),mediaTrackWork=new WeakMap(),mediaTrackTier=new WeakMap(),audioConfigured=new WeakSet();

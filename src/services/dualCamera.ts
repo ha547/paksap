@@ -2,7 +2,7 @@ import {cameraFacingOf,oppositeFacing,type CameraFacing} from './cameraSwitch';
 import {deviceMediaPolicy} from './adaptiveMedia.js';
 
 export type DualCameraSession={track:MediaStreamTrack;primary:MediaStreamTrack;secondary:MediaStreamTrack;facing:CameraFacing;close:()=>void};
-export const DUAL_CAMERA_WIDTH=720,DUAL_CAMERA_HEIGHT=1280,DUAL_CAMERA_FPS=20;
+export const DUAL_CAMERA_WIDTH=640,DUAL_CAMERA_HEIGHT=1136,DUAL_CAMERA_FPS=30;
 type MediaDevicesLike=Pick<MediaDevices,'getUserMedia'|'enumerateDevices'>;
 type Sender=Pick<RTCRtpSender,'track'|'replaceTrack'>;
 
@@ -33,8 +33,9 @@ async function waitForFrame(video:HTMLVideoElement,track:MediaStreamTrack,curren
 /** Compose a single ordinary WebRTC video track. No server, recording or audio. */
 export async function composeCameraTracks(primary:MediaStreamTrack,secondary:MediaStreamTrack,facing:CameraFacing,current:()=>boolean,onUnavailable:()=>void):Promise<DualCameraSession>{
   const canvas=document.createElement('canvas');
-  const policy=deviceMediaPolicy(),fps=policy.constrained?12:policy.maxTier<=3?15:DUAL_CAMERA_FPS;
-  canvas.width=policy.constrained?360:policy.maxTier<=3?480:DUAL_CAMERA_WIDTH;canvas.height=policy.constrained?640:policy.maxTier<=3?854:DUAL_CAMERA_HEIGHT;
+  const policy=deviceMediaPolicy(),fps=DUAL_CAMERA_FPS;
+  // Keep 30 FPS targets by reducing composite pixel count on weaker devices.
+  canvas.width=policy.constrained?240:policy.maxTier<=3?320:DUAL_CAMERA_WIDTH;canvas.height=policy.constrained?426:policy.maxTier<=3?568:DUAL_CAMERA_HEIGHT;
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx||typeof canvas.captureStream!=='function')throw Error('Dual camera is not supported by this browser.');
   const makeVideo=(track:MediaStreamTrack)=>{
@@ -83,7 +84,7 @@ export async function openDualCamera(primary:MediaStreamTrack,facing:CameraFacin
   if(!primary.enabled||primary.readyState!=='live')throw Error('Turn on your camera first.');
   const target=oppositeFacing(facing),id=primary.getSettings().deviceId;
   let secondary:MediaStreamTrack|undefined;
-  const policy=deviceMediaPolicy(),quality=policy.constrained?{width:{ideal:480},height:{ideal:270},frameRate:{ideal:12,max:15}}:{width:{ideal:720},height:{ideal:480},frameRate:{ideal:20,max:24}};
+  const policy=deviceMediaPolicy(),quality=policy.constrained?{width:{ideal:320},height:{ideal:180},frameRate:{ideal:30,max:30}}:policy.maxTier<=3?{width:{ideal:480},height:{ideal:270},frameRate:{ideal:30,max:30}}:{width:{ideal:640},height:{ideal:360},frameRate:{ideal:30,max:30}};
   try{
     let stream:MediaStream;
     try{stream=await devices.getUserMedia({audio:false,video:{...quality,facingMode:{exact:target}}});}

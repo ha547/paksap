@@ -5,19 +5,19 @@ import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMe
 const strong=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:12});
 const weak=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
 test('device hints choose bounded capture; unknown devices start conservatively',()=>{
- assert.equal(weak.startTier,1);assert.equal(weak.maxTier,2);assert.equal(strong.startTier,4);assert.equal(strong.maxTier,5);
+ assert.equal(weak.startTier,0);assert.equal(weak.maxTier,2);assert.equal(strong.startTier,4);assert.equal(strong.maxTier,5);
  assert.equal(deviceMediaPolicy({}).startTier,3);
  assert.equal(deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}}).maxTier,2);
  assert.equal(deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}}).receiveTier,2);
  assert.deepEqual(tierConstraints(1).width,{ideal:480,max:480});
  assert.deepEqual(tierConstraints(1,null,true).height,{ideal:480,max:480});
- assert.equal(groupMediaTier(strong,5),1);assert.equal(groupMediaTier(weak,2),1);
+ assert.equal(groupMediaTier(strong,5),1);assert.equal(groupMediaTier(weak,2),0);
 });
 test('old capture constraints fall back to real microphone; no fake silent audio',async()=>{
  const attempts:any[]=[];const live={};
  const device={getUserMedia:async(c:any)=>{attempts.push(c);if(c.video||c.audio!==true)throw Object.assign(Error('constraint'),{name:'OverconstrainedError'});return live;}};
  assert.equal(await captureAdaptiveMedia(device,true,weak),live);
- assert.equal(attempts.length,6);assert.equal(attempts[0].video.width.max,480);
+ assert.equal(attempts.length,6);assert.equal(attempts[0].video.width.max,320);
  assert.deepEqual(attempts[5],{audio:true,video:false});
  await assert.rejects(captureAdaptiveMedia({getUserMedia:async()=>{throw Object.assign(Error('denied'),{name:'NotAllowedError'});}},false,weak),/denied/);
 });
@@ -63,7 +63,7 @@ test('sender caps camera and gives audio priority; screen share leaves camera se
  const make=(t:any,apply:(p:any)=>void)=>({track:t,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>apply(p)});
  const sender=make(track,p=>params=p);const pc={getSenders:()=>[sender,make({kind:'audio'},p=>audio=p)]};
  await applyMediaTier(pc,1);
- assert.equal(params.encodings[0].maxBitrate,MEDIA_TIERS[1].bitrate);assert.equal(params.encodings[0].scaleResolutionDownBy,4);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].maxFramerate,20);assert.equal(params.encodings[0].minBitrate,undefined);
+ assert.equal(params.encodings[0].maxBitrate,MEDIA_TIERS[1].bitrate);assert.equal(params.encodings[0].scaleResolutionDownBy,4);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].maxFramerate,30);assert.equal(params.encodings[0].minBitrate,undefined);
  assert.equal(audio.encodings[0].priority,'high');assert.equal(constraints.length,1);
  await applyMediaTier(pc,0,{screenSharing:true});
  assert.equal(params.encodings[0].scaleResolutionDownBy,1);assert.equal(params.degradationPreference,'maintain-resolution');assert.equal(constraints.length,1);
@@ -75,7 +75,7 @@ test('old browser optional sender controls fall back and overlapping requests se
  if(p.degradationPreference||p.encodings[0].maxFramerate)throw Error('unsupported');applied=p;}};
  const pc={getSenders:()=>[sender]};
  await Promise.all([applyMediaTier(pc,4),applyMediaTier(pc,1)]);
- assert.equal(overlap,false);assert.equal(applied.encodings[0].maxBitrate,260000);assert.equal(applied.encodings[0].minBitrate,undefined);assert.equal(reads,10);
+ assert.equal(overlap,false);assert.equal(applied.encodings[0].maxBitrate,390000);assert.equal(applied.encodings[0].minBitrate,undefined);assert.equal(reads,10);
 });
 test('independent and integrated call modes use the same adaptive controller',()=>{
  const js=readFileSync('src/services/adaptiveMedia.js','utf8').split('export {')[0].trim();
@@ -91,7 +91,7 @@ test('old device rejecting optional microphone or camera bounds retains video us
  const devices={getUserMedia:async(c:any)=>{calls.push(c);if(c.audio!==true||c.video!==true)throw Object.assign(Error('legacy engine'),{name:'TypeError'});return stream;}};
  assert.equal(await captureAdaptiveMedia(devices,true,weak),stream);
  assert.equal(calls.length,4);assert.deepEqual(calls[3],{audio:true,video:true});
- assert.deepEqual(applied.width,{ideal:480,max:480});
+ assert.deepEqual(applied.width,{ideal:320,max:320});
 });
 test('permission denial is not retried with weaker video constraints',async()=>{
  const calls:any[]=[];const live={};
@@ -123,7 +123,7 @@ test('fast-motion encoder pressure lowers resolution promptly but static scenes 
  assert.equal(shouldRetuneCapture(4,3,highMotion),false,'keep physical camera running for transient network pressure');
  assert.equal(shouldRetuneCapture(4,3,{cpuLimited:true}),true,'lower physical camera workload when CPU constrained');
  assert.equal(shouldRetuneCapture(3,4,{}),true,'higher capture allowed after sustained recovery');
- assert.equal(MEDIA_TIERS[0].fps,15);assert.equal(MEDIA_TIERS[1].fps,20);assert.equal(MEDIA_TIERS[2].fps,24);
+ assert.ok(MEDIA_TIERS.every(t=>t.fps===30));assert.deepEqual(tierConstraints(weak.startTier).frameRate,{ideal:30,max:30});
 });
 test('WebRTC frame cadence is measured against the relevant capture source',()=>{
  const rows=(timestamp:number,n:number)=>[
@@ -137,7 +137,7 @@ test('when optional network priority is rejected, retain motion-first frame poli
  let params:any,tries=0;const track={kind:'video',getSettings:()=>({width:1280,height:720})};
  const sender={track,getParameters:()=>({encodings:[{}]}),setParameters:async(p:any)=>{tries++;if(p.encodings[0].networkPriority)throw Error('unsupported network priority');params=p;}};
  await applyMediaTier({getSenders:()=>[sender]},1,{capture:false});
- assert.equal(tries,2);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].scaleResolutionDownBy,1280/480);assert.equal(params.encodings[0].maxFramerate,20);
+ assert.equal(tries,2);assert.equal(params.degradationPreference,'maintain-framerate');assert.equal(params.encodings[0].scaleResolutionDownBy,1280/480);assert.equal(params.encodings[0].maxFramerate,30);
 });
 
 test('audio concealment on a struggling receiver reduces both its local video and peer receive caps',()=>{
@@ -155,10 +155,19 @@ test('audio concealment on a struggling receiver reduces both its local video an
 });
 test('extreme-motion test rejects stalled frames, audio concealment, packet loss, or absent audio',()=>{
  const before={direct:true,audio:1000,audioPackets:100,audioLost:0,concealed:0,audioSamples:96000,audioClockRate:48000,signalRms:.02,energy:1,video:1000,frames:20,freezes:0};
- const good={...before,audio:2000,audioPackets:200,audioSamples:192000,concealed:1000,energy:2,video:9000,frames:44};
+ const good={...before,audio:2000,audioPackets:200,audioSamples:192000,concealed:1000,energy:2,video:9000,frames:80};
  const checked=inspectMediaInterval(before,good,2000,true);
- assert.equal(checked.ok,true);assert.equal(checked.strict,true);assert.equal(checked.fps,12);
+ assert.equal(checked.ok,true);assert.equal(checked.strict,true);assert.equal(checked.fps,30);
  assert.equal(inspectMediaInterval(before,{...good,audioPackets:134},2000,true).ok,true);
- for(const bad of [{frames:30},{freezes:1},{audioSamples:110000},{concealed:12000},{audioLost:20},{signalRms:0},{direct:false}])assert.equal(inspectMediaInterval(before,{...good,...bad},2000,true).ok,false);
+ for(const bad of [{frames:30},{frames:68},{freezes:1},{audioSamples:110000},{concealed:12000},{audioLost:20},{signalRms:0},{direct:false}])assert.equal(inspectMediaInterval(before,{...good,...bad},2000,true).ok,false);
  assert.equal(inspectMediaInterval({...before,freezes:null},{...good,freezes:null},2000,true).strict,false);
+});
+
+test('30 FPS is a preferred camera target even on a 1 GB device, not a hard hardware requirement',()=>{
+ const policy=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
+ assert.deepEqual(tierConstraints(policy.startTier).frameRate,{ideal:30,max:30});
+ assert.equal(tierConstraints(policy.startTier).width.max,320);
+ assert.ok(MEDIA_TIERS.every(profile=>profile.fps===30));
+ const saving=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}});
+ assert.equal(saving.startTier,0);assert.equal(saving.receiveTier,2);
 });
