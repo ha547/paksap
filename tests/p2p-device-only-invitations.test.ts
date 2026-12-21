@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../public/device-p2p.html',import.meta.url),'utf8');
 const raw=html.split('// PROTOCOL_START')[1].split('// PROTOCOL_END')[0];
-const mod=await import('data:text/javascript;base64,'+Buffer.from(raw+'\nexport {makeIdentity,signInvite,verifyInvite,iceConfig,directSdp,canAcceptRestart,summarizeMedia,mediaState};').toString('base64'));
+const mod=await import('data:text/javascript;base64,'+Buffer.from(raw+'\nexport {makeIdentity,signInvite,verifyInvite,iceConfig,directSdp,canAcceptRestart,summarizeMedia,mediaState,parseDeviceContactLink,deviceContactFragment};').toString('base64'));
 const A=await mod.makeIdentity(),B=await mod.makeIdentity(),C=await mod.makeIdentity();
 const now=Date.now();
 const callId=crypto.randomUUID();
@@ -83,3 +83,14 @@ test('concurrent independent invitations remain isolated across 128 device pairs
     assert.equal((await mod.verifyInvite(answer,a.address,b.address)).from,b.address);
   }));
 });
+
+ test('public contact links carry only exact device IDs and are not call credentials',()=>{
+  const fragment=mod.deviceContactFragment(A.address);assert.equal(mod.parseDeviceContactLink(fragment),A.address);
+  assert.equal(mod.parseDeviceContactLink(fragment+'&sdp=secret'),null);assert.equal(mod.parseDeviceContactLink('#contact=short'),null);
+  assert.throws(()=>mod.deviceContactFragment('invalid'));
+ });
+ test('independent mode is reached from account, Calls and Contacts without an iframe or server login',()=>{
+  const app=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8');const gate=readFileSync(new URL('../src/components/AuthGate.tsx',import.meta.url),'utf8');
+  assert.match(app,/location\.assign\('\/device-p2p\.html'\)/);assert.match(app,/paksap-device-calls/);assert.match(app,/paksap-device-contacts/);assert.match(gate,/paksap-independent-mode/);
+  assert.match(html,/contact-records-v1/);assert.match(html,/contact:\s*['"]/);assert.doesNotMatch(html,/contacts\.slice\(-1000\)/);
+ });
