@@ -1,12 +1,12 @@
 import {useCallWindow} from './CallWindow';
-import {deviceMediaPolicy,tierConstraints,groupMediaTier,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,adaptCapture} from '../services/adaptiveMedia.js';
+import {deviceMediaPolicy,tierConstraints,groupMediaTier,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,needsMediaUpdate,adaptCapture} from '../services/adaptiveMedia.js';
 import {publicOrigin} from '../services/publicOrigin';
 import {startOngoingCall,stopOngoingCall,registerAutomaticVideo} from '../services/ongoingCall';
 import {MonogramAvatar} from './MonogramAvatar';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
 import {useEffect,useRef,useState} from 'react';
-import {Copy,Mic,MicOff,PhoneOff,Plus,Pencil,Share2,Users,Video,VideoOff,SwitchCamera,LayoutGrid,MonitorUp,X,Trash2,Check} from './PaksapIcons';
+import {Copy,Maximize2,Minimize2,Mic,MicOff,PhoneOff,Plus,Pencil,Share2,Users,Video,VideoOff,SwitchCamera,LayoutGrid,MonitorUp,X,Trash2,Check} from './PaksapIcons';
 import {GROUP_CALL_MAX_PARTICIPANTS,parseGroupInvite,validGroupSignal,type GroupPeer,type GroupSignal} from '../services/groupCallProtocol';
 import {deleteLocalMessage} from '../services/localEncryptedHistory';
 import {copyChatText} from '../services/chatExport';
@@ -46,6 +46,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   const [room,setRoom]=useState<Group|null>(null);
   const [minimized,setMinimized]=useState(false);
   const [showSelf,setShowSelf]=useState(false);
+  const [fitFrame,setFitFrame]=useState(false);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const groupStage=useRef<HTMLDivElement>(null);
   useEffect(()=>{const onPip=()=>{if(document.documentElement.dataset.paksapNativePip==='true')setShowSelf(false);};window.addEventListener('paksap:pip-change',onPip);return()=>window.removeEventListener('paksap:pip-change',onPip);},[]);
@@ -151,7 +152,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     for(const {pc} of pcs.current.values()){pc.ontrack=null;pc.onconnectionstatechange=null;pc.close();}
     pcs.current.clear();pending.current.clear();
     localRef.current?.getTracks().forEach(t=>t.stop());localRef.current=null;
-    if(!dead.current){setLocal(null);setPeers([]);setRoom(null);setStatus('idle');setCamera(false);setSharing(false);setSharePending(false);setScreenNotice('');setFacing('user');cameraBusyRef.current=false;setMic(true);setBusy(false);}
+    if(!dead.current){setLocal(null);setPeers([]);setFitFrame(false);setRoom(null);setStatus('idle');setCamera(false);setSharing(false);setSharePending(false);setScreenNotice('');setFacing('user');cameraBusyRef.current=false;setMic(true);setBusy(false);}
   };
   useEffect(()=>{
     dead.current=false;
@@ -182,8 +183,8 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
             const {observation,history}=mediaObservation(reports.values(),histories.get(pc));
             histories.set(pc,history);
             const next=advanceMediaAdaptation(prior,observation,bounded);
-            if(!states.has(pc)||next.tier!==prior.tier||tracks.get(pc)!==(video?.track||null)){
-              await applyMediaTier(pc,next.tier,{screenSharing:!!screenRef.current,capture:false});
+            if(!states.has(pc)||needsMediaUpdate(pc,prior,next)||tracks.get(pc)!==(video?.track||null)){
+              await applyMediaTier(pc,next.tier,{screenSharing:!!screenRef.current,capture:false,mode:next.mode});
               tracks.set(pc,video?.track||null);
             }
             states.set(pc,next);
@@ -462,10 +463,11 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     return()=>{window.removeEventListener('focus',keep);document.removeEventListener('visibilitychange',keep);window.removeEventListener('paksap:call-end',end);window.removeEventListener('paksap:call-chat',chat);};
   },[nativeGroupId,camera,sharing,status,hasPeerVideo]);
   useEffect(()=>{if(status!=='joined')return;return registerAutomaticVideo(getRemoteVideo);},[status,nativeGroupId]);
-  return <div role="dialog" aria-modal={!minimized} aria-label="Group calls" data-group-call-active={status!=='idle'} data-group-live={status==='joined'&&!minimized} className={minimized?"fixed right-2 top-24 z-50 w-52 max-w-[calc(100vw-16px)] shadow-xl":status==='joined'?"fixed inset-0 z-[80] bg-[#101F25] flex items-stretch justify-center":"fixed inset-0 z-[80] bg-black/70 flex items-stretch sm:items-center justify-center sm:p-5"}>
+  return <div role="dialog" aria-modal={!minimized} aria-label="Group calls" data-group-call-active={status!=='idle'} data-group-live={status==='joined'&&!minimized} data-fit={fitFrame?'contain':'cover'} className={minimized?"fixed right-2 top-24 z-50 w-52 max-w-[calc(100vw-16px)] shadow-xl":status==='joined'?"fixed inset-0 z-[80] bg-[#101F25] flex items-stretch justify-center":"fixed inset-0 z-[80] bg-black/70 flex items-stretch sm:items-center justify-center sm:p-5"}>
     <div className={`bg-[#101F25] border border-[#36515A] w-full flex flex-col min-h-0 max-h-full text-[#E9EDEF] shadow-2xl ${!minimized&&status==='joined'?'h-full':'max-w-3xl sm:rounded-2xl'}`}>
       <header className={minimized?'p-1 flex items-center gap-1':'px-3 py-3 border-b border-[#36515A] flex items-center gap-2'}>
         {!minimized&&<Users className="text-[var(--ps-accent)] shrink-0"/>}<div className="flex-1 min-w-0"><h2 className="font-semibold truncate">{room?.name||'Group calls'}</h2><p className="text-xs text-[#AEBAC1]">{status==='joined'?`${peers.length+1} / ${GROUP_CALL_MAX_PARTICIPANTS} participants`: 'Local groups · voice and video'}</p></div>
+        {status==='joined'&&!minimized&&hasPeerVideo&&<button type="button" className="min-h-10 min-w-10 rounded-lg" aria-label={fitFrame?'Fill screen':'Show full frame'} title={fitFrame?'Fill screen':'Show full frame'} onClick={()=>setFitFrame(v=>!v)}>{fitFrame?<Maximize2 size={20}/>:<Minimize2 size={20}/>}</button>}
         {status==='joined'&&!minimized&&<button type="button" aria-label={showSelf?'Hide your camera preview':'Show your camera preview'} aria-pressed={showSelf} className="min-h-10 min-w-10 rounded-lg" onClick={()=>setShowSelf(v=>!v)}><Video size={20}/></button>}
         {status!=='idle'&&<>{callWindow.floatButton}{callWindow.closeButton}</>}
         {(minimized||status==='idle')&&<button type="button" aria-label={minimized?'Expand group call':status!=='idle'?'Back to workspace':'Close group calls'} onClick={()=>{if(status==='idle')onClose();else{setShowSelf(false);setMinimized(v=>!v);}}} className="p-2 rounded-lg hover:bg-[#253C43]">{minimized?<Video/>:<X/>}</button>}

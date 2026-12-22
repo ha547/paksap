@@ -17,6 +17,7 @@ import {
   Lock,
   ShieldCheck,
   Maximize2,
+  Minimize2,
   LayoutGrid,
   Signal,
   MessageSquare, SwitchCamera,
@@ -107,6 +108,9 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [audioLevels, setAudioLevels] = useState<number[]>([12, 16, 22, 14, 24, 18, 12]);
   const [showSasInfo, setShowSasInfo] = useState(false);
   const [showSelf,setShowSelf]=useState(false);
+  const [fitFrame,setFitFrame]=useState(false);
+  const sharedContent=call?.isLoopbackEcho?call.isScreenSharing||dualCamera:!!call?.remoteFullFrame;
+  useEffect(()=>{setFitFrame(false);},[call?.callId]);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const [showNetworkDetails, setShowNetworkDetails] = useState(false);
   const [screenShareNotice,setScreenShareNotice]=useState('');
@@ -140,7 +144,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     setShowSasInfo(false);setShowNetworkDetails(false);setScreenShareNotice('');
   },[call?.callId]);
   const connectionQuality=callStats.quality;
-  const networkLabel=connectionQuality==='good'?'Good connection':connectionQuality==='weak'?'Weak connection':'Measuring connection';
+  const networkLabel=callStats.prioritizingAudio?'Prioritizing audio':connectionQuality==='good'?'Good connection':connectionQuality==='weak'?'Weak connection':'Measuring connection';
   // Elapsed duration timer
   useEffect(() => {
     if (!call || call.status !== 'connected' || !call.startedAtMs) {
@@ -464,7 +468,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       )}
 
       {call.status==='connected' && (
-        <div className="relative z-10 px-2 sm:px-5 pb-2">
+        <div className="ps-call-quality relative z-10 px-2 sm:px-5 pb-2">
           <button type="button" className="paksap-call-network" data-quality={connectionQuality}
             onClick={()=>setShowNetworkDetails(v=>!v)} aria-expanded={showNetworkDetails} aria-label={networkLabel+'; show connection details'}>
             <span className="paksap-call-network-status"><Signal className="w-4 h-4 shrink-0" />{networkLabel}</span>
@@ -487,10 +491,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       <div className="paksap-call-main-stage relative flex-1 min-h-0 flex items-center justify-center overflow-hidden">
         {videoStage ? (
           <div className="paksap-video-stage" data-layout="remote-only" data-self-visible={showSelf}>
-            <button type="button" className="paksap-video-tile" data-video-tile="remote"
+            <button type="button" className="paksap-video-tile" data-video-tile="remote" data-fit={fitFrame||sharedContent?'contain':'cover'}
               aria-label={showSelf?'Hide your camera preview and call controls':'Show your camera preview and call controls'} aria-pressed={showSelf} onClick={()=>setShowSelf(v=>!v)}>
-              {hasRemoteVideoTrack?<video ref={remoteVideoRef} autoPlay playsInline muted
-                className="paksap-call-video" />:(
+              {/* Keep the decoder attached across transient RTP mute/unmute events. */}
+              <video ref={remoteVideoRef} autoPlay playsInline muted className="paksap-call-video" />
+              {!hasRemoteVideoTrack&&(
                 <div className="paksap-video-placeholder">
                   <div className="paksap-video-avatar">{call.peerPhoto?<img src={call.peerPhoto} alt="" referrerPolicy="no-referrer"/>:<MonogramAvatar name={call.peerName}/>}</div>
                   <span>{call.status==='connected'?'Waiting for video':call.status==='calling'?'Ringing…':'Connecting…'}</span>
@@ -565,6 +570,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         {cameraNotice&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{cameraNotice}</p>}
         {(screenShareFeedback||screenShareNotice)&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{screenShareFeedback||screenShareNotice} {!screenCaptureAvailable&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]"> Installation options</a>}</p>}
         <div className="flex flex-wrap justify-center max-w-full items-center gap-1 sm:gap-4 bg-[#111B21]/95 border border-[#2A3942] rounded-2xl px-2 sm:px-4 py-3">
+          {videoStage&&!sharedContent&&<button type="button" onClick={()=>setFitFrame(v=>!v)}
+            className="ps-video-fit rounded-xl" aria-label={fitFrame?'Fill screen':'Show full frame'}>
+            {fitFrame?<Maximize2 size={18}/>:<Minimize2 size={18}/>}
+            <span>{fitFrame?'Fill screen':'Full frame'}</span>
+          </button>}
           <button
             onClick={onToggleSpeaker}
             aria-label={call.isSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}

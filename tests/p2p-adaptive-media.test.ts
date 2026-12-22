@@ -185,3 +185,52 @@ test('speech priority survives browsers rejecting network priority',async()=>{
  assert.equal(track.contentHint,'speech');
  assert.deepEqual(attempts,[{priority:'high',networkPriority:'high'},{priority:'high'}]);
 });
+
+test('8 → 0 → 8 kbps holds the session in speech mode and restores motion after capacity returns',()=>{
+ let state=newMediaAdaptation(strong);
+ for(const [i,kbps] of [8,0,8,16,35,62].entries()){
+  state=advanceMediaAdaptation(state,{availableKbps:kbps,measured:true},strong,null,i*1500);
+  assert.equal(state.mode,'speech');assert.equal(state.tier,0);
+ }
+ state=advanceMediaAdaptation(state,{availableKbps:110,measured:true},strong,null,9000);
+ assert.equal(state.mode,'narrow');
+ state=advanceMediaAdaptation(state,{availableKbps:650,measured:true},strong,null,10500);
+ assert.equal(state.mode,'narrow','ignore a single spike');
+ state=advanceMediaAdaptation(state,{availableKbps:700,measured:true},strong,null,12000);
+ assert.equal(state.mode,'normal');assert.equal(state.tier,0);
+ for(let i=1;i<=9;i++)state=advanceMediaAdaptation(state,{availableKbps:6000,measured:true},strong,1,12000+1500*i);
+ assert.equal(state.tier,1,'gradual recovery still respects the other device');
+});
+test('senders probe after a stale estimate, never infer congestion from quiet scenes, and skip probes while disconnected',()=>{
+ const start=newMediaAdaptation(strong);
+ assert.equal(advanceMediaAdaptation(start,{outgoingVideoKbps:0},strong).mode,'normal');
+ const pause=advanceMediaAdaptation(start,{availableKbps:0},strong,null,2000);
+ assert.equal(advanceMediaAdaptation(pause,{disconnected:true},strong,null,20000).mode,'speech');
+ const probe=advanceMediaAdaptation(pause,{},strong,null,20000);
+ assert.equal(probe.mode,'narrow');
+ assert.equal(advanceMediaAdaptation(probe,{},strong,null,36000).mode,'normal');
+});
+test('temporary speech budget leaves camera and mic controls alone and restores sender limits',async()=>{
+ const make=(kind:string,original:any)=>{
+  let saved={encodings:[original]};
+  return {track:{kind,enabled:false,readyState:'live',getSettings:()=>({width:720,height:1280})},
+   getParameters:()=>structuredClone(saved),setParameters:async(p:any)=>{saved=p}};
+ };
+ const video=make('video',{active:true}),audio=make('audio',{active:true,maxBitrate:48000});
+ const pc={getSenders:()=>[audio,video]};
+ await applyMediaTier(pc,0,{mode:'speech'});
+ assert.equal(video.getParameters().encodings[0].active,false);
+ assert.equal(audio.getParameters().encodings[0].active,true);
+ assert.equal(audio.getParameters().encodings[0].maxBitrate,10000);
+ await applyMediaTier(pc,0,{mode:'narrow'});
+ assert.equal(video.getParameters().encodings[0].active,true);
+ assert.equal(video.getParameters().encodings[0].maxBitrate,32000);
+ assert.equal(video.getParameters().encodings[0].scaleResolutionDownBy,8);
+ await applyMediaTier(pc,0,{mode:'low'});
+ assert.equal(video.getParameters().encodings[0].maxFramerate,30);
+ assert.equal(audio.getParameters().encodings[0].maxBitrate,48000);
+ await applyMediaTier(pc,4);
+ assert.equal(video.getParameters().encodings[0].maxBitrate,2200000);
+ assert.equal(video.getParameters().encodings[0].scaleResolutionDownBy,1);
+ assert.equal(audio.track.enabled,false);assert.equal(video.track.enabled,false);
+});

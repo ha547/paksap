@@ -474,7 +474,8 @@ public class MainActivity extends Activity {
         return Build.VERSION.SDK_INT>=26&&trustedPage&&!activeNativeCall.isEmpty()&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
     private PictureInPictureParams callPipParams(boolean enabled){
-        PictureInPictureParams.Builder params=new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9));
+        boolean portrait=videoCall&&getResources().getConfiguration().orientation==Configuration.ORIENTATION_PORTRAIT;
+        PictureInPictureParams.Builder params=new PictureInPictureParams.Builder().setAspectRatio(portrait?new Rational(9,16):new Rational(16,9));
         if(enabled)params.setActions(java.util.Arrays.asList(
             new RemoteAction(Icon.createWithResource(this,android.R.drawable.ic_menu_send),"Chat","Open chat during call",callAction(CALL_CHAT,1871)),
             new RemoteAction(Icon.createWithResource(this,android.R.drawable.ic_menu_close_clear_cancel),"End call","End call",callAction(CALL_END,1872))));
@@ -492,6 +493,10 @@ public class MainActivity extends Activity {
         try{return enterPictureInPictureMode(callPipParams(true));}catch(Exception ignored){return false;}
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31&&!isFinishing())enterCallPip();}
+    @Override public void onConfigurationChanged(Configuration config){
+        super.onConfigurationChanged(config);
+        if(videoCall&&!isInPictureInPictureMode())updateCallPip();
+    }
     @Override public void onPictureInPictureModeChanged(boolean pip,Configuration config){
         super.onPictureInPictureModeChanged(pip,config);
         if(web!=null&&trustedPage)web.evaluateJavascript("document.documentElement.dataset.paksapNativePip='"+(pip?"true":"false")+"';window.dispatchEvent(new Event('paksap:pip-change'))",null);

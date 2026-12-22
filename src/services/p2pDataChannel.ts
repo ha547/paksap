@@ -57,6 +57,7 @@ interface PeerSession {
   pspSentFrames: number;
   pspReceivedFrames: number;
   disconnectTimer?: ReturnType<typeof setTimeout>;
+  acceptingAnswer?: boolean;
 }
 
 const SESSION_ID = /^[A-Za-z0-9_-]{12,80}$/;
@@ -214,7 +215,12 @@ export class P2PDataChannelTransport {
 
     if (!session || session.sessionId !== signal.sessionId) return;
     if (signal.type === 'rtc:answer') {
-      try{await session.pc.setRemoteDescription({type:'answer',sdp:signal.sdp});}catch(error){if(this.peers.get(signal.fromUid)===session)this.closePeer(signal.fromUid,false);throw error;}
+      // A late or duplicate answer must not tear down a live connection.
+      if(session.acceptingAnswer||session.pc.signalingState!=='have-local-offer')return;
+      session.acceptingAnswer=true;
+      try{await session.pc.setRemoteDescription({type:'answer',sdp:signal.sdp});}
+      catch(error){if(this.peers.get(signal.fromUid)===session&&session.sessionId===signal.sessionId)this.closePeer(signal.fromUid,false);throw error;}
+      finally{session.acceptingAnswer=false;}
       if(this.peers.get(signal.fromUid)!==session||session.sessionId!==signal.sessionId)return;
       for (const candidate of session.pendingCandidates.splice(0)) {
         await session.pc.addIceCandidate(candidate).catch(()=>{/* Stale or invalid ICE candidate; keep negotiating. */});

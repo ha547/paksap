@@ -304,8 +304,7 @@ html[data-paksap-native-pip="true"] .paksap-call-overlay [data-video-tile="remot
 .paksap-call-overlay[data-expanded-video="true"] footer{margin-top:auto}
 html[data-paksap-native-pip="true"] .paksap-call-expand{display:none!important}
 
-/* Full-bleed video: the actual frame stays intact (including dual-camera
-   composites). A muted, blurred copy fills unused aspect-ratio space. */
+/* Controls float over the video without resizing its frame. */
 .paksap-video-backdrop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(22px);transform:scale(1.07);opacity:.72;pointer-events:none;background:transparent}
 .paksap-call-video{position:relative;z-index:1;background:transparent;object-fit:contain}
 .paksap-video-label{z-index:3;background:#070d18a8;border:0;color:#fff}
@@ -499,9 +498,33 @@ html[data-paksap-native-pip=true] .ps-native-voice {
 .ps-reaction-strip button:hover,.ps-reaction-strip button:focus-visible,.ps-reaction-strip button[aria-pressed=true]{background:var(--ps-control);outline:2px solid var(--ps-accent);outline-offset:-2px}
 @media(pointer:coarse){.paksap-message-bubble[data-quick-react=true]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y pinch-zoom}}
 
-/* Keep the remote frame clear of cutouts on rotated phones. */
-.paksap-call-overlay[data-video-stage=true] .paksap-call-main-stage{
-  inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+/* Only controls need the safe-area padding on the parent. The camera runs
+   to the viewport edges, including after rotation and browser bar changes. */
+.paksap-call-overlay[data-video-stage=true],[data-group-live=true]{
+  bottom:auto;height:100%;height:100dvh;
+}
+.paksap-video-stage[data-layout=remote-only] [data-video-tile=remote] .paksap-call-video{
+  position:absolute;inset:0;width:100%;height:100%;max-height:none;object-position:center;
+}
+.paksap-video-stage [data-video-tile=remote][data-fit=cover] .paksap-call-video,
+[data-group-live=true][data-fit=cover] .paksap-group-remote .paksap-group-feed{object-fit:cover}
+.paksap-video-stage [data-video-tile=remote][data-fit=contain] .paksap-call-video{
+  object-fit:contain;box-sizing:border-box;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.paksap-video-stage [data-video-tile=remote] .paksap-video-placeholder{
+  position:absolute;inset:0;z-index:2;background:#081220;
+}
+.ps-video-fit{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 10px;background:#202c33;color:#f3f7fa;font-size:12px;font-weight:600}
+.paksap-reconnect-notice{position:relative;z-index:12}
+.paksap-call-overlay .paksap-call-network-details{max-height:52dvh;overflow:auto}
+.paksap-call-overlay[data-video-stage=true]>.ps-call-quality{z-index:25}
+[data-group-live=true]>div>header{padding-top:calc(12px + env(safe-area-inset-top))}
+[data-group-live=true]>div>:is(header,footer){padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}
+@media(max-height:440px){
+  .paksap-call-overlay[data-video-stage=true]>header{padding-block:4px}
+  .paksap-call-overlay[data-video-stage=true]>footer{max-height:36dvh;padding-block:3px}
+  .paksap-call-overlay[data-video-stage=true]>footer>div{flex-shrink:0}
 }
 .paksap-call-overlay > footer{flex-shrink:0;max-height:48vh;max-height:48dvh;overflow-y:auto;justify-content:safe center}
 .paksap-call-overlay > header{min-width:0;overflow-x:auto;flex-shrink:0}

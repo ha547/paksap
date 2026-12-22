@@ -17,7 +17,7 @@ import {
 } from '../crypto/paksapCallCrypto';
 import {PROFILE_MEDIA_PREFIX,parseProfileMedia,validProfilePicture,type ProfileMedia} from '../services/profileMedia';
 import { notifyDevice, clearCallNotification, configureBackgroundCalls, backgroundPushStatus, disableBackgroundCalls, deviceNotificationsEnabled, updateNotificationMutes } from '../services/deviceNotifications';
-import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
+import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, needsMediaUpdate, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
 import {openDualCamera,replaceCameraFeed,type DualCameraSession} from '../services/dualCamera';
 import {changeCamera,cameraFacingOf,oppositeFacing,type CameraFacing} from '../services/cameraSwitch';
 import {requestScreenCapture,stopScreenCapture,screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
@@ -65,7 +65,7 @@ import { readLocalMessages, readLocalMessage, saveLocalMessage, clearLocalHistor
 
 import {isVoiceRecallPacket,signVoiceRecall,verifyVoiceRecall} from '../services/voiceRecall';
 import {loadCallRejoin,saveCallRejoin,clearCallRejoin,validCallRejoin,canReplaceInterruptedCall,REJOIN_TTL_MS,type CallRejoin} from '../services/callRejoin';
-import { signalingStalled, authenticatedSocket, shouldPingSignaling, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
+import { signalingStalled, authenticatedSocket, shouldPingSignaling, preferCallSocket, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
 import { PeerCallControl, PEER_CALL_CONTROL_LABEL, hasPinnedCallIdentity } from '../services/peerCallControl';
 import { fitsReactionEnvelope, canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
 
@@ -289,17 +289,27 @@ export function usePaksapEngine() {
   const dispatchPeerCallSignal=useRef<(msg:Record<string,unknown>)=>void>(()=>{});
   const sendCallControl=(signal:Record<string,unknown>)=>{
     const call=activeCallRef.current;
-    if(call&&signal.callId===call.callId&&signal.targetUid===call.peerUid&&peerCallControlRef.current?.send(signal))return true;
     const socket=authenticatedSocket(wsRef.current,registeredWsRef.current);
-    if(!socket)return false;
-    try{socket.send(JSON.stringify(signal));return true;}catch{return false;}
+    const direct=()=>!!(call&&signal.callId===call.callId&&signal.targetUid===call.peerUid&&peerCallControlRef.current?.send(signal));
+    const preferSocket=pcRef.current&&preferCallSocket(signal.type,pcRef.current);
+    if(!preferSocket&&direct())return true;
+    if(socket)try{socket.send(JSON.stringify(signal));return true;}catch{/* Socket closed during a network change. */}
+    return !!preferSocket&&direct();
   };
   const bindPeerCallControl=(pc:RTCPeerConnection,channel:RTCDataChannel,callId:string,peerUid:string,role:'incoming'|'outgoing')=>{
     const owner=activeUidRef.current;
     if(channel.label!==PEER_CALL_CONTROL_LABEL||peerCallControlRef.current||pcRef.current!==pc){channel.close();return;}
     peerCallControlRef.current=new PeerCallControl(channel,callId,role,()=>directCallPeerVerifiedRef.current?callFrameKeyRef.current:null,
       ()=>pcRef.current===pc&&activeUidRef.current===owner&&activeCallRef.current?.callId===callId&&activeCallRef.current.peerUid===peerUid&&!blockedUidSetRef.current.has(peerUid),
-      signal=>{if(signal.type==='call:media-budget'){remoteMediaBudgetRef.current={callId,maxTier:Number(signal.maxTier)};return;}dispatchPeerCallSignal.current({...signal,fromUid:peerUid});});
+      signal=>{
+        if(signal.type==='call:media-budget'){
+          remoteMediaBudgetRef.current={callId,maxTier:Number(signal.maxTier)};
+          const fullFrame=signal.fullFrame===true;
+          setActiveCall(prev=>prev?.callId===callId&&!!prev.remoteFullFrame!==fullFrame?{...prev,remoteFullFrame:fullFrame}:prev);
+          return;
+        }
+        dispatchPeerCallSignal.current({...signal,fromUid:peerUid});
+      });
   };
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   const ringtoneTimerRef = useRef<number | null>(null);
@@ -920,35 +930,44 @@ export function usePaksapEngine() {
           sampledPc=pc;history=new Map();pressureHistory=new Map();lastSentTier=-1;
           if(mediaAdaptationRef.current?.pc!==pc)mediaAdaptationRef.current={pc,state:newMediaAdaptation(policy)};
           const current=mediaAdaptationRef.current.state;
-          await configureAdaptiveMediaQuality(pc,current.tier,activeCall.isScreenSharing);
+          await configureAdaptiveMediaQuality(pc,current.tier,activeCall.isScreenSharing,!dualCamera,current.mode);
         }
         if(cancelled||pcRef.current!==pc)return;
         const reports=await pc.getStats();
         if(cancelled||pcRef.current!==pc||mediaAdaptationRef.current?.pc!==pc)return;
         const rows=[...reports.values()];
         const result=summarizeCallStats(rows,history,pc.connectionState,activeCall.mediaType==='video'&&!activeCall.isCameraOff);
-        history=result.history;setCallStats(result.stats);
+        history=result.history;
         const pressure=mediaObservation(rows,pressureHistory);pressureHistory=pressure.history;
         const previous=mediaAdaptationRef.current.state;
         const peer=remoteMediaBudgetRef.current;
-        const next=advanceMediaAdaptation(previous,pressure.observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
+        const disconnected=callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState);
+        const observation=disconnected?{...pressure.observation,availableKbps:0,disconnected}:pressure.observation;
+        const next=advanceMediaAdaptation(previous,observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
+        setCallStats({...result.stats,prioritizingAudio:next.mode==='speech'&&!activeCall.isCameraOff});
         mediaAdaptationRef.current.state=next;
-        if(next.tier!==previous.tier){
-          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,shouldRetuneCapture(previous.tier,next.tier,pressure.observation));
+        if(needsMediaUpdate(pc,previous,next)){
+          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,!dualCamera&&shouldRetuneCapture(previous.tier,next.tier,observation),next.mode);
         }
         if(next.receiveTier!==previous.receiveTier&&loopbackPcRef.current)await configureAdaptiveMediaQuality(loopbackPcRef.current,next.receiveTier,false,false);
         if(cancelled||pcRef.current!==pc)return;
         if(next.receiveTier!==lastSentTier||Date.now()-lastSentAt>15000){
-          if(peerCallControlRef.current?.send({type:'call:media-budget',callId:activeCall.callId,maxTier:next.receiveTier})){lastSentTier=next.receiveTier;lastSentAt=Date.now();}
+          if(peerCallControlRef.current?.send({type:'call:media-budget',callId:activeCall.callId,maxTier:next.receiveTier,fullFrame:activeCall.isScreenSharing||dualCamera})){lastSentTier=next.receiveTier;lastSentAt=Date.now();}
         }
       }catch{
         if(!cancelled&&pcRef.current===pc)setCallStats({...EMPTY_CALL_STATS,quality:pc.connectionState==='disconnected'||pc.connectionState==='failed'?'weak':'measuring'});
       }finally{busy=false;}
     };
     void sample();
-    const timer=window.setInterval(sample,2500);
-    return()=>{cancelled=true;window.clearInterval(timer);};
-  }, [activeCall?.callId,activeCall?.status,activeCall?.mediaType,activeCall?.isCameraOff,activeCall?.isScreenSharing]);
+    const timer=window.setInterval(sample,1500);
+    window.addEventListener('online',sample);
+    window.addEventListener('pageshow',sample);
+    return()=>{
+      cancelled=true;window.clearInterval(timer);
+      window.removeEventListener('online',sample);
+      window.removeEventListener('pageshow',sample);
+    };
+  }, [activeCall?.callId,activeCall?.status,activeCall?.mediaType,activeCall?.isCameraOff,activeCall?.isScreenSharing,dualCamera]);
 
   const purgeBurnedAttachment=async (message:PaksapLocalMessage)=>{
     if(message.envelope.msgType!=='file'||!message.plaintext.startsWith('PAKSAP_FILE_V1:'))return;
@@ -3087,8 +3106,12 @@ export function usePaksapEngine() {
   restartCallRef.current=(force=false)=>{
     const call=activeCallRef.current,pc=pcRef.current;
     if(!call||!callCanRecover(call.status)||call.isLoopbackEcho||roomPeerIdRef.current||!pc||!pc.remoteDescription||processingAnswerRef.current===pc||(!peerCallControlRef.current?.ready&&!authenticatedSocket(wsRef.current,registeredWsRef.current))||restartBusy.current)return;
-    if(!force&&!callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))return;
-    if(Date.now()-lastRestart.current<10000)return;
+    const elapsed=Date.now()-lastRestart.current;
+    const stalledRestart=call.startedAtMs&&lastRestart.current&&elapsed>=12000&&
+      (pc.iceConnectionState==='checking'||pc.signalingState==='have-local-offer')&&
+      !callMediaConnected(pc.connectionState,pc.iceConnectionState);
+    if(!force&&!stalledRestart&&!callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))return;
+    if(elapsed<(force?3000:6500))return;
     lastRestart.current=Date.now();
     if(call.direction==='incoming'){sendCallControl({type:'call:restart_request',targetUid:call.peerUid,callId:call.callId});return;}
     restartBusy.current=true;
@@ -3105,11 +3128,15 @@ export function usePaksapEngine() {
   };
   useEffect(()=>{
     if(!activeCall||!callCanRecover(activeCall.status)||activeCall.isLoopbackEcho||roomPeerIdRef.current)return;
-    const timer=window.setInterval(()=>restartCallRef.current(),6000);
+    const timer=window.setInterval(()=>restartCallRef.current(),2500);
     const wake=()=>restartCallRef.current();
-    window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake);
+    const online=()=>{
+      const pc=pcRef.current;
+      if(pc&&callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);
+    };
+    window.addEventListener('online',online);document.addEventListener('visibilitychange',wake);
     window.addEventListener('pageshow',wake);window.addEventListener('focus',wake);
-    return()=>{clearInterval(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake);window.removeEventListener('pageshow',wake);window.removeEventListener('focus',wake);};
+    return()=>{clearInterval(timer);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',wake);window.removeEventListener('pageshow',wake);window.removeEventListener('focus',wake);};
   },[activeCall?.callId,activeCall?.status,callConnectionEpoch]);
 
   // Avoid leaving users on Connecting indefinitely. Restarting a negotiation

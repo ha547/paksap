@@ -71,3 +71,13 @@ test('authenticated receiving-device media ceilings are validated and never forw
   for(const maxTier of [-1,6,0.5,'1',null])assert.equal(A.send({type:'call:media-budget',callId:'call_123',maxTier}),false);
   A.dispose();B.dispose();
 });
+
+test('authenticated media budgets can request an uncropped screen share without adding routing fields',async()=>{
+  const {A,B,right}=pair(new Uint8Array(32).fill(7));
+  await eventually(()=>A.ready&&B.ready);
+  const budget={type:'call:media-budget',callId:'call_123',maxTier:2,fullFrame:true};
+  assert.equal(A.send({...budget,fullFrame:'true'}),false);
+  assert.equal(A.send({...budget,fromUid:'forged'}),true);
+  await eventually(()=>right.length===1);assert.deepEqual(right[0],budget);
+  A.dispose();B.dispose();
+});

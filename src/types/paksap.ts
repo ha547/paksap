@@ -154,6 +154,7 @@ export interface ActiveCallSession {
   isMicMuted: boolean;
   isCameraOff: boolean;
   isScreenSharing: boolean;
+  remoteFullFrame?: boolean;
   isSpeakerMuted: boolean;
   isLoopbackEcho?: boolean;
   incomingOfferSdp?: RTCSessionDescriptionInit;
