@@ -17,6 +17,7 @@ export function notificationPermission():string{
 export function notificationPermissionLabel():'Granted'|'Not granted'|'Ask when needed'|'Unavailable'|'Managed by device'{
   if(!deviceNotificationsEnabled())return 'Managed by device';
   const p=notificationPermission();
+  if(p==='granted'&&!backgroundOptIn())return 'Ask when needed';
   return p==='granted'?'Granted':p==='unavailable'?'Unavailable':p==='denied'||p==='not granted'?'Not granted':'Ask when needed';
 }
 export async function requestDeviceNotifications():Promise<string>{
@@ -59,6 +60,7 @@ let muted:string[]=[];
 let subscribing:{route:Route;action:Promise<string>}|undefined;
 let status='';
 function desktop(){
+  if(typeof window==='undefined')return;
   return (window as Window & {PaksapTray?:{enable:(value:boolean)=>void;alert:(kind:string)=>void}}).PaksapTray;
 }
 function report(message:string){
@@ -68,7 +70,10 @@ function report(message:string){
 }
 export function deliveryStatus(){
   if(!deviceNotificationsEnabled())return 'Background delivery paused';
-  if(native()?.receiverStatus?.()==='connected')return 'Receiving encrypted texts in the background';
+  const state=native()?.receiverStatus?.();
+  if(state==='connected')return 'Receiving encrypted texts in the background';
+  if(state==='reconnecting')return 'Reconnecting for background delivery…';
+  if(state==='stopped'&&backgroundOptIn())return 'Receiver stopped. Select Enable to reconnect.';
   return status||'Enable notifications to receive messages while away.';
 }
 export function updateNotificationMutes(ids:string[]){
@@ -95,7 +100,7 @@ export function configureBackgroundCalls(uid:string,key:unknown,send:Route['send
     background.send({type:'push:unsubscribe'});
     native()?.stopReceiver?.();
     desktop()?.enable(false);
-    report('Allow notifications on this device to receive messages while away.');
+    report(typeof Notification==='undefined'&&!native()?'On iPhone or iPad, add Paksap to the Home Screen and allow notifications there.':'Allow notifications on this device to receive messages while away.');
   }
 }
 if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){

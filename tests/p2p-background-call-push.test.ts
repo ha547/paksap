@@ -53,3 +53,52 @@ test('queued ordinary messages wake permitted contacts without exposing message 
  await new Promise(r=>setImmediate(r));assert.deepEqual(payloads,[{kind:'paksap-message',expiresAt:now+120000}]);
  push.unregister('bob','phone');now+=31000;assert.equal(push.wake('alice','bob','','message'),false);db.close();
 });
+
+test('short text fanout selects sleeping devices, respects per-device mutes and never collapses separate texts',async()=>{
+  const db=new DatabaseSync(':memory:'),now=120000;
+  db.exec('CREATE TABLE account_sessions(owner TEXT,session_id TEXT,expires_at INTEGER)');
+  const key=createECDH('prime256v1');key.generateKeys();
+  const output:{id:string;payload:string;options:any}[]=[];
+  const push=new BackgroundCallPush(db,()=>now,async(sub,payload,options)=>{
+    output.push({id:sub.endpoint.split('/').at(-1)!,payload:String(payload),options});
+    return {statusCode:201,body:'',headers:{}};
+  });
+  for(const id of ['browser','tablet','muted','expired']){
+    db.prepare('INSERT INTO account_sessions VALUES(?,?,?)').run('bob',id,now+60000);
+    const sub={endpoint:'https://fcm.googleapis.com/fcm/send/'+id,keys:{p256dh:key.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')}};
+    assert(push.subscribe('bob',id,sub,['alice','blocked'],['blocked'],id==='muted'?['alice']:[]));
+  }
+  db.exec("DELETE FROM account_sessions WHERE session_id='expired'");
+  const event={senderUid:'alice',recipientUid:'bob',id:'first',msgType:'text',status:'sent',ciphertext:'ct',iv:'iv',ephemeralPub:'pub',signature:'sig',ratchetCounter:1,createdAtMs:now,expiresAtMs:now+25000};
+  const deliver=(extra:Partial<typeof event>&{preview?:string})=>{
+    const e={...event,...extra};
+    push.deliverText(e.senderUid,'bob',e,new Set(['browser']));
+  };
+  deliver({senderUid:'blocked'});deliver({senderUid:'unknown'});deliver({recipientUid:'other'});
+  deliver({expiresAtMs:now-1});deliver({msgType:'file'});
+  deliver({preview:'sensitive'});deliver({});deliver({id:'second'});
+  deliver({id:'large',ciphertext:'A'.repeat(5000)});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(output.map(x=>x.id),['tablet','tablet','tablet']);
+  assert.deepEqual(JSON.parse(output[0].payload),{kind:'paksap-text',expiresAt:now+25000,envelope:event});
+  assert.equal(JSON.parse(output[1].payload).envelope.id,'second');
+  assert.equal(output[0].options.TTL,25);assert.equal(output[0].options.topic,undefined);
+  assert.deepEqual(JSON.parse(output[2].payload),{kind:'paksap-message',expiresAt:now+25000});
+  db.close();
+});
+
+test('revoking a linked device invalidates the receiver and disconnects it',()=>{
+  const db=new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE account_sessions(owner TEXT,session_id TEXT,expires_at INTEGER)');
+  const push=new BackgroundCallPush(db);
+  const id=push.linked({uid:'bob',sessionId:'linked01',deviceId:'phone',expiresAt:Date.now()+360000});
+  const ticket=push.registerAndroid('bob',id,['alice'],[],[]);
+  let closed=false;
+  const listener={send:()=>true,close:()=>{closed=true;}};
+  assert.equal(push.listen('wrong',listener),undefined);
+  assert(push.listen(ticket,listener));
+  push.revokeLinked('bob','other');assert.equal(closed,false);
+  push.revokeLinked('bob','phone');assert.equal(closed,true);
+  assert.equal(push.listen(ticket,listener),undefined);
+  db.close();
+});

@@ -26,7 +26,8 @@
     "test:status-privacy": "node --import tsx scripts/verify-status-privacy.mjs",
     "test:device-only": "node --import tsx --test tests/device-only-account.test.ts",
     "setup:local": "node scripts/setup-local-counter.mjs",
-    "migrate:counter": "node scripts/migrate-counter.mjs"
+    "migrate:counter": "node scripts/migrate-counter.mjs",
+    "test:background": "node --import tsx scripts/verify-background.mjs"
   },
   "dependencies": {
     "@capacitor-firebase/authentication": "^9.0.0",
@@ -67,6 +68,7 @@
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.2",
     "firebase-tools": "^15.40.0",
+    "playwright-core": "^1.66.1",
     "rollup-plugin-visualizer": "^7.3.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",

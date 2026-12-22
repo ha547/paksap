@@ -34,7 +34,7 @@ export function DevicePermissionsPanel(){
     {kind:'camera',icon:Camera,label:'Camera',description:'Video calls and scanning device-link QR codes.',status:media.camera},
     {kind:'microphone',icon:Mic,label:'Microphone',description:'Voice calls, voice notes and video calls.',status:media.microphone},
   ] as const;
-  return <section aria-label="Device permissions" className="rounded-xl border border-[#2A3942] bg-[#111B21] p-4 sm:p-6 space-y-4">
+  return <section id="paksap-notifications" tabIndex={-1} aria-label="Device permissions" className="rounded-xl border border-[#2A3942] bg-[#111B21] p-4 sm:p-6 space-y-4">
     <div className="flex items-start justify-between gap-2"><div><h2 className="text-base font-semibold flex items-center gap-2"><ShieldCheck size={19} className="text-[#42dbc0]"/> Device permissions</h2><p className="text-sm text-[#AEBAC1] mt-1">Choose what PAKSAP may access. You can decline a permission and continue using other features.</p></div><button aria-label="Refresh permissions" className="shrink-0 p-2 rounded-lg hover:bg-[#2A3942]" onClick={()=>void refresh()}><RefreshCw size={19}/></button></div>
     {rows.map(({kind,icon:Icon,label,description,status})=><div key={kind} className="flex flex-wrap gap-3 items-center border-t border-[#2A3942] pt-3">
       <div className="w-10 h-10 rounded-xl bg-[#202C33] grid place-items-center shrink-0"><Icon size={21}/></div>

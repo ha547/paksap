@@ -65,6 +65,7 @@ export function PublicGuide(){
     <section id="privacy"><ShieldCheck size={32}/><h2>Privacy starts on your device.</h2>
       <p>Personal chats are end-to-end encrypted. Compare safety codes with your contacts and choose who can call you. Save an encrypted backup before changing phones.</p>
       <details><summary>What happens when I close Paksap?<Plus/></summary><p>Allow notifications on each device. Supported browsers can receive short encrypted texts from contacts while closed. Larger messages and files may need both devices online. Alerts hide the message preview.</p></details>
+      <details><summary>How can I receive texts on Android or Windows?<Plus/></summary><p>Go to Settings, then Notifications and choose Enable. On Android, keep the ongoing notification active. On Windows, close the window to keep Paksap in the system tray. Choosing Quit ends the connection.</p></details>
       <details><summary>How do I set up my iPhone?<Plus/></summary><p>Open Paksap in Safari, tap Share, then Add to Home Screen. Open the new icon, sign in or continue as a guest, and allow notifications. Web Push requires iOS or iPadOS 16.4 or later.</p></details>
     </section>
     <section id="business"><Store size={32}/><h2>Make your business easy to find.</h2>

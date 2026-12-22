@@ -18,7 +18,7 @@ import {
   EyeOff,
   PhoneOff,
   Clock,
-  CloudUpload, Camera, ImagePlus, Trash2, UserCircle, MapPin,
+  Bell, CloudUpload, Camera, ImagePlus, Trash2, UserCircle, MapPin,
 } from './PaksapIcons';
 import {
   BlockedEntry,
@@ -212,6 +212,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <nav className="paksap-settings-jump" aria-label="Settings shortcuts">
           <button type="button" onClick={openProfile}><UserCircle size={18}/> Profile</button>
+          <button type="button" onClick={()=>jumpTo('paksap-notifications')}><Bell size={18}/> Notifications</button>
           <button type="button" onClick={()=>jumpTo('paksap-appearance')}><ImagePlus size={18}/> Appearance</button>
           <button type="button" onClick={()=>jumpTo('paksap-backup')}><CloudUpload size={18}/> Backups</button>
           <button type="button" onClick={()=>jumpTo('linked-devices')}><RefreshCw size={18}/> Devices</button>

@@ -8,6 +8,8 @@ import {
   type StartupPermissionKind,type StartupPermissionsState,
 } from '../services/devicePermissions';
 
+// Avoid prompting again when the same document switches from login to chats.
+let setupDismissed=false;
 /** Permission checks never activate a camera or microphone. The actual OS or
  * browser prompt is requested by the corresponding Allow button. */
 export function StartupPermissions({manual=false}:{manual?:boolean}){
@@ -18,7 +20,7 @@ export function StartupPermissions({manual=false}:{manual?:boolean}){
   const dialogRef=useRef<HTMLDialogElement>(null);
   const sequence=useRef(0);
   const requesting=useRef(false);
-  const dismiss=()=>setVisible(false);
+  const dismiss=()=>{setupDismissed=true;setVisible(false);};
 
   useEffect(()=>{
     let mounted=true;
@@ -29,7 +31,7 @@ export function StartupPermissions({manual=false}:{manual?:boolean}){
       setPermissions(result);
       if(manual||needsStartupPermissions(result))setVisible(true);
     }).catch(()=>{});
-    if(!manual)show();
+    if(!manual&&!setupDismissed)show();
     window.addEventListener('paksap:permissions',show);
     return()=>{mounted=false;window.removeEventListener('paksap:permissions',show);};
   },[manual]);
@@ -105,7 +107,7 @@ export function StartupPermissions({manual=false}:{manual?:boolean}){
       <img src="/paksap-icon-192.png?v=2" alt="" width={52} height={52}/>
       <div><h1>Set up device permissions</h1><p id="paksap-permission-intro">Permissions are optional. Continue now or enable the features you want to use.</p></div>
     </header>
-    <button type="button" autoFocus className="paksap-permission-continue mb-3" onClick={dismiss}>{remaining?'Continue for now':'Continue to PakSAP'}</button>
+    <button type="button" autoFocus className="paksap-permission-continue mb-3" onClick={dismiss}>{remaining?'Continue for now':'Continue to Paksap'}</button>
     <div className="paksap-permission-list">
       {rows.map(({kind,label,icon:Icon,description})=>{
         const status=permissions[kind];
