@@ -1,3 +1,6 @@
+import {StartupPermissions} from './StartupPermissions';
+import {PublicHeader, PublicStories, AccountIntro, PublicGuide} from './PublicWelcome';
+import {ArrowRight, CheckCheck, Download} from './PaksapIcons';
 import {DomainRecovery} from './DomainRecovery';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -83,6 +86,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [showCompanion,setShowCompanion]=useState(!!initialRoomCode);
   const companionVisible=showCompanion&&!accountUser&&!openingPhase&&!signingIn;
   const publicLanding=!installed&&!accountUser&&!recoveryOwnerId;
+  const home=publicLanding&&!initialRoomCode;
+  useEffect(()=>{
+    if(!home)return;
+    const id=location.hash.slice(1);
+    if(['start','features','apps','business','privacy','help'].includes(id))document.getElementById(id)?.scrollIntoView();
+  },[home]);
   const [rightTab, setRightTab] = useState<'qr' | 'room'>(initialRoomCode ? 'room' : 'qr');
   useAppBackLayer(true,20,()=>{
     if(showPrimaryRecovery){if(!signingIn){setShowPrimaryRecovery(false);setConfirmPrimaryRecovery(false);setRecoveryPassword('');}return true;}
@@ -387,7 +396,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   return (
     <div className="min-h-dvh bg-[#0B141A] text-[#E9EDEF] flex flex-col" data-installed-shell={installed?"true":"false"}>
-      {/* Top Bar Contract: 3 zones */}
+      <StartupPermissions manual={!installed}/>
+      {home?<PublicHeader/>:(
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 lg:px-10 py-4 border-b border-[#2A3942] bg-[#111B21]">
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img src="/paksap-icon-192.png" alt="PAKSAP logo" className="w-12 h-12 object-contain shrink-0 paksap-brand-mark" />
@@ -415,34 +425,37 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         >
           {accountUser?'Manage logins':signingIn ? 'Connecting...' : 'Sign In'}
         </button></div>
-      </header>
+      </header>)}
       {showBackup&&<BackupPanel ownerId={accountUser?.uid||recoveryOwnerId} initialMode={showBackup} onClose={()=>setShowBackup(null)}/>}
 
-      <main className={`flex-1 min-w-0 w-full mx-auto px-3 sm:px-6 py-8 grid grid-cols-1 gap-8 items-start ${installed?(companionVisible?"max-w-5xl lg:grid-cols-12":"max-w-lg"):(companionVisible?"max-w-6xl lg:py-10 lg:grid-cols-12":"max-w-6xl lg:py-12")}`}>
+      {home&&<>
+        <section className="paksap-public-hero" aria-labelledby="ps-title">
+          <div className="ps-wrap">
+            <div className="ps-opening">
+              <span className="ps-kicker"><Lock size={15}/> End-to-end encrypted</span>
+              <h1 id="ps-title">Keep your<br/>people <em>close.<svg aria-hidden="true" viewBox="0 0 210 16" fill="none"><path d="M3 12Q97 -3 206 9Q132 6 23 15Z" fill="currentColor"/></svg></em></h1>
+              <p>Private messages, voice notes and video calls for the people who make your day.</p>
+              <div className="ps-hero-ctas"><a className="ps-cta" href="#start">Open Paksap <ArrowRight size={20}/></a><a className="ps-cta ps-secondary" href="/downloads.html">Download <Download size={19}/></a></div>
+              <small>No phone number needed. Data charges may apply.</small>
+            </div>
+            <div className="paksap-public-hero-copy">
+              <div className="paksap-public-hero-photo" aria-hidden="true"><img src="/src/assets/images/paksap-friends-laughing.webp" alt="" width={1200} height={800} decoding="async" fetchPriority="high"/></div>
+              <div aria-hidden="true" className="ps-bubble ps-ask">Same table as always? <time>10:24</time></div>
+              <div aria-hidden="true" className="ps-bubble ps-answer">Saved you a seat ☕ <CheckCheck size={17}/><span>❤️</span></div>
+            </div>
+          </div>
+        </section>
+        <PublicStories/>
+      </>}
+      <main id="start" className={`flex-1 min-w-0 w-full mx-auto px-3 sm:px-6 py-8 grid grid-cols-1 gap-8 items-start ${installed?(companionVisible?"max-w-5xl lg:grid-cols-12":"max-w-lg"):(companionVisible?"max-w-6xl lg:py-10 lg:grid-cols-12":"max-w-6xl lg:py-12")}`}>
         {/* Left Hero Column */}
         <div className={`min-w-0 flex flex-col justify-between space-y-8 ${companionVisible?"lg:col-span-7":""}`}>
-          <div className={`grid min-w-0 gap-5 sm:gap-8 ${!installed&&!companionVisible?"lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start":""} ${publicLanding?"paksap-public-hero":""}`} data-compact={companionVisible?"true":"false"}>
-          <div className={`min-w-0 space-y-3 lg:space-y-4 ${publicLanding?"paksap-public-hero-copy":""}`}>
-            {publicLanding&&<div className="paksap-public-hero-photo" aria-hidden="true"><img src="/src/assets/images/paksap-friends-laughing.webp" alt="" width={1200} height={800} decoding="async" fetchPriority="high"/></div>}
-            {!installed&&<div className="flex flex-wrap items-center gap-2 text-xs text-[#00A884] font-medium">
-              <Lock className="w-3.5 h-3.5" />
-              <span>Private messages</span>
-              <span aria-hidden="true">·</span>
-              <span>Secure calls</span>
-
-            </div>}
-
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#E9EDEF] leading-tight text-balance">
-              {installed?"Welcome to PAKSAP":"Stay connected. Keep your conversations private."}
-            </h1>
-
-            <p className="text-base text-[#8696A0] max-w-xl leading-relaxed">
-              Private messaging, voice and video calls, with your chat history and encryption keys kept on your device.
-            </p>
-            {!installed&&<p className="text-sm text-[var(--ps-muted)] leading-relaxed">Already using PAKSAP elsewhere? Link this device with a QR code or restore an encrypted backup.</p>}
-          </div>
+          <div className={home&&!companionVisible?'ps-access':'grid min-w-0 gap-5'}>
+          {home&&!companionVisible?<AccountIntro restore={()=>setShowBackup('restore')} permissions={()=>window.dispatchEvent(new Event('paksap:permissions'))}/>:<div className="space-y-2">
+            <h1 className="text-3xl font-bold tracking-tight">{installed?"Welcome to PAKSAP":initialRoomCode?"Join a private call":"Open Paksap"}</h1>
+            <p className="text-sm text-[var(--ps-muted)]">Sign in on this device, link an existing account or continue as a guest.</p>
+          </div>}
           <div className={`min-w-0 space-y-3 ${publicLanding?"paksap-public-hero-actions":""}`}>
-
             {openingPhase&&<AuthConnectionStatus key={openingPhase} phase={openingPhase} onRetry={()=>window.location.reload()}/>}
             {authError&&<div role="alert" className="flex gap-2 p-3 rounded-lg border border-[#ff8181]/50 bg-[#3A2024] text-[#ffb8b8] text-sm break-words"><XCircle size={19} className="shrink-0 mt-0.5"/><div className="min-w-0"><p className="font-semibold">{accountUser?"Account signed in":"Unable to continue"}</p><p>{authError}</p>{recoveryOwnerId&&<div className="mt-3 flex flex-wrap gap-2"><button className="px-3 py-2 rounded bg-[#00A884] text-[#0B141A] font-semibold" onClick={()=>setShowBackup('backup')}>Back up local data</button><button className="px-3 py-2 rounded border border-[#ff8181]/50" onClick={()=>setShowBackup('restore')}>Restore chat history</button></div>}<button className="mt-2 mr-3 underline" onClick={()=>window.location.reload()}>Retry connection</button>{onRecoverySignOut&&<button className="mt-2 underline" onClick={()=>void onRecoverySignOut()}>Sign out without deleting device data</button>}</div></div>}
             {recoveryOwnerId&&onRecoverySignOut&&<button type="button" className="ps-social-secondary w-full max-w-lg" onClick={()=>void onRecoverySignOut()}>Use or create a different account</button>}
@@ -461,38 +474,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {!accountUser&&onSignInOwned&&<button type="button" id="paksap-restore-file" onClick={()=>setShowBackup('restore')} className="paksap-premium-control w-full max-w-lg min-h-12 flex items-center justify-center gap-2 rounded-xl border border-[var(--ps-line)] px-4 py-3 font-semibold"><CloudDownload size={19}/> Transfer account or restore backup</button>}
           </div>
           </div>
-          <AppDownloads/><DomainRecovery/><HelpSupport/>
-
-          {/* Feature Architecture Strip */}
-          {!installed&&<div id="crypto" className="grid sm:grid-cols-3 gap-6 pt-6 border-t border-[#2A3942]">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#E9EDEF]">
-                <ShieldCheck className="w-4 h-4 text-[#00A884]" />
-                <span>Device-local Keys</span>
-              </div>
-              <p className="text-xs text-[#8696A0] leading-relaxed">
-                Private keys stay on your device unless you create an encrypted backup or approve a protected QR device link.
-              </p>
-            </div>
-            <div id="calls" className="space-y-1.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#E9EDEF]">
-                <Video className="w-4 h-4 text-[#00A884]" />
-                <span>Encrypted Media</span>
-              </div>
-              <p className="text-xs text-[#8696A0] leading-relaxed">
-                WebRTC DTLS-SRTP media encryption with ephemeral ECDH call verification codes.
-              </p>
-            </div>
-            <div id="privacy" className="space-y-1.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-[#E9EDEF]">
-                <Smartphone className="w-4 h-4 text-[#00A884]" />
-                <span>Linked Devices</span>
-              </div>
-              <p className="text-xs text-[#8696A0] leading-relaxed">
-                Remove linked device access from your authenticated account.
-              </p>
-            </div>
-          </div>}
+          {!home&&<><AppDownloads/><DomainRecovery/><HelpSupport/></>}
         </div>
 
         {/* Right Card: QR sign-in OR Join Encrypted Room */}
@@ -697,6 +679,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           )}
         </div>}
       </main>
+      {home&&<div className="ps-more ps-wrap">
+        <PublicGuide/>
+        <div id="apps"><AppDownloads/></div><DomainRecovery/>
+        <div id="help"><HelpSupport/></div>
+        <div className="ps-bottom"><a className="ps-brand" href="#top"><img src="/paksap-icon-192.png" width="35" height="35" alt=""/>Paksap</a><a href="#features">Features</a><a href="#privacy">Privacy</a><a href="#business">For business</a><a href="/downloads.html">Downloads</a><a href="#top">Back to top ↑</a></div>
+      </div>}
       <footer className="flex flex-wrap justify-center items-center gap-x-5 gap-y-2 px-4 py-5 border-t border-[var(--ps-line)] text-sm text-[var(--ps-muted)]"><a className="underline underline-offset-4" href="/downloads.html">Installation help</a><a className="underline underline-offset-4" href="mailto:infopaksap@gmail.com">Support: infopaksap@gmail.com</a></footer>
     </div>
   );

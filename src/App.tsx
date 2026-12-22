@@ -1,3 +1,4 @@
+import {StartupPermissions} from './components/StartupPermissions';
 import {publicOrigin,samePaksapOrigin} from './services/publicOrigin';
 import {setAppUpdateGuard,holdAppUpdate} from './services/appUpdates';
 import {PublicReelsLink} from './components/YouTubeReels';
@@ -583,7 +584,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     : activePresence.hidden || !maskedActive.canSeeLastSeen ? 'Status unavailable'
     : activePresence.online ? 'Online' : 'Offline';
 
-  const pendingMessageLabel=activeContact?.isEchoBot||activePresence?.online?'Sending…':activePresence&&!activePresence.hidden?'Offline':engine.p2pConnectionMap[activeContact?.contactUid||'']==='failed'?'Offline or unavailable':'Waiting for contact';
+  const pendingMessageLabel=!navigator.onLine?'Saved offline':activePresence?.online?'Sending…':'Awaiting receipt';
 
   const keyChangedWarning = Boolean(
     engine.privateSettings.securityNotifications &&
@@ -907,6 +908,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
   return (
     <div className="paksap-workspace w-full bg-[#0B141A] text-[#E9EDEF] flex flex-col min-[960px]:flex-row overflow-hidden">
+      <StartupPermissions/>
       {!engine.isAppLocked&&<ChatgptConnectionPanel key={engine.activeUid} user={isOwnedUser(engine.firebaseUser)?engine.firebaseUser:undefined} name={engine.profile.displayName}/>}
       {actionStatus&&<div role="status" className="fixed bottom-[max(100px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[80] w-max max-w-[90vw] rounded-xl bg-[#17383d] text-[#f1fffd] border border-[#396169] px-4 py-3 text-sm shadow-lg">{actionStatus}</div>}
       {engine.lastAlert&&!engine.isAppLocked&&<div role="status" className="fixed z-[60] top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(92%,24rem)] bg-[#202C33] border border-[#34505b] rounded-xl shadow-xl flex items-center gap-2 p-3"><Bell className="w-5 h-5 shrink-0 text-[#00A884]"/><button className="flex-1 min-w-0 text-left text-sm" onClick={()=>{engine.setActivePeerUid(engine.lastAlert!.peerUid);setNavTab('chats');setMobileShowChat(true);engine.dismissAlert();}}>{engine.lastAlert.kind==='contact'?'New contact request':'New encrypted message'}</button><button className="text-xs text-[#AEBAC1] shrink-0" onClick={engine.dismissAlert}>Dismiss</button></div>}
@@ -1618,11 +1620,11 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             {isMine && (
                               <span className="inline-flex items-center">
                                 {m.voiceRecallState ? null : m.status === 'queued' ? (
-                                  <span title="Saved on this device; PAKSAP sends automatically when both devices can connect" className="inline-flex items-center gap-1"><Check className="w-3.5 h-3.5 shrink-0" /> {pendingMessageLabel}</span>
+                                  <span title="Saved here. Paksap retries until a recipient device confirms delivery." className="inline-flex items-center gap-1"><Check className="w-3.5 h-3.5 shrink-0" /> {pendingMessageLabel}</span>
                                 ) : m.status === 'read' && engine.profile?.readReceipts ? (
-                                  <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />
+                                  <CheckCheck aria-label="Read" role="img" className="w-3.5 h-3.5 text-[#53BDEB]" />
                                 ) : m.status === 'delivered' || m.status === 'read' ? (
-                                  <CheckCheck className="w-3.5 h-3.5 text-[#8696A0]" />
+                                  <CheckCheck aria-label="Delivered" role="img" className="w-3.5 h-3.5 text-[#8696A0]" />
                                 ) : (
                                   <Check className="w-3.5 h-3.5 text-[#8696A0]" />
                                 )}

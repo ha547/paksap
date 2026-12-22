@@ -87,25 +87,77 @@ self.addEventListener('fetch',e=>{
   else if(e.request.mode==='navigate'&&!path.startsWith('/api/')&&!path.startsWith('/__'))e.respondWith(fetch(e.request).catch(async()=> (await (await caches.open(CACHE)).match('/offline.html'))||Response.error()));
 
 });
-// Generic call wake-up: no caller identity or private message data is received.
+// Only a signed-in, opted-in recipient can stage an encrypted text. The
+// worker has no account secrets and never decrypts or acknowledges a message.
+async function stageText(data){
+  const m=data.envelope;
+  if(!m||m.msgType!=='text'||m.status!=='sent'||JSON.stringify(data).length>3800||
+     ![m.id,m.senderUid,m.recipientUid].every(v=>typeof v==='string'&&/^[\w-]{1,128}$/.test(v))||
+     ![m.ciphertext,m.iv,m.signature,m.ephemeralPub].every(v=>typeof v==='string'&&/^[\w-]+$/.test(v))||
+     !Number.isSafeInteger(m.createdAtMs)||!Number.isSafeInteger(m.ratchetCounter)||
+     !Number.isSafeInteger(m.expiresAtMs)||(m.expiresAtMs&&m.expiresAtMs<=Date.now()))return false;
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open('paksap-push-v1',1);
+    open.onupgradeneeded=()=>{
+      open.result.createObjectStore('settings');
+      open.result.createObjectStore('texts',{keyPath:'key'});
+    };
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result,tx=db.transaction(['texts','settings'],'readwrite');
+      let saved=false;
+      tx.oncomplete=()=>{db.close();resolve(saved);};
+      tx.onabort=()=>{db.close();reject(tx.error);};
+      const owner=tx.objectStore('settings').get('owner');
+      owner.onsuccess=()=>{
+        if(owner.result!==m.recipientUid)return;
+        const store=tx.objectStore('texts'),key=m.recipientUid+':'+m.senderUid+':'+m.id;
+        const list=store.getAll();
+        list.onsuccess=()=>{
+          let count=0;
+          for(const row of list.result){
+            if(row.expiresAt<=Date.now())store.delete(row.key);
+            else if(row.key===key)return;
+            else count++;
+          }
+          if(count>=256)return;
+          store.add({key,envelope:m,expiresAt:Math.min(data.expiresAt,Date.now()+86400000)});
+          saved=true;
+        };
+      };
+    };
+  });
+}
 self.addEventListener('push',e=>{
   e.waitUntil((async()=>{
-    try{
-      const data=e.data?.json();
-      if(!['paksap-call','paksap-file','paksap-message'].includes(data?.kind)||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())return;
-      if(data.kind==='paksap-call'&&(typeof data.callId!=='string'||!/^call_[a-z0-9-]{1,128}$/i.test(data.callId)))return;
-      const tabs=await self.clients.matchAll({type:'window',includeUncontrolled:true});
-      if(tabs.some(t=>t.visibilityState==='visible'))return;
-      const isCall=data.kind==='paksap-call',isMessage=data.kind==='paksap-message';
-      await self.registration.showNotification(isCall?'PAKSAP — Incoming call':isMessage?'PAKSAP — New message':'PAKSAP — File waiting',{body:isCall?'Open PAKSAP to answer if the caller is still waiting.':isMessage?'An encrypted message is waiting. Open PAKSAP to receive it while the sender is connected.':'A contact has an encrypted file queued. Open PAKSAP to receive it while they are connected.',icon:'/paksap-icon-192.png',tag:isCall?'paksap-incoming-call':isMessage?'paksap-messages':'paksap-files-waiting',renotify:true,data:{expiresAt:data.expiresAt}});
-    }catch{}
+    let data;
+    try{data=e.data?.json();}catch{return;}
+    if(!['paksap-call','paksap-file','paksap-message','paksap-text'].includes(data?.kind)||
+       !Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())return;
+    const call=data.kind==='paksap-call',file=data.kind==='paksap-file',text=data.kind==='paksap-text';
+    if(call&&(typeof data.callId!=='string'||!/^call_[a-z0-9-]{1,128}$/i.test(data.callId)))return;
+    if(text&&!await stageText(data))return;
+    const title=call?'Incoming call':file?'File waiting':'New message';
+    const body=call?'Open Paksap to answer.':text?'An encrypted message arrived on this device.':
+      'Open Paksap while your contact is connected to receive the '+(file?'file.':'message.');
+    const show=self.registration.showNotification('Paksap · '+title,{
+      body,icon:'/paksap-icon-192.png',tag:call?'paksap-incoming-call':file?'paksap-files-waiting':'paksap-messages',
+      renotify:true,data:{expiresAt:data.expiresAt},
+    });
+    const tabs=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    if(text)for(const tab of tabs)tab.postMessage({type:'paksap:inbox'});
+    await show;
   })());
 });
-// Notification clicks focus the app.
 self.addEventListener('notificationclick',e=>{
   e.notification.close();
   e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(async tabs=>{
-    for(const tab of tabs){if(new URL(tab.url).origin===self.location.origin){await tab.focus();return;}}
+    for(const tab of tabs){
+      const url=new URL(tab.url);
+      if(url.origin!==self.location.origin||!['/','/index.html'].includes(url.pathname))continue;
+      tab.postMessage({type:'paksap:inbox'});
+      await tab.focus();return;
+    }
     await self.clients.openWindow('/');
   }));
 });

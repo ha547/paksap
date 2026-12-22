@@ -127,6 +127,37 @@ test('HTTP endpoints reject credentials, two ID owners can authenticate realtime
   store.setOnline(two.account.uid,false);
   assert.equal(store.promotions.search(one.account.uid,{}).listings.length,0);
   const health=await (await fetch(base+'/api/health')).json();assert.equal(health.capabilities.counterOnly,true);assert.equal(health.capabilities.durablePairing,false);
+  assert.equal(health.capabilities.backgroundEncryptedTexts,true);
+  // The receiver is a separate receive-only socket. Closing the signed-in
+  // window must not remove its routing information or require a login token.
+  function receive(ws:WebSocket,match:(message:any)=>boolean){
+   return new Promise<any>((resolve,reject)=>{
+    const timer=setTimeout(()=>{ws.off('message',handle);reject(Error('Receiver timed out'));},4000);
+    function handle(raw:WebSocket.RawData){
+     const m=JSON.parse(raw.toString());
+     if(match(m)){ws.off('message',handle);clearTimeout(timer);resolve(m);}
+    }
+    ws.on('message',handle);
+   });
+  }
+  secondWs.send(JSON.stringify({type:'contacts:sync',contacts:[a.uid]}));
+  const registered=receive(secondWs,m=>m.type==='push:status');
+  secondWs.send(JSON.stringify({type:'push:android',muted:[]}));
+  const {ticket}=await registered;
+  assert.match(ticket,/^[A-Za-z0-9_-]{43}$/);
+  const receiver=new WebSocket(base.replace('http','ws')+'/ws');clients.push(receiver);
+  await once(receiver,'open');
+  const listening=receive(receiver,m=>m.type==='push:listening');
+  receiver.send(JSON.stringify({type:'push:listen',ticket}));
+  await listening;
+  secondWs.close();await once(secondWs,'close');
+  const received=receive(receiver,m=>m.kind==='paksap-text');
+  const envelope={msgType:'text',senderUid:a.uid,recipientUid:b.uid,id:'msg_test',status:'sent',createdAtMs:Date.now(),expiresAtMs:0,ratchetCounter:1,iv:'abc',ciphertext:'abcd',ephemeralPub:'abcd',signature:'abc'};
+  firstWs.send(JSON.stringify({type:'chat:live-envelope',targetUid:b.uid,envelope:{...envelope,plaintext:'must not leak'}}));
+  assert.deepEqual((await received).envelope,envelope);
+  const closed=once(receiver,'close');
+  receiver.send(JSON.stringify({type:'contacts:sync',contacts:[]}));
+  assert.equal((await closed)[0],1008);
  }finally{for(const client of clients)client.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));store.close();rmSync(dir,{recursive:true,force:true});}
 });
 

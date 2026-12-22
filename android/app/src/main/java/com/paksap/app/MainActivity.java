@@ -345,6 +345,29 @@ public class MainActivity extends Activity {
     }
 
     private final class LocalAlerts {
+        private boolean official(){return screenCapturePage&&HOST.equals(activeHost);}
+        @JavascriptInterface public boolean startReceiver(String owner,String ticket){
+            if(!official()||!foreground||!"granted".equals(permission())||owner==null||!owner.matches("pk_[0-9a-f]{32}")||
+               ticket==null||!ticket.matches("[A-Za-z0-9_-]{43}"))return false;
+            try{
+                startForegroundService(new Intent(MainActivity.this,MessageReceiverService.class)
+                    .putExtra("owner",owner).putExtra("ticket",ticket));
+                return true;
+            }catch(Exception ignored){return false;}
+        }
+        @JavascriptInterface public String receiverStatus(){return official()?MessageReceiverService.status:"stopped";}
+        @JavascriptInterface public void stopReceiver(){
+            if(!official())return;
+            stopService(new Intent(MainActivity.this,MessageReceiverService.class));
+            getSystemService(NotificationManager.class).cancel(1);
+            MessageReceiverService.clear(MainActivity.this);
+        }
+        @JavascriptInterface public String inbox(String owner){
+            return official()?MessageReceiverService.read(MainActivity.this,owner):"[]";
+        }
+        @JavascriptInterface public void forget(String owner,String key){
+            if(official())MessageReceiverService.forget(MainActivity.this,owner,key);
+        }
         private boolean allowed(){return Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;}
         @JavascriptInterface public String permission(){return allowed()&&getSystemService(NotificationManager.class).areNotificationsEnabled()?"granted":"not granted";}
         @JavascriptInterface public void requestPermission(){runOnUiThread(()->{
@@ -376,6 +399,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();foreground=true;getSystemService(NotificationManager.class).cancel(1);
         if(finishLocationOnResume){finishLocationOnResume=false;new android.os.Handler(android.os.Looper.getMainLooper()).post(()->finishLocationEnable());}
         locationChanged();
+        if(screenCapturePage&&web!=null)web.evaluateJavascript("window.dispatchEvent(new Event('paksap:inbox'))",null);
     }
     @Override protected void onPause(){foreground=false;dismissMap();dismissYouTube();super.onPause();}
     /** Only pass an already encrypted PAKSAP archive to the system's explicit
@@ -820,7 +844,7 @@ public class MainActivity extends Activity {
                 .setMessage("Open your previous local vault to make an encrypted backup. Data at paksap.com will be kept separately.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Recover",(dialog,which)->{
                     getSharedPreferences("paksap-origin",MODE_PRIVATE).edit().putBoolean("official",false).apply();
-                    activeHost=LEGACY_STORAGE_HOST;web.clearHistory();web.loadUrl(activeAppUrl());
+                    stopService(new Intent(MainActivity.this,MessageReceiverService.class));activeHost=LEGACY_STORAGE_HOST;web.clearHistory();web.loadUrl(activeAppUrl());
                 }).show();
         });}
         @JavascriptInterface public void switchOfficialOrigin(){runOnUiThread(()->{

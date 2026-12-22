@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PAKSAP</AssemblyName>
@@ -12,6 +13,8 @@
     <PaksapReleaseCode Condition="'$(PaksapReleaseCode)' == ''">1</PaksapReleaseCode>
   </PropertyGroup>
   <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
     <Resource Include="paksap.ico" />
     <AssemblyMetadata Include="PaksapReleaseCode" Value="$(PaksapReleaseCode)" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />

@@ -96,3 +96,15 @@ test('new peer negotiation waits for authenticated signaling; established direct
   online=true;await transport.connect('peer');const pc=FakePC.instances[0];pc.state('connected');pc.channel!.open();online=false;
   await transport.connect('peer');transport.send('peer',{kind:'receipt'});assert.equal(pc.channel!.sent.length,1);transport.closeAll();
 });
+
+test('a second answer for one offer cannot replace the established remote description',async()=>{
+  const {transport,signals}=fixture();
+  await transport.connect('peer');
+  const pc=FakePC.instances[0],sessionId=signals[0].sessionId;
+  await transport.handleSignal({type:'rtc:answer',fromUid:'peer',sessionId,sdp:'winner'});
+  pc.state('connected');pc.channel!.open();
+  await transport.handleSignal({type:'rtc:answer',fromUid:'peer',sessionId,sdp:'late'});
+  assert.equal(pc.remoteDescription.sdp,'winner');
+  assert.equal(transport.isConnected('peer'),true);
+  transport.closeAll();
+});

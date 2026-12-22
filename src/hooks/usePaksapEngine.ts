@@ -1,3 +1,4 @@
+import {drainBackgroundInbox} from '../services/backgroundInbox';
 import {holdAppUpdate,noteIncomingTransfer} from '../services/appUpdates';
 import {deviceTextPacketBudget,estimatedTextPacketBytes,textCapacityError,textFitsDevice} from '../services/longMessages';
 import { forgetOfflineLinked, rememberOfflineLinked, restoreOfflineLinked } from '../services/offlineLinkedSession';
@@ -461,6 +462,7 @@ export function usePaksapEngine() {
   const invalidateOwnedSession = useCallback((user:OwnedUser,message:string)=>{
     // A response from an older tab/request must not sign out a newer account.
     if(ownedUserRef.current!==user)return;
+    void disableBackgroundCalls();
     user.deactivate();forgetOfflineAccount(user.uid);
     ownedUserRef.current=null;ownedWorkspaceRef.current=null;registeredWsRef.current=null;
     p2pTransportRef.current?.closeAll();cleanupCallMedia();setActiveCall(null);
@@ -1038,7 +1040,7 @@ export function usePaksapEngine() {
     }).catch(error=>console.warn('Could not update voice view state',error));
   };
 
-  const handleIncomingP2PPacket = async (peerUid: string, payload: unknown, viaRelay=false) => {
+  const handleIncomingP2PPacket = async (peerUid: string, payload: unknown, viaRelay=false,staged=false) => {
     const ownerUid = activeUidRef.current;
     const identity = activeIdentityRef.current;
     if (!ownerUid || !identity || !peerUid || blockedUidSetRef.current.has(peerUid) || deletedPeerRef.current.has(peerUid)) return;
@@ -1399,7 +1401,7 @@ export function usePaksapEngine() {
         setUnreadByPeer(prev=>({...prev,[peerUid]:Math.min(999,(prev[peerUid]||0)+1)}));
         if(deviceNotificationsEnabled()&&!contactsRef.current.find(c=>c.contactUid===peerUid)?.isMuted&&(!unknown||!existing&&latestContact.inbox==='request')){
           setLastAlert({peerUid,id:envelope.id});
-          void notifyDevice('message');
+          if(!staged)void notifyDevice('message');
         }
       }
       if(envelope.msgType!=='file')receipt(envelope.id,nextStatus==='read'?'read':'delivered');
@@ -1407,6 +1409,42 @@ export function usePaksapEngine() {
       console.warn('Rejected an invalid incoming P2P message:', error instanceof Error ? error.message : 'decryption failed');
     }
   };
+
+  useEffect(()=>{
+    if(!activeUid||!activeIdentity||isAppLocked||!authReady||!privateSettings||!contacts.length)return;
+    const session=sendSessionRef.current;
+    let alive=true;
+    const drain=()=>{
+      p2pInboundQueueRef.current=p2pInboundQueueRef.current.then(async()=>{
+        if(!alive||session!==sendSessionRef.current)return;
+        await drainBackgroundInbox(activeUid,async envelope=>{
+          if(!alive||session!==sendSessionRef.current||activeUidRef.current!==activeUid)return false;
+          if(!isP2PEnvelope(envelope)||envelope.msgType!=='text'||envelope.status!=='sent')return true;
+          const peer=envelope.senderUid;
+          const contact=contactsRef.current.find(c=>c.contactUid===peer);
+          if(!contact||isPendingContact(contact)||blockedUidSetRef.current.has(peer)||deletedPeerRef.current.has(peer))return true;
+          if(!contact.identityKeyPub&&!peerProfilesRef.current[peer]?.identityKeyPub)return false;
+          await handleIncomingP2PPacket(peer,{kind:'paksap:message:v1',envelope},true,true);
+          const row=await readLocalMessage<PaksapLocalMessage>(activeUid+':'+envelope.id,activeUid);
+          return !!row?.payload.verifiedSignature&&row.payload.envelope.signature===envelope.signature;
+        });
+      }).catch(()=>{/* Keep the encrypted staging record for the next foreground attempt. */});
+    };
+    const receive=(event:MessageEvent)=>{if(event.data?.type==='paksap:inbox')drain();};
+    const resume=()=>{if(document.visibilityState==='visible')drain();};
+    navigator.serviceWorker?.addEventListener('message',receive);
+    document.addEventListener('visibilitychange',resume);
+    window.addEventListener('paksap:inbox',drain);
+    window.addEventListener('pageshow',drain);
+    drain();
+    return ()=>{
+      alive=false;
+      navigator.serviceWorker?.removeEventListener('message',receive);
+      document.removeEventListener('visibilitychange',resume);
+      window.removeEventListener('paksap:inbox',drain);
+      window.removeEventListener('pageshow',drain);
+    };
+  },[activeUid,activeIdentity,isAppLocked,authReady,privateSettings,contacts,blockedList,statusConnectionEpoch]);
 
   const registerOwnedSocket = async (ws:WebSocket,user:OwnedUser) => {
     const challenge=ownedSocketChallengeRef.current;
@@ -1467,6 +1505,7 @@ export function usePaksapEngine() {
       if(reconnectTimer!==null){window.clearTimeout(reconnectTimer);reconnectTimer=null;}
       if(closedByUnmount||!navigator.onLine||wsRef.current?.readyState===WebSocket.OPEN||wsRef.current?.readyState===WebSocket.CONNECTING)return;
       const ws=new WebSocket(wsUrl);
+      let pushRoute="";
       lastSignalAt=Date.now();socketCreatedAt=lastSignalAt;socketOpenedAt=null;
       wsRef.current=ws;
 
@@ -1595,7 +1634,7 @@ export function usePaksapEngine() {
           }
           setStatusDiscovery(old=>({authors,nextOffset:Number.isSafeInteger(msg.nextOffset)?Number(msg.nextOffset):null,serial:old.serial+1}));return;
         }
-        if(type==='push:status'){backgroundPushStatus(msg.enabled===true);return;}
+        if(type==='push:status'){backgroundPushStatus(msg.enabled===true,msg.ticket);return;}
         if (type === 'auth:ready') {
           reconnectAttempt=0;if(signalingGraceTimer!==null){window.clearTimeout(signalingGraceTimer);signalingGraceTimer=null;}
           if(registeredWsRef.current!==ws||!reelConnectedAt.current)reelConnectedAt.current=Date.now();registeredWsRef.current = ws;setStatusConnectionEpoch(n=>n+1);
@@ -1604,7 +1643,13 @@ export function usePaksapEngine() {
           if(ended)ws.send(JSON.stringify({type:'call:resume',targetUid:ended.peerUid,callId:ended.callId,resumeKey:ended.key,end:true}));
           const resume=resumeCallRef.current;
           if(resume&&activeCallRef.current?.callId===resume.callId)ws.send(JSON.stringify({type:'call:resume',targetUid:resume.peerUid,callId:resume.callId,resumeKey:resume.key}));
-          if(typeof msg.uid==='string')configureBackgroundCalls(msg.uid,msg.pushPublicKey,message=>{if(wsRef.current===ws&&registeredWsRef.current===ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(message));});
+          const route=String(msg.uid)+'/'+String(msg.pushSession);
+          if(typeof msg.uid==='string'&&route!==pushRoute){
+            pushRoute=route;
+            configureBackgroundCalls(msg.uid,msg.pushPublicKey,message=>{
+              if(wsRef.current===ws&&registeredWsRef.current===ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(message));
+            },msg.androidReceiver===true);
+          }
           flushOutboxRef.current();
           const peer = activePeerUidRef.current;
           if (peer && peer !== ECHO_BOT_UID && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'presence:query', targetUid: peer }));
@@ -1612,6 +1657,7 @@ export function usePaksapEngine() {
         }
 
         if (type === 'session:revoked') {
+          void disableBackgroundCalls();
           cleanupCallMedia();
           setActiveCall(null);
           forgetOfflineLinked();setLinkedPcSession(null);
@@ -2882,7 +2928,7 @@ export function usePaksapEngine() {
             }
           }
           if(!pending.length)return;
-          const needsMessageWake=pending.some(row=>{const e=row.payload.envelope;return (e.msgType==='voice_note'||e.msgType==='text'&&evaluateMessageSafety(row.payload.plaintext)==='allow')&&Date.now()-e.createdAtMs>=3500;});
+          const needsMessageWake=pending.some(row=>{const e=row.payload.envelope;return e.msgType==='voice_note'&&Date.now()-e.createdAtMs>=3500;});
           const alertSocket=getSocket();
           if(alertSocket&&needsMessageWake&&valid()){
             const alertKey=key+':message-alert';
@@ -2925,15 +2971,21 @@ export function usePaksapEngine() {
               const claimed=await mutateLocalMessage<PaksapLocalMessage>(current.id,owner,p=>p.pendingDelivery===true&&p.envelope.signature===envelope.signature?{...p,deliveryAttempted:true}:undefined);
               if(!claimed.changed||!valid())continue;
             }
+            const retry=current.payload.deliveryAttempted===true;
             const preferRelay=relay&&!!socket&&(!direct||Boolean(outboxAttemptRef.current.get(messageKey)));
             outboxAttemptRef.current.set(messageKey,Date.now());
             if(preferRelay&&socket===getSocket()){
               // A relay send is only an attempt; the recipient's verified receipt retires the outbox.
-              socket.send(JSON.stringify({type:'chat:live-envelope',targetUid:peer,envelope}));
+              socket.send(JSON.stringify({type:'chat:live-envelope',targetUid:peer,envelope,retry}));
             }
             else{
-              try{await transport.sendWithBackpressure(peer, { kind: 'paksap:message:v1', envelope });}
-              catch(error){if(!relay||socket!==getSocket())throw error;socket.send(JSON.stringify({type:'chat:live-envelope',targetUid:peer,envelope}));}
+              try{
+                await transport.sendWithBackpressure(peer, { kind: 'paksap:message:v1', envelope });
+                // A second, sleeping device may share this ID with the live peer.
+                if(envelope.msgType==='text'&&relay&&socket&&socket===getSocket())
+                  socket.send(JSON.stringify({type:'chat:background-copy',targetUid:peer,envelope}));
+              }
+              catch(error){if(!relay||socket!==getSocket())throw error;socket.send(JSON.stringify({type:'chat:live-envelope',targetUid:peer,envelope,retry}));}
               if(valid()&&activePeerUidRef.current===peer)setMessages(previous=>previous.map(message=>
                 message.id===envelope.id&&message.status==='queued'?{...message,status:'sent'}:message));
             }

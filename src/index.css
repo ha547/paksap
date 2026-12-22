@@ -382,38 +382,11 @@ html[data-paksap-native-pip=true] [data-group-call-active=true] .paksap-group-re
 @media(prefers-reduced-motion:reduce){
   .paksap-call-overlay[data-video-stage=true]>header,.paksap-call-overlay[data-video-stage=true]>footer,.paksap-call-overlay[data-video-stage=true]>div:not(.paksap-call-main-stage){transition:none;}
 }.paksap-self-preview[data-fit=contain] .paksap-call-video{object-fit:contain;}
-
-/* Public homepage: a locally hosted photograph is the hero's background,
-   not a third-party request or an additional marketing card. Keep all
-   credential fields on a fully opaque, theme-aware surface. */
-.paksap-public-hero {
-  position:relative;isolation:isolate;overflow:hidden;border-radius:24px;
-  background:#102640;padding:clamp(16px,2.6vw,32px);align-items:stretch;
-}
-.paksap-public-hero-photo{position:absolute;inset:0;margin:0!important;z-index:-1;overflow:hidden;pointer-events:none;background:#183c63;}
-.paksap-public-hero-photo img{width:100%;height:100%;display:block;object-fit:cover;object-position:45% center;}
-.paksap-public-hero-photo::after{
-  content:"";position:absolute;inset:0;
-  background:linear-gradient(0deg,rgba(7,20,38,.97) 0%,rgba(7,20,38,.83) 24%,rgba(7,20,38,.18) 62%,transparent 100%),linear-gradient(90deg,rgba(7,20,38,.15),transparent 48%,rgba(7,20,38,.42));
-}
-.paksap-public-hero-copy{display:flex;flex-direction:column;justify-content:flex-end;align-self:stretch;padding:16px 4px 12px;min-height:350px;}
-.paksap-public-hero-copy h1,.paksap-public-hero-copy p,.paksap-public-hero-copy>div:not(.paksap-public-hero-photo){color:#fff!important;}
-.paksap-public-hero-copy :is(h1,p){text-shadow:0 1px 5px #071426c4;}
-.paksap-public-hero-copy h1{font-size:clamp(2rem,3.15vw,3.25rem);line-height:1.13;letter-spacing:-.035em;}
-.paksap-public-hero-copy>div:not(.paksap-public-hero-photo){color:#cce4ff!important;}
-.paksap-public-hero-actions{align-self:start;padding:18px;border-radius:20px;background:var(--ps-surface);color:var(--ps-text);border:1px solid var(--ps-line);box-shadow:0 10px 30px #06142626;}
-.paksap-public-hero-actions #paksap-account-form{max-width:none;border:0;background:transparent;padding:0;}
-.paksap-public-hero-actions #paksap-qr-login,.paksap-public-hero-actions #paksap-restore-file{max-width:none;}
-@media(max-width:1023px){
-  .paksap-public-hero{background:transparent;padding:0;border-radius:0;overflow:visible;isolation:auto;gap:16px;}
-  .paksap-public-hero-copy{position:relative;isolation:isolate;overflow:hidden;border-radius:22px;background:#102640;min-height:clamp(390px,65vw,480px);padding:clamp(160px,48vw,330px) 22px 22px;}
-  .paksap-public-hero-photo img{object-fit:contain;object-position:top center;}
-  .paksap-public-hero-photo::after{background:linear-gradient(0deg,rgba(7,20,38,.99),rgba(7,20,38,.96) 36%,rgba(7,20,38,.72) 52%,rgba(7,20,38,.10) 75%,transparent 100%);}
-  .paksap-public-hero-actions{padding:16px;}
-}
-.paksap-public-hero[data-compact=true]{background:transparent;padding:0;border-radius:0;overflow:visible;isolation:auto;gap:16px;}
-.paksap-public-hero[data-compact=true] .paksap-public-hero-copy{position:relative;isolation:isolate;overflow:hidden;background:#102640;border-radius:22px;padding:clamp(165px,27vw,260px) 22px 22px;min-height:410px;}
-@media(max-width:360px){.paksap-public-hero-copy,.paksap-public-hero[data-compact=true] .paksap-public-hero-copy{padding-inline:14px;}.paksap-public-hero-actions{padding:12px;}}
-
-.paksap-public-hero[data-compact=true] .paksap-public-hero-photo img{object-fit:contain;object-position:top center;}
-.paksap-public-hero[data-compact=true] .paksap-public-hero-photo::after{background:linear-gradient(0deg,#071426 0%,rgba(7,20,38,.96) 33%,rgba(7,20,38,.65) 55%,transparent 100%);}
+@font-face{font-family:'Plus Jakarta Sans';font-weight:200 800;font-display:swap;src:url('@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2') format('woff2')}
+@font-face{font-family:'DM Sans';font-weight:100 1000;font-display:swap;src:url('@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2') format('woff2')}
+.paksap-public-hero-photo{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:36px;background:#c7dce8}
+.paksap-public-hero-photo img{height:100%;width:100%;object-fit:cover;object-position:center 39%}
+.paksap-public-hero-actions{background:var(--ps-surface);border:1px solid var(--ps-line);border-radius:24px;padding:24px;box-shadow:0 16px 60px #102c510c}
+.paksap-public-hero-actions #paksap-account-form{border:none;background:transparent;padding:0}
+.paksap-public-hero-actions :is(#paksap-qr-login,#paksap-restore-file,#paksap-account-form){max-width:none}
+@media(max-width:1023px){.paksap-public-hero-actions{padding:16px}.paksap-public-hero-photo{border-radius:24px}}

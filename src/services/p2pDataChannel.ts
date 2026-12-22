@@ -214,6 +214,9 @@ export class P2PDataChannelTransport {
 
     if (!session || session.sessionId !== signal.sessionId) return;
     if (signal.type === 'rtc:answer') {
+      // Several devices for one ID can answer a single broadcast offer.
+      // A second answer must never tear down the already negotiated channel.
+      if(session.pc.signalingState!=='have-local-offer')return;
       try{await session.pc.setRemoteDescription({type:'answer',sdp:signal.sdp});}catch(error){if(this.peers.get(signal.fromUid)===session)this.closePeer(signal.fromUid,false);throw error;}
       if(this.peers.get(signal.fromUid)!==session||session.sessionId!==signal.sessionId)return;
       for (const candidate of session.pendingCandidates.splice(0)) {

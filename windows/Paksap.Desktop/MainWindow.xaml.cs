@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Forms = System.Windows.Forms;
 using System.IO;
 using System.Diagnostics;
 using System.Text.Json;
@@ -30,6 +31,40 @@ public partial class MainWindow : Window
     private Rect previousBounds;
     private WindowState previousState;
     private Window? reelsWindow;
+    private Forms.NotifyIcon? tray;
+    private bool keepConnected, quitting;
+    private void ReturnFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+    private void SetTray(bool enabled)
+    {
+        keepConnected = enabled;
+        if (!enabled)
+        {
+            if (!IsVisible) ReturnFromTray();
+            tray?.Dispose();
+            tray = null;
+            return;
+        }
+        if (tray != null) return;
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Open Paksap", null, (_, _) => ReturnFromTray());
+        menu.Items.Add("Quit Paksap", null, (_, _) => {
+            if (ongoingCall != null) { ReturnFromTray(); return; }
+            quitting = true;
+            Close();
+        });
+        tray = new Forms.NotifyIcon {
+            Text = "Paksap", ContextMenuStrip = menu,
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application,
+            Visible = true
+        };
+        tray.DoubleClick += (_, _) => ReturnFromTray();
+        tray.BalloonTipClicked += (_, _) => ReturnFromTray();
+    }
     public MainWindow()
     {
         InitializeComponent();
@@ -56,6 +91,7 @@ public partial class MainWindow : Window
             Browser.CoreWebView2.PermissionRequested += CoreWebView2_PermissionRequested;
             await Browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
                 "if(window.top===window && (location.origin==='"+OfficialOrigin+"' || location.origin==='"+LegacyStorageOrigin+"')) {" +
+                "window.PaksapTray={enable:enabled=>window.chrome.webview.postMessage({type:'paksap:tray',enabled}),alert:kind=>window.chrome.webview.postMessage({type:'paksap:notify',kind})};" +
                 "window.PaksapReels={open:()=>{window.chrome.webview.postMessage({type:'paksap:reels'});return true;},discover:(theme)=>{window.chrome.webview.postMessage({type:'paksap:reels-discover',theme:theme==='light'?'light':'dark'});return true;}};" +
                 "window.PaksapNavigation={uninstallApp:()=>window.chrome.webview.postMessage({type:'paksap:uninstall'}),openOfficialUpdate:()=>window.chrome.webview.postMessage({type:'paksap:official-update'}),switchOfficialOrigin:()=>window.chrome.webview.postMessage({type:'paksap:official-origin'}),canRecoverPreviousData:()=>location.origin==='"+OfficialOrigin+"'&&"+(hasLegacyStorage?"true":"false")+",recoverPreviousData:()=>window.chrome.webview.postMessage({type:'paksap:recover-origin'}),switchDomain:(legacy)=>window.chrome.webview.postMessage({type:legacy===true?'paksap:recover-origin':'paksap:official-origin'})};}");
             Browser.CoreWebView2.WebMessageReceived += (_, args) =>
@@ -76,6 +112,9 @@ public partial class MainWindow : Window
                             ongoingCall = id; ongoingVideo = message.TryGetProperty("video", out var video) && video.ValueKind == JsonValueKind.True;
                         } else if (ongoingCall == id) { ongoingCall = null; ongoingVideo = false; if (compactCall) RestoreCallWindow(); }
                     }
+                    else if (type == "paksap:tray") SetTray(message.GetProperty("enabled").GetBoolean());
+                    else if (type == "paksap:notify" && keepConnected && (!IsVisible || WindowState == WindowState.Minimized))
+                        tray?.ShowBalloonTip(5000, "Paksap", message.GetProperty("kind").GetString() == "call" ? "Incoming call" : "New encrypted message", Forms.ToolTipIcon.Info);
                     else if (type == "paksap:uninstall") OpenPortableRemoval();
                     else if (type == "paksap:official-update") OpenOfficialDownloads();
                     else if (type == "paksap:official-origin") SwitchOfficialOrigin();
@@ -230,6 +269,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(executable)) return;
         try {
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{executable}\"") { UseShellExecute = true });
+            quitting = true;
             Close();
         }
         catch { MessageBox.Show(this, "Close PAKSAP and remove its extracted application files using File Explorer."); }
@@ -325,6 +365,15 @@ public partial class MainWindow : Window
             else WindowState = WindowState.Minimized;
             return;
         }
+        if (!quitting && keepConnected && tray != null && !Dispatcher.HasShutdownStarted) {
+            e.Cancel = true;
+            reelsWindow?.Close();
+            WindowState = WindowState.Minimized;
+            Hide();
+            tray.ShowBalloonTip(3000, "Paksap is still connected", "Double-click the tray icon to open. Choose Quit Paksap to disconnect.", Forms.ToolTipIcon.Info);
+            return;
+        }
+        tray?.Dispose();
         SaveSettings(activeOrigin);
     }
 

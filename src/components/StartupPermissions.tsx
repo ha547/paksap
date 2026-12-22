@@ -10,7 +10,7 @@ import {
 
 /** Permission checks never activate a camera or microphone. The actual OS or
  * browser prompt is requested by the corresponding Allow button. */
-export function StartupPermissions(){
+export function StartupPermissions({manual=false}:{manual?:boolean}){
   const [permissions,setPermissions]=useState<StartupPermissionsState|null>(null);
   const [visible,setVisible]=useState(false);
   const [busy,setBusy]=useState<StartupPermissionKind|null>(null);
@@ -22,15 +22,17 @@ export function StartupPermissions(){
 
   useEffect(()=>{
     let mounted=true;
-    // Check on each new app document, even before sign-in. Do not repeatedly
-    // reopen the dialog in the same session after the user chooses Continue.
-    void readStartupPermissions().then(result=>{
+    // Public visitors can explore first. Installed clients and the signed-in
+    // workspace offer setup automatically, with a skip action above the list.
+    const show=()=>void readStartupPermissions().then(result=>{
       if(!mounted)return;
       setPermissions(result);
-      if(needsStartupPermissions(result))setVisible(true);
-    }).catch(()=>{ /* Settings retains the manual permission controls. */ });
-    return()=>{mounted=false;};
-  },[]);
+      if(manual||needsStartupPermissions(result))setVisible(true);
+    }).catch(()=>{});
+    if(!manual)show();
+    window.addEventListener('paksap:permissions',show);
+    return()=>{mounted=false;window.removeEventListener('paksap:permissions',show);};
+  },[manual]);
 
   useEffect(()=>{
     if(!visible)return;
@@ -90,7 +92,7 @@ export function StartupPermissions(){
   const rows=[
     {kind:'camera',label:'Camera',icon:Camera,description:'Video calls and device-link QR scanning.'},
     {kind:'microphone',label:'Microphone',icon:Mic,description:'Voice calls, video calls and voice notes.'},
-    {kind:'notifications',label:'Notifications',icon:Bell,description:'New encrypted messages and calls. No private message previews.'},
+    {kind:'notifications',label:'Notifications',icon:Bell,description:/PAKSAPAndroid/.test(navigator.userAgent)?'Keep receiving texts with an ongoing notification. Pause in Settings.':'Receive private alerts and supported encrypted texts while away. No message previews.'},
     {kind:'storage',label:'Storage',icon:HardDrive,description:permissions.storage==='Managed by device'
       ?'Storage is managed by this device. Choose photos and files when attaching them.'
       :'Keep encrypted chats and attachments in local browser storage.'},

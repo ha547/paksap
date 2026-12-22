@@ -216,7 +216,9 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
   if(process.env.PAKSAP_LEGACY_MIGRATION==='1'&&!process.env.PAKSAP_ACCOUNT_DB)throw Error('Legacy migration requires the original PAKSAP_ACCOUNT_DB path.');
   const accountStore = configuredAccountStore ?? (counterPath&&secret?new DeviceOnlyAccountStore(counterPath,secret,Date.now,process.env.PAKSAP_LEGACY_MIGRATION==='1'?process.env.PAKSAP_ACCOUNT_DB:undefined):undefined);
   const deviceOnly=accountStore instanceof DeviceOnlyAccountStore;
-  const callPush=deviceOnly?undefined:accountStore?.backgroundCallPush();
+  // Device-only accounts (including guests) use the ephemeral session DB.
+  const callPush=accountStore?.backgroundCallPush();
+  const pushSessions=new WeakMap<WebSocket,string>();
   // Explicit opt-in, restricted to the device-only architecture. All grants
   // live in the transient account database, never in the durable ID counter.
   const connectorOrigin=process.env.PAKSAP_CHATGPT_ORIGIN?.trim();
@@ -238,6 +240,8 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
   const ownOnly = !(process.env.NODE_ENV !== 'production' && pairingOptions.verifyFirebaseIdToken && process.env.PAKSAP_OWNED_ONLY !== '1');
   if (ownOnly && !deviceOnly && process.env.NODE_ENV === 'production') throw new Error('Production requires PAKSAP_COUNTER_DB and PAKSAP_ID_ISSUER_SECRET.');
   if (accountStore) app.use('/api/account', createOwnedAccountRouter(accountStore, (uid,recovered)=>{
+    if(recovered)callPush?.revokeLinked(uid);
+    else callPush?.sweep(true);
     const sockets=users.get(uid)?.sockets;
     if(!sockets)return;
     for(const sock of sockets){
@@ -268,6 +272,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
       }
     },
     onDeviceRevokedPush: (uid, deviceId) => {
+      callPush?.revokeLinked(uid,deviceId);
       const user = users.get(uid);
       if (!user) return;
       for (const sock of Array.from(user.sockets)) {
@@ -311,7 +316,8 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         qrPairing: deviceOnly||durablePairing,
         counterOnly:deviceOnly&&!(accountStore instanceof DeviceOnlyAccountStore&&accountStore.migrationAvailable),
         legacyMigration:accountStore instanceof DeviceOnlyAccountStore&&accountStore.migrationAvailable,
-        offlineBackgroundCalls:!deviceOnly,
+        offlineBackgroundCalls:Boolean(callPush),
+        backgroundEncryptedTexts:Boolean(callPush),
         durablePairing,
         ownedAccounts: Boolean(accountStore),
         chatgptConnector: Boolean(chatgptConnector),
@@ -372,7 +378,9 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: LIVE_MAX_FRAME_BYTES });
   const heartbeatSchedule = createStaggeredSchedule(20_000);
   const revalidationSchedule = createStaggeredSchedule(15_000);
+  const cleanRoutes=setInterval(()=>callPush?.sweep(),60000);cleanRoutes.unref();
   wss.once('close', () => {
+    clearInterval(cleanRoutes);
     heartbeatSchedule.close();
     revalidationSchedule.close();
   });
@@ -386,6 +394,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
     // Never accept a signed registration captured on a different WebSocket.
     const ownedNonce = accountStore ? crypto.randomBytes(32).toString('base64url') : '';
     if (ownedNonce) safeSend(ws,{type:'auth:challenge',nonce:ownedNonce});
+    let receiveOnly=false;
     let firebaseToken = '';
     let lastAuthCheck = Date.now();
     let messageCount = 0;
@@ -410,6 +419,19 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
 
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
       const type = typeof msg.type === 'string' ? msg.type : '';
+      if(receiveOnly){ws.close(1008,'Receive only');return;}
+      if(type==='push:listen'){
+        if(!deviceOnly||socketToUid.has(ws)||socketToRoom.has(ws)||socketToPairings.has(ws)){ws.close(1008);return;}
+        const unlink=callPush?.listen(msg.ticket,{
+          send:payload=>sendSerializedSignal(ws,payload,true),
+          close:()=>ws.close(4003,'Receiver disconnected'),
+        });
+        if(!unlink){ws.close(4003,'Open Paksap to reconnect');return;}
+        receiveOnly=true;
+        ws.once('close',unlink);
+        safeSend(ws,{type:'push:listening'});
+        return;
+      }
       if(deviceTransfers.handle(ws,msg))return;
 
       // Re-check persisted linked-PC authorization on every subsequent message,
@@ -469,6 +491,8 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
             ws.close(4001, 'Session invalid');
             return;
           }
+          pushSessions.delete(ws);
+          if(callPush&&deviceOnly)pushSessions.set(ws,callPush.linked(verifiedSession));
           uid = verifiedSession.uid;
           if (uid.startsWith('pk_') && accountStore) ownedProfile = accountStore.profiles.own(uid);
           deviceId = verifiedSession.deviceId;
@@ -495,7 +519,12 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
               }
             }
             firebaseToken = idToken;
-            if(verifiedUser.authType==='owned')socketToOwnedToken.set(ws,idToken);else socketToOwnedToken.delete(ws);
+            pushSessions.delete(ws);
+            if(verifiedUser.authType==='owned'){
+              socketToOwnedToken.set(ws,idToken);
+              const session=accountStore?.listSessions(idToken).find(s=>s.current);
+              if(session)pushSessions.set(ws,session.id);
+            }else socketToOwnedToken.delete(ws);
             lastAuthCheck = Date.now();
           } catch {
             safeSend(ws, { type: 'auth:error', reason: 'A valid primary account sign-in is required.' });
@@ -581,7 +610,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         if (deviceId) socketToDeviceId.set(ws, deviceId);
         else socketToDeviceId.delete(ws);
 
-        safeSend(ws, { type: 'auth:ready', uid, deviceId, ...(socketToOwnedToken.has(ws)&&callPush?{pushPublicKey:callPush.publicKey}:{}) });
+        safeSend(ws, { type: 'auth:ready', uid, deviceId, ...(pushSessions.has(ws)&&callPush?{pushPublicKey:callPush.publicKey,pushSession:pushSessions.get(ws),androidReceiver:deviceOnly}:{}) });
         callPush?.sync(uid,record.contacts,record.blocked);
         directCalls.attach(ws,uid,caller=>record.contacts.has(caller)&&!isBlockedEitherWay(uid,caller));
         groupCalls.attach(ws,uid);
@@ -761,13 +790,16 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         return;
       }
 
-      if(type==='push:subscribe'||type==='push:unsubscribe'||type==='push:preferences'){
-        const token=socketToOwnedToken.get(ws);
-        const session=token&&accountStore?.listSessions(token).find(s=>s.current);
-        if(!session||!callPush){safeSend(ws,{type:'push:status',enabled:false});return;}
-        if(type==='push:unsubscribe'){callPush.unregister(senderUid,session.id);safeSend(ws,{type:'push:status',enabled:false});return;}
-        if(type==='push:preferences'){callPush.preferences(senderUid,session.id,msg.muted);return;}
-        const enabled=callPush.subscribe(senderUid,session.id,msg.subscription,sender.contacts,sender.blocked,msg.muted);
+      if(type==='push:subscribe'||type==='push:android'||type==='push:unsubscribe'||type==='push:preferences'){
+        const id=pushSessions.get(ws);
+        if(!id||!callPush){safeSend(ws,{type:'push:status',enabled:false});return;}
+        if(type==='push:unsubscribe'){callPush.unregister(senderUid,id);safeSend(ws,{type:'push:status',enabled:false});return;}
+        if(type==='push:preferences'){callPush.preferences(senderUid,id,msg.muted);return;}
+        if(type==='push:android'&&deviceOnly){
+          const ticket=callPush.registerAndroid(senderUid,id,sender.contacts,sender.blocked,msg.muted);
+          safeSend(ws,{type:'push:status',enabled:!!ticket,ticket});return;
+        }
+        const enabled=callPush.subscribe(senderUid,id,msg.subscription,sender.contacts,sender.blocked,msg.muted);
         safeSend(ws,{type:'push:status',enabled});return;
       }
 
@@ -864,7 +896,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
 
       // Online-only encrypted text, voice and attachment relay. No mailbox, database writes or
       // plaintext accepted. Sender keeps its local outbox until a peer receipt.
-      if(type==='chat:live-envelope'){
+      if(type==='chat:live-envelope'||type==='chat:background-copy'){
         const e=msg.envelope as Record<string,unknown>|undefined;
         if(deviceOnly&&e?.msgType!=='status_update'&&e?.msgType!=='social_update'&&(!e||!canRelayDeviceMessage(e)))return;
         if(!e||typeof e!=='object'||e.senderUid!==senderUid||e.recipientUid!==targetUid||
@@ -876,6 +908,17 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         if((e.msgType==='social_update'||e.msgType==='status_update') && (Number(e.expiresAtMs)-Number(e.createdAtMs)!==120000||Number(e.createdAtMs)>Date.now()+30000||e.retention!==undefined))return;
         if(e.msgType==='status_update'&&(!socketToOwnedToken.has(ws)||!accountStore?.profiles.own(targetUid)))return;
         const envelope=Object.fromEntries(['id','senderUid','recipientUid','msgType','status','ciphertext','iv','ephemeralPub','signature','ratchetCounter','createdAtMs','expiresAtMs','retention'].map(k=>[k,e[k]]));
+        if(callPush&&e.msgType==='text'){
+          // Exclude each live device individually. A stale open socket must
+          // not suppress fallback forever if the sender is still retrying.
+          const active=new Set<string>();
+          if(!msg.retry)for(const socket of users.get(targetUid)?.sockets||[]){
+            const sid=pushSessions.get(socket);
+            if(sid&&socket.readyState===WebSocket.OPEN&&socket.bufferedAmount<LIVE_SOCKET_BUFFER_BYTES)active.add(sid);
+          }
+          callPush.deliverText(senderUid,targetUid,envelope,active);
+        }
+        if(type==='chat:background-copy')return;
         if(sendToUser(targetUid,{type:'chat:live-envelope',fromUid:senderUid,envelope})){
           safeSend(ws,{type:'chat:live-forwarded',targetUid,messageId:e.id});
         }

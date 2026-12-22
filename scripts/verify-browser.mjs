@@ -82,7 +82,7 @@ try {
   }
   async function dismissStartupPermissionSetup(){
     const needed=await evaluate(`(async()=>{const service=await import('/src/services/devicePermissions.ts');return service.needsStartupPermissions(await service.readStartupPermissions());})()`);
-    if(!needed)return;
+    if(!needed||await evaluate("!!document.getElementById('ps-permissions')"))return;
     await waitUntil(()=>evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"),'Startup permission check');
     await evaluate("document.querySelector('.paksap-permission-continue').click()");
     await waitUntil(()=>evaluate("!document.querySelector('.paksap-startup-permissions')"),'Permission setup dismissed');
@@ -184,7 +184,10 @@ try {
     navigator.storage.persist=async()=>{checks.storage++;stored=true;return true};
   })()`});
   await send('Page.navigate',{url:origin+'/'});
-  await waitUntil(()=>evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"),'Startup permission dialog before sign-in');
+  await waitUntil(()=>evaluate("!!document.getElementById('ps-permissions')"),'Public device setup action');
+  if(await evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"))throw Error('Public landing was covered by permission setup');
+  await evaluate("document.getElementById('ps-permissions').click()");
+  await waitUntil(()=>evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"),'Explicit permission dialog before sign-in');
   const startupLayout=await evaluate(`(()=>{const dialog=document.querySelector('.paksap-startup-permissions'),r=dialog.getBoundingClientRect(),probe=window.startupPermissionProbe;if(!(dialog.querySelector('.paksap-permission-continue').compareDocumentPosition(dialog.querySelector('.paksap-permission-list'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Optional permission skip should come before requests');return {fits:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&dialog.scrollWidth<=dialog.clientWidth+1,requested:probe.media.length+probe.storage+probe.notifications,actions:dialog.querySelectorAll('button[aria-label^="Allow "]').length}})()`);
   if(!startupLayout.fits||startupLayout.requested!==0||startupLayout.actions!==4)throw Error('Startup permission setup regression: '+JSON.stringify(startupLayout));
   for(const kind of ['camera','microphone','notifications','storage']){
