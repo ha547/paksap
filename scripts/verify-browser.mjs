@@ -265,6 +265,12 @@ try {
   await reload();
   await requireWorkspace('Newly registered account survives reload');
   await dismissStartupPermissionSetup();
+  await send('Page.navigate',{url:origin+'/welcome'});
+  await waitUntil(()=>evaluate("location.pathname==='/welcome' && !!document.querySelector('.site-city')"),'Public page opens during an active session');
+  if(await evaluate("!!document.querySelector('.paksap-workspace, .paksap-startup-permissions, #paksap-account-form')"))throw Error('Public page unexpectedly opened an account');
+  await evaluate("document.querySelector('.site-open').click()");
+  await requireWorkspace('Website returns to existing session');
+  await dismissStartupPermissionSetup();
   await qaLogout();
   await setAccountFields({username:'ui_release_fixture',password:'Wrong fixture passphrase 2026'});
   await submitAccount();

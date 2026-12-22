@@ -212,7 +212,7 @@ function DevicePreview(){
   </div>;
 }
 
-export function PublicResources(){
+export function PublicResources({showRecovery=true}:{showRecovery?:boolean}){
   return <div className="site-resources">
     <section className="site-apps" id="apps">
       <div className="site-copy">
@@ -233,19 +233,36 @@ export function PublicResources(){
     </section>
     <section id="help" className="site-help">
       <div className="site-copy"><h2>Help Center</h2><p>Need a hand with an account or installation?</p></div>
-      <div><HelpSupport/><DomainRecovery/></div>
+      <div><HelpSupport/>{showRecovery&&<DomainRecovery/>}</div>
     </section>
   </div>;
 }
 
-export function PublicFooter({onLogin,onRestore}:LoginProps & {onRestore:()=>void}){
+export function PublicFooter({onLogin,onRestore}:LoginProps & {onRestore?:()=>void}){
   return <footer className="site-footer">
     <div>
       <div><Brand/><Install/></div>
       <nav aria-label="Explore"><h3>Explore</h3>{sections.slice(0,3).map(([id,label])=><a key={id} href={'#'+id}>{label}</a>)}<a href="#business">For Business</a></nav>
       <nav aria-label="Use Paksap"><h3>Use Paksap</h3><button onClick={onLogin}>Log in</button><a href="#apps">Apps</a><a href="#calls">Calls</a><a href="#groups">Groups</a></nav>
-      <nav aria-label="Support"><h3>Support</h3><a href="#help">Help Center</a><a href="/downloads.html">Installation help</a><button id="paksap-restore-backup" onClick={onRestore}>Restore backup</button><a href="mailto:infopaksap@gmail.com">Contact us</a></nav>
+      <nav aria-label="Support"><h3>Support</h3><a href="#help">Help Center</a><a href="/downloads.html">Installation help</a>{onRestore&&<button id="paksap-restore-backup" onClick={onRestore}>Restore backup</button>}<a href="mailto:infopaksap@gmail.com">Contact us</a></nav>
     </div>
     <div className="site-colophon"><span>© {new Date().getFullYear()} Paksap</span><a href="#top">Back to top ↑</a></div>
   </footer>;
+}
+
+// A shareable view that never opens a chat workspace or checks for an account.
+export function Welcome(){
+  const onLogin=()=>location.assign('/#login');
+  useEffect(()=>{
+    const id=location.hash.slice(1);
+    if(!id)return;
+    const target=document.getElementById(id);
+    if(target instanceof HTMLDetailsElement)target.open=true;
+    target?.scrollIntoView();
+  },[]);
+  return <div className="site-home" id="top">
+    <PublicHeader onLogin={onLogin}/>
+    <main><PublicStories onLogin={onLogin}/><PublicResources showRecovery={false}/></main>
+    <PublicFooter onLogin={onLogin}/>
+  </div>;
 }
