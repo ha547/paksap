@@ -1,3 +1,4 @@
+import {useBeginSetup} from './components/StartupPermissions';
 import {publicOrigin,samePaksapOrigin} from './services/publicOrigin';
 import {setAppUpdateGuard,holdAppUpdate} from './services/appUpdates';
 import {PublicReelsLink} from './components/YouTubeReels';
@@ -139,6 +140,10 @@ function parseVoiceMessagePayload(plaintext: string): { mimeType: string; data: 
 
 function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independentState}:{onOpenIndependent:(contact?:DiscoveryContact)=>void;onIndependentAvailability:(state:DiscoveryAvailability)=>void;independentState:DiscoveryState}) {
   const engine = usePaksapEngine();
+  const beginSetup = useBeginSetup();
+  useEffect(()=>{
+    if(engine.activeUid||engine.recoveryOwnerId)beginSetup();
+  },[beginSetup,engine.activeUid,engine.recoveryOwnerId]);
   const voice=useVoicePlayback(engine.activeUid||'',engine.activePeerUid||'',engine.isAppLocked,engine.messages);
   const online=useConnectivity();
   const offlineNotice=!online?<div role="status" className="ps-offline-notice"><span aria-hidden="true"/> Offline · saved data is available. New deliveries wait for internet.</div>:null;

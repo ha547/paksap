@@ -178,6 +178,13 @@ try {
     navigator.storage.persist=async()=>{checks.storage++;stored=true;return true};
   })()`});
   await send('Page.navigate',{url:origin+'/'});
+  await waitUntil(()=>evaluate("document.querySelector('.site-login') && document.querySelector('.site-city-art img')?.naturalWidth===1881"),'Homepage city photograph and login');
+  if(await evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"))throw Error('Setup obscures the public site');
+  await evaluate("document.querySelector('.site-menu').click()");
+  if(!await evaluate("document.querySelector('#site-nav').getBoundingClientRect().width>0 && [...document.querySelectorAll('#site-nav a')].every(a=>document.getElementById(a.hash.slice(1)))"))throw Error('Mobile navigation or section link failed');
+  await evaluate("document.querySelector('#site-nav a').click();document.querySelectorAll('.site-reactions button')[1].click()");
+  if(!await evaluate("document.querySelector('.site-message span').textContent==='😂' && document.querySelector('.site-menu').getAttribute('aria-expanded')==='false'"))throw Error('Mobile menu or reaction preview failed');
+  await evaluate("document.querySelector('.site-login').click()");
   await waitUntil(()=>evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"),'Startup permission dialog before sign-in');
   const startupLayout=await evaluate(`(()=>{const dialog=document.querySelector('.paksap-startup-permissions'),r=dialog.getBoundingClientRect(),probe=window.startupPermissionProbe;if(!(dialog.querySelector('.paksap-permission-continue').compareDocumentPosition(dialog.querySelector('.paksap-permission-list'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Optional permission skip should come before requests');return {fits:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&dialog.scrollWidth<=dialog.clientWidth+1,requested:probe.media.length+probe.storage+probe.notifications,actions:dialog.querySelectorAll('button[aria-label^="Allow "]').length}})()`);
   if(!startupLayout.fits||startupLayout.requested!==0||startupLayout.actions!==4)throw Error('Startup permission setup regression: '+JSON.stringify(startupLayout));
@@ -226,6 +233,7 @@ try {
   })()`});
   await reload();
   await waitUntil(()=>evaluate(`!!document.querySelector('#paksap-account-form')&&!document.querySelector('#paksap-account-form button[type=submit]')?.disabled`),'Local sign-in form available without account-server startup');
+  await evaluate("document.querySelector('.site-login').click()");
   await dismissStartupPermissionSetup();
   await waitUntil(()=>evaluate(`(()=>{const b=Array.from(document.querySelectorAll('#paksap-account-form button')).find(b=>b.textContent.trim()==='Create account');if(!b||b.disabled)return false;b.click();return true;})()`),'Create account action');
   await waitUntil(()=>evaluate(`!!document.getElementById('account-confirmPassword')`),'QA registration form');

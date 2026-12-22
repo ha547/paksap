@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Camera,Mic,HardDrive,CheckCircle2,Settings2,Bell} from './PaksapIcons';
+import {isInstalledApp} from '../services/appUpdates';
 import {requestDeviceNotifications} from '../services/deviceNotifications';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {
@@ -7,6 +8,16 @@ import {
   requestStoragePersistence,nativePermissionSettingsAvailable,openNativePermissionSettings,
   type StartupPermissionKind,type StartupPermissionsState,
 } from '../services/devicePermissions';
+
+// Public visitors can read the site before choosing to open their account.
+// Keep setup mounted after its first activation, including across logouts.
+const BeginSetup=React.createContext<()=>void>(()=>{});
+export function useBeginSetup(){return React.useContext(BeginSetup);}
+export function PermissionBoundary({children}:{children:React.ReactNode}){
+  const [started,setStarted]=useState(()=>isInstalledApp()||/PAKSAPiOS\//.test(navigator.userAgent));
+  const begin=React.useCallback(()=>setStarted(true),[]);
+  return <BeginSetup.Provider value={begin}>{children}{started&&<StartupPermissions/>}</BeginSetup.Provider>;
+}
 
 /** Permission checks never activate a camera or microphone. The actual OS or
  * browser prompt is requested by the corresponding Allow button. */
@@ -22,7 +33,7 @@ export function StartupPermissions(){
 
   useEffect(()=>{
     let mounted=true;
-    // Check on each new app document, even before sign-in. Do not repeatedly
+    // Check once when entering the app. Do not repeatedly
     // reopen the dialog in the same session after the user chooses Continue.
     void readStartupPermissions().then(result=>{
       if(!mounted)return;

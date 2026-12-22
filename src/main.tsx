@@ -1,6 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
-import {StartupPermissions} from './components/StartupPermissions';
+import {PermissionBoundary} from './components/StartupPermissions';
 import './index.css';
 import './theme.css';
 import {installAutomaticWebUpdates,installNativeReleaseChecks,updateSafe} from './services/appUpdates';
@@ -12,7 +12,7 @@ window.addEventListener('vite:preloadError',event=>{
   try{const last=Number(sessionStorage.getItem('paksap-chunk-reload')||0);if(Date.now()-last>120000){sessionStorage.setItem('paksap-chunk-reload',String(Date.now()));event.preventDefault();location.reload();}}catch{/* ErrorBoundary retains its manual reload control. */}
 });
 
-createRoot(document.getElementById('root')!).render(<><App /><StartupPermissions /></>);
+createRoot(document.getElementById('root')!).render(<PermissionBoundary><App /></PermissionBoundary>);
 
 if(import.meta.env.PROD)installNativeReleaseChecks();
 
