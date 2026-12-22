@@ -54,7 +54,9 @@ try {
  for(const browser of [a,b,c]){
    await browser.send('Network.enable');await browser.send('Page.navigate',{url:origin+'/'});
    await until(()=>browser.eval('!!document.querySelector(".paksap-workspace-header")'),'signed-in workspace');
-   if(await browser.eval('!!document.querySelector(".paksap-startup-permissions[open]")'))await click(browser,'.paksap-permission-continue');
+   // Permission checks finish asynchronously after the workspace first renders.
+   const needsSetup=await browser.eval(`(async()=>{const d=await import('/src/services/devicePermissions.ts');return d.needsStartupPermissions(await d.readStartupPermissions());})()`);
+   if(needsSetup)await until(()=>click(browser,'.paksap-startup-permissions[open] .paksap-permission-continue'),'dismiss first-use permissions');
    await until(()=>browser.eval('!document.querySelector(".paksap-startup-permissions")'),'permissions dismissed');
    await click(browser,'[data-nav=updates]');
  }

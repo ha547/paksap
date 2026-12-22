@@ -51,7 +51,9 @@ try {
  await Promise.all([seed(a,bp),seed(b,ap)]);
  for(const browser of [a,b]){
    await browser.send('Page.navigate',{url:origin+'/'});await until(()=>browser.eval('!!document.querySelector(".paksap-workspace-header")'),'signed-in workspace');
-   const needs=await browser.eval('!!document.querySelector(".paksap-startup-permissions[open]")');if(needs)await click(browser,'.paksap-permission-continue');
+   // Permission checks finish asynchronously after the workspace first renders.
+   const needsSetup=await browser.eval(`(async()=>{const d=await import('/src/services/devicePermissions.ts');return d.needsStartupPermissions(await d.readStartupPermissions());})()`);
+   if(needsSetup)await until(()=>click(browser,'.paksap-startup-permissions[open] .paksap-permission-continue'),'dismiss first-use permissions');
    await until(()=>browser.eval('!document.querySelector(".paksap-startup-permissions")'),'permissions dismissed');
    await until(()=>browser.eval(`(async()=>{let a=await import('/src/services/ownedAccountClient.ts'),u=await a.restoreOwnedUser();return await a.getOwnedDeviceAvailability(u)===true;})()`),'authenticated device online');
  }
@@ -95,6 +97,9 @@ try {
  check(await b.eval(`(async()=>{const a=await import('/src/services/ownedAccountClient.ts'),h=await import('/src/services/localEncryptedHistory.ts'),f=await import('/src/services/paksapFileTransfer.ts'),s=await import('/src/services/statusFiles.ts'),u=await a.restoreOwnedUser(),id='owned-vault:social:'+u.uid,rows=await h.readLocalMessages(id,u.uid),[peer,status]=Object.entries(rows[0].payload.statuses).find(([p,v])=>v.attachment?.name==='test-movie.mp4'),m=s.statusLocalManifest(status.attachment,u.uid,peer);let total=0,valid=true;for await(const bytes of f.decryptedFileChunks(m)){for(let i=0;i<bytes.length;i++){const absolute=total+i;if(bytes[i]!== (absolute===0?31:absolute===21*1024*1024-1?99:47))valid=false;}total+=bytes.length;}return total===21*1024*1024&&valid;})()`),'21 MiB recipient bytes match original');
  await reload(b,true);await until(()=>b.eval('!!document.querySelector(".paksap-workspace-header")'),'recipient reload after large file');await click(b,'[data-nav=updates]');await until(()=>has(b,'Original file saved privately in Paksap'),'Status attachment stays cached after reload');console.log('Large attachment persisted offline: PASS');
  }
+ // Chromium timestamps a synthetic position when it is set. A lengthy
+ // interrupted transfer can outlast the production 90-second freshness limit.
+ await a.send('Emulation.setGeolocationOverride',{latitude:33.565,longitude:73.01,accuracy:12});
  await click(a,'[data-nav=settings]');await until(()=>a.eval('!!document.querySelector("[aria-label=\\"Live location privacy\\"] [role=switch]")'),'location settings');
  await textClick(a,'Enable device location');
  await until(()=>has(a,'Device location is ready'),'explicit device location check');
@@ -166,6 +171,7 @@ try {
  await click(a,'button[aria-label="Attach file"]');await click(a,'[aria-label="Request mutual location"]');await until(()=>has(b,'Accept & share'),'mutual request');
  check(await b.eval('!!document.querySelector(".paksap-message-canvas [aria-label=\\"Incoming location request\\"]")&&!document.querySelector(".ps-chat-location-panel")'),'Mutual request is inside the chat canvas, not a separate panel');
  check(!(await has(b,"Alpha Fixture's live chat location")),'No live position before consent');
+ await b.send('Emulation.setGeolocationOverride',{latitude:33.577,longitude:73.025,accuracy:12});
  await textClick(b,'Accept & share');await until(()=>has(a,"Beta Fixture's live chat location"),'requester receives peer fix');
  await until(()=>has(b,"Alpha Fixture's live chat location"),'recipient receives peer fix');
  check(await a.eval('!!document.querySelector(".ps-relative-map")'),'Mutual share retains relative distance');
