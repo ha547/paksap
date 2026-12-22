@@ -633,7 +633,31 @@ try {
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=local]').hidden`),'Tap again hides self preview');
   await evaluate(`window.dispatchEvent(new Event('paksap:navigate-back'))`);
-  await waitUntil(()=>evaluate(`document.querySelector('.paksap-call-mini-video video')?.videoWidth>0`),'Back preserves ongoing video call');
+  await waitUntil(()=>evaluate(`!!document.querySelector('dialog.ps-call-exit[open] .ps-keep-call')`),'Back offers an explicit choice before leaving a call');
+  await evaluate(`document.querySelector('.ps-call-exit button:last-child').click()`);
+  await waitUntil(()=>evaluate(`!document.querySelector('.ps-call-exit') && document.querySelector('[data-video-tile=remote] video')?.videoWidth>0`),'Cancel keeps live video in place');
+  await evaluate(`(()=>{
+    window.fixturePiPDescriptor=Object.getOwnPropertyDescriptor(document,'pictureInPictureEnabled');
+    Object.defineProperty(document,'pictureInPictureEnabled',{configurable:true,value:false});
+    window.dispatchEvent(new Event('paksap:navigate-back'));
+  })()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('.ps-keep-call')`),'Repeat Back offers the same choice');
+  await evaluate(`document.querySelector('.ps-keep-call').click()`);
+  await waitUntil(()=>evaluate(`document.querySelector('.paksap-call-mini-video video')?.videoWidth>0`),'Denied system PiP preserves ongoing video in-app');
+  await evaluate(`(()=>{
+    if(window.fixturePiPDescriptor)Object.defineProperty(document,'pictureInPictureEnabled',window.fixturePiPDescriptor);
+    else delete document.pictureInPictureEnabled;
+    const mini=document.querySelector('.paksap-call-mini'), preview=mini.querySelector('.paksap-call-mini-video');
+    for(const node of [mini,preview]) if(getComputedStyle(node).backgroundColor!=='rgba(0, 0, 0, 0)')throw Error('Opaque call preview');
+    if(!mini.querySelector('[aria-label="Picture in picture"]')||mini.querySelectorAll('.ps-mini-actions button').length!==5)throw Error('Missing mini call controls');
+    const video=preview.querySelector('video'),rect=video.getBoundingClientRect();
+    if(Math.abs(rect.width*video.videoHeight/video.videoWidth-rect.height)>2)throw Error('Unexpected letterboxing');
+    if(window.dispatchEvent(new Event('beforeunload',{cancelable:true})))throw Error('Missing active call unload warning');
+    mini.querySelector('.ps-call-close').click();
+  })()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('.ps-call-exit[open]')`),'Mini close asks before ending');
+  await evaluate(`window.dispatchEvent(new Event('paksap:navigate-back'))`);
+  await waitUntil(()=>evaluate(`!document.querySelector('.ps-call-exit')`),'Back dismisses warning safely');
   const dragStart=await evaluate(`(()=>{const r=document.querySelector('.paksap-call-mini-video').getBoundingClientRect(),p=document.querySelector('.paksap-call-mini').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2,left:p.left,top:p.top}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:dragStart.x,y:dragStart.y});
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:dragStart.x-52,y:dragStart.y+40});
@@ -645,8 +669,10 @@ try {
   await evaluate(`document.querySelector('[aria-label="Return to full video call"]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=remote] .paksap-call-video')?.videoWidth>0`),'Tap restores same video call');
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
-  await evaluate(`document.querySelector('[aria-label="End call"]').click()`);
-  await waitUntil(()=>evaluate(`!document.querySelector('.paksap-call-overlay')&&!document.querySelector('.paksap-call-mini')`),'Call ended');
+  await evaluate(`document.querySelector('.paksap-call-overlay .ps-call-close').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('dialog[open] .ps-end-call')`),'Full call close also asks for confirmation');
+  await evaluate(`document.querySelector('.ps-end-call').click()`);
+  await waitUntil(()=>evaluate(`!document.querySelector('.paksap-call-overlay')&&!document.querySelector('.paksap-call-mini')&&!document.querySelector('.ps-call-exit')&&window.dispatchEvent(new Event('beforeunload',{cancelable:true}))`),'Call ended and close guard removed');
   console.log('Connected call: explicit unsupported sharing feedback, synthetic screen track actually sent, camera restored, live floating video and chat composer: PASS');
 
   await evaluate(`document.querySelector('[aria-label="Back to chats"]').click()`);

@@ -1,4 +1,5 @@
-import {requestAutomaticVideo,registerAutomaticVideo,backgroundNativeCall} from '../services/ongoingCall';
+import {useCallWindow} from './CallWindow';
+import {registerAutomaticVideo} from '../services/ongoingCall';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
 import {MonogramAvatar} from './MonogramAvatar';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
@@ -83,7 +84,25 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     const x=viewport?.offsetLeft||0,y=viewport?.offsetTop||0,w=viewport?.width||window.innerWidth,h=viewport?.height||window.innerHeight;
     return {left:Math.max(x+4,Math.min(x+w-(miniRef.current?.offsetWidth||144)-4,left)),top:Math.max(y+8,Math.min(y+h-(miniRef.current?.offsetHeight||160)-8,top))};
   };
-  useEffect(()=>{const resize=()=>setMiniPosition(pos=>pos?clampMini(pos.left,pos.top):null);const viewport=window.visualViewport;window.addEventListener('resize',resize);viewport?.addEventListener('resize',resize);viewport?.addEventListener('scroll',resize);return()=>{window.removeEventListener('resize',resize);viewport?.removeEventListener('resize',resize);viewport?.removeEventListener('scroll',resize);};},[]);
+
+
+  // The keyboard, remote orientation and transient notices all change the
+  // preview's usable space, even if the user has never dragged it.
+  useEffect(()=>{
+    const node=miniRef.current;
+    if(!minimized||!node)return;
+    const fit=()=>{
+      if(document.documentElement.dataset.paksapNativePip==='true')return;
+      const rect=node.getBoundingClientRect();
+      const next=clampMini(rect.left,rect.top);
+      if(Math.abs(next.left-rect.left)>.5||Math.abs(next.top-rect.top)>.5)setMiniPosition(next);
+    };
+    const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(fit):null;
+    observer?.observe(node); fit(); window.addEventListener('resize',fit);
+    const viewport=window.visualViewport;
+    viewport?.addEventListener('resize',fit);viewport?.addEventListener('scroll',fit);
+    return()=>{observer?.disconnect();window.removeEventListener('resize',fit);viewport?.removeEventListener('resize',fit);viewport?.removeEventListener('scroll',fit);};
+  },[minimized]);
 
   const [audioLevels, setAudioLevels] = useState<number[]>([12, 16, 22, 14, 24, 18, 12]);
   const [showSasInfo, setShowSasInfo] = useState(false);
@@ -91,15 +110,19 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const [showNetworkDetails, setShowNetworkDetails] = useState(false);
   const [screenShareNotice,setScreenShareNotice]=useState('');
-  const [floatingNotice,setFloatingNotice]=useState('');
+  const videoStage=Boolean(call?.mediaType==='video'||call?.isScreenSharing||remoteStream?.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted));
+  const callWindow=useCallWindow({
+    id:call&&call.status!=='idle'&&call.status!=='ringing'?call.callId:'',
+    video:videoStage, getVideo:()=>remoteVideoRef.current,
+    minimize:()=>{setShowSelf(false);setMinimized(true);},
+    end:onHangup,
+  });
   useAppBackLayer(Boolean(call&&!minimized),50,()=>{
     if(showSasInfo){setShowSasInfo(false);return true;}
     if(showNetworkDetails){setShowNetworkDetails(false);return true;}
     // Do not turn the system Back action into a decline/hangup.
     if(call?.status==='ringing'&&call.direction==='incoming')return true;
-    setShowSelf(false);
-    if((call?.mediaType==='video'||remoteStream?.getVideoTracks().length)&&backgroundNativeCall())return true;
-    setMinimized(true);return true;
+    callWindow.ask();return true;
   });
   useEffect(()=>{const onPip=()=>{if(document.documentElement.dataset.paksapNativePip==='true')setShowSelf(false);};window.addEventListener('paksap:pip-change',onPip);return()=>window.removeEventListener('paksap:pip-change',onPip);},[]);
   const screenCaptureAvailable=screenCaptureKind()!=='unavailable';
@@ -113,7 +136,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     return()=>{remoteStream.removeEventListener('addtrack',sync);remoteStream.removeEventListener('removetrack',sync);for(const track of tracks){track.removeEventListener('mute',update);track.removeEventListener('unmute',update);track.removeEventListener('ended',update);}};
   },[remoteStream]);
   useEffect(()=>{
-    setShowSelf(false);selfPreview.reset();setMinimized(false);setMiniPosition(null);setFloatingNotice('');
+    setShowSelf(false);selfPreview.reset();setMinimized(false);setMiniPosition(null);
     setShowSasInfo(false);setShowNetworkDetails(false);setScreenShareNotice('');
   },[call?.callId]);
   const connectionQuality=callStats.quality;
@@ -194,15 +217,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     if(!call)return;
     const end=()=>onHangup();
     const chat=()=>{setMinimized(true);setShowSelf(false);onOpenChat?.();};
-    const background=()=>{
-      if(backgroundNativeCall())return;
-      setShowSelf(false);
-      void requestAutomaticVideo(remoteVideoRef.current).then(mode=>{
-        if(mode==='in-app'){setMinimized(true);setFloatingNotice('Keep Paksap open to continue your call.');}
-      });
-    };
-    window.addEventListener('paksap:call-end',end);window.addEventListener('paksap:call-chat',chat);window.addEventListener('paksap:call-background',background);
-    return()=>{window.removeEventListener('paksap:call-end',end);window.removeEventListener('paksap:call-chat',chat);window.removeEventListener('paksap:call-background',background);};
+    window.addEventListener('paksap:call-end',end);window.addEventListener('paksap:call-chat',chat);
+    return()=>{window.removeEventListener('paksap:call-end',end);window.removeEventListener('paksap:call-chat',chat);};
   },[call?.callId,onHangup,onOpenChat]);
   // Browser/PWA hosts may offer automatic system PiP; native hosts handle
   // their own lifecycle. No visibility event ever ends the call.
@@ -221,13 +237,13 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
   const isVideo = call.mediaType === 'video';
   const hasRemoteVideoTrack = Boolean(remoteStream?.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted));
-  const videoStage=isVideo||hasRemoteVideoTrack||call.isScreenSharing;
+
 
   // Minimized floating compact call bar
   if (minimized) {
     return (
-      <><audio ref={remoteAudioRef} autoPlay playsInline className="hidden" /><div ref={miniRef} style={miniPosition?{left:miniPosition.left,top:miniPosition.top,right:'auto'}:undefined} className="paksap-call-mini fixed right-2 z-50 bg-[#111B21] border border-[#2A3942] rounded-xl shadow-2xl overflow-hidden" aria-label="Ongoing call preview">
-        <button type="button" aria-label={videoStage?'Return to full video call':'Return to full voice call'} title="Tap to expand; drag to move" className={videoStage?'paksap-call-mini-video relative block w-full bg-[#0B141A] touch-none cursor-grab':'w-full min-h-9 flex items-center justify-center gap-2 touch-none cursor-grab bg-[#202C33]'} 
+      <><audio ref={remoteAudioRef} autoPlay playsInline className="hidden" /><div ref={miniRef} style={miniPosition?{left:miniPosition.left,top:miniPosition.top,right:'auto'}:undefined} className="paksap-call-mini fixed right-2 z-50" data-video-stage={videoStage} aria-label="Ongoing call preview">
+        <button type="button" aria-label={videoStage?'Return to full video call':'Return to full voice call'} title="Tap to expand; drag to move" className={videoStage?'paksap-call-mini-video':'ps-mini-voice'}
           onPointerDown={e=>{if(!e.isPrimary||e.button!==0)return;const rect=miniRef.current?.getBoundingClientRect();if(!rect)return;e.currentTarget.setPointerCapture(e.pointerId);suppressPreviewTap.current=false;dragRef.current={pointer:e.pointerId,left:rect.left,top:rect.top,x:e.clientX,y:e.clientY,dragged:false};}}
           onPointerMove={e=>{const d=dragRef.current;if(d?.pointer!==e.pointerId)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(!d.dragged&&Math.hypot(dx,dy)<8)return;d.dragged=true;setMiniPosition(clampMini(d.left+dx,d.top+dy));}}
           onPointerUp={e=>{const d=dragRef.current;if(d?.pointer===e.pointerId){suppressPreviewTap.current=d.dragged;dragRef.current=null;}}}
@@ -235,59 +251,34 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           onLostPointerCapture={e=>{if(dragRef.current?.pointer===e.pointerId){dragRef.current=null;suppressPreviewTap.current=true;}}}
           onClick={e=>{if(e.detail!==0&&suppressPreviewTap.current){suppressPreviewTap.current=false;return;}setShowSelf(false);setMinimized(false);}}
           onKeyDown={e=>{const delta:Record<string,[number,number]>={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]};const v=delta[e.key];if(!v)return;e.preventDefault();const r=miniRef.current?.getBoundingClientRect();if(r)setMiniPosition(clampMini(r.left+v[0],r.top+v[1]));}}>
-          {videoStage?<><video ref={remoteVideoRef} autoPlay muted playsInline className="w-full h-full object-contain"/>{!hasRemoteVideoTrack&&<span className="absolute inset-0 grid place-items-center text-xs bg-[#0B141A]">Waiting for video</span>}<span className="absolute bottom-1 right-1 bg-black/60 p-1 rounded-lg"><Maximize2 size={16}/></span></>:<><PhoneCall size={18}/><span className="text-xs">Ongoing call</span></>}
+          {videoStage ? <>
+            <video ref={remoteVideoRef} autoPlay muted playsInline/>
+            {!hasRemoteVideoTrack&&<span className="ps-mini-wait">Waiting for video</span>}
+          </> : <><PhoneCall size={17}/>Ongoing call</>}
         </button>
-        <div className="p-2 space-y-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-9 shrink-0 h-9 rounded-full bg-[#202C33] overflow-hidden flex items-center justify-center text-sm font-semibold text-[#E9EDEF]">
-            {call.peerPhoto ? (
-              <img
-                src={call.peerPhoto}
-                alt={call.peerName}
-                className="w-full h-full object-cover"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <MonogramAvatar name={call.peerName}/>
-            )}
+        <div className="ps-mini-info">
+          <div className="ps-mini-peer">
+            <span className="ps-mini-avatar">{call.peerPhoto
+              ? <img src={call.peerPhoto} alt="" referrerPolicy="no-referrer"/>
+              : <MonogramAvatar name={call.peerName}/>}</span>
+            <span className="truncate font-semibold">{call.peerName}</span>
+            <span className="ps-mini-time">{reconnectNotice?'Reconnecting…':call.status==='connected'?formatTimer(elapsedSeconds):call.status}</span>
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#E9EDEF] leading-tight truncate">{call.peerName}</p>
-            <p className="text-xs text-[#00A884] font-mono tabular-nums">
-              {reconnectNotice?'Reconnecting…':call.status === 'connected' ? formatTimer(elapsedSeconds) : call.status}
-            </p>
-          </div>
+          {callWindow.closeButton}
         </div>
-        {reconnectNotice&&onRejoin&&<button type="button" onClick={onRejoin} className="w-full min-h-10 rounded-lg bg-[var(--ps-primary)] text-[var(--ps-on-primary)] text-xs font-semibold">Rejoin call</button>}
-        {floatingNotice&&<p role="status" className="text-[10px] leading-tight text-[var(--ps-muted)]">{floatingNotice}</p>}
-        <div className="flex flex-wrap items-center gap-1">
-          {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Open chat from floating call" title="Open chat" onClick={()=>{onOpenChat();}} className="p-2 rounded-lg bg-[#202C33] text-[var(--ps-accent)]"><MessageSquare size={16}/></button>}
-          <button
-            onClick={onToggleMic}
-            aria-label={call.isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
-            className={`p-2 rounded-lg transition-colors ${
-              call.isMicMuted ? 'bg-[#EA4335]/20 text-[#EA4335]' : 'bg-[#202C33] text-[#E9EDEF]'
-            }`}
-          >
-            {call.isMicMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+        <div className="ps-mini-actions">
+          {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Open chat from floating call" title="Open chat" onClick={onOpenChat}><MessageSquare size={18}/></button>}
+          <button type="button" onClick={onToggleMic} aria-label={call.isMicMuted?'Unmute microphone':'Mute microphone'}
+            title={call.isMicMuted?'Unmute microphone':'Mute microphone'} aria-pressed={call.isMicMuted}>
+            {call.isMicMuted?<MicOff size={18}/>:<Mic size={18}/>}
           </button>
-          <button
-            onClick={() => {setShowSelf(false);setMinimized(false);}}
-            aria-label="Expand call"
-            className="p-2 rounded-lg bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942] transition-colors"
-          >
-            <Maximize2 className="w-4 h-4" />
-          </button>
-          <button
-            onClick={onHangup}
-            data-paksap-action="end-call" aria-label="End call"
-            className="p-2 rounded-lg bg-[#EA4335] text-white hover:bg-red-600 transition-colors"
-          >
-            <PhoneOff className="w-4 h-4" />
-          </button>
+          {callWindow.floatButton}
+          <button type="button" onClick={()=>{setShowSelf(false);setMinimized(false);}} aria-label="Expand call" title="Expand call"><Maximize2 size={18}/></button>
+          <button type="button" onClick={onHangup} data-paksap-action="end-call" aria-label="End call" title="End call"><PhoneOff size={19}/></button>
         </div>
-        </div>
-      </div></>
+        {reconnectNotice&&onRejoin&&<button type="button" onClick={onRejoin} className="ps-mini-status">Rejoin call</button>}
+        {callWindow.notice&&<p role="status" className="ps-mini-status">{callWindow.notice}</p>}
+      </div>{callWindow.dialog}</>
     );
   }
 
@@ -357,7 +348,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const cameraTarget=currentFacing==='user'?'back':'front';
 
   return (
-    <><audio ref={remoteAudioRef} autoPlay playsInline className="hidden" /><div data-video-stage={videoStage} data-controls-visible={!videoStage||showSelf||call.status!=='connected'||!!reconnectNotice||!!cameraNotice||!!screenShareFeedback||!!screenShareNotice||showSasInfo||showNetworkDetails} className="paksap-call-overlay fixed inset-0 z-50 bg-[#0B141A] flex flex-col min-w-0 overflow-hidden">
+    <><audio ref={remoteAudioRef} autoPlay playsInline className="hidden" /><div data-video-stage={videoStage} data-controls-visible={!videoStage||!!callWindow.notice||showSelf||call.status!=='connected'||!!reconnectNotice||!!cameraNotice||!!screenShareFeedback||!!screenShareNotice||showSasInfo||showNetworkDetails} className="paksap-call-overlay fixed inset-0 z-50 bg-[#0B141A] flex flex-col min-w-0 overflow-hidden">
 
       {/* Top Scrim Header */}
       <header className="relative z-20 flex items-center justify-between gap-2 px-2 sm:px-5 py-3 bg-gradient-to-b from-black/80 to-transparent">
@@ -384,6 +375,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {callWindow.floatButton}
           {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Chat during call" title="Chat during call" onClick={()=>{setShowSelf(false);setMinimized(true);onOpenChat();}} className="inline-flex items-center justify-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><MessageSquare size={17}/><span className="hidden sm:inline text-xs">Chat</span></button>}
           <button
             onClick={() => setShowSasInfo((prev) => !prev)}
@@ -393,6 +385,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             <span className="hidden sm:inline">SAS: {call.sasCode || 'DERIVING'}</span><span className="sm:hidden">Keys</span>
           </button>
 
+          {callWindow.closeButton}
         </div>
       </header>
 
@@ -528,6 +521,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
       {/* Bottom Call Controls Bar */}
       <footer className="relative z-20 px-2 sm:px-6 py-3 bg-gradient-to-t from-black/90 via-black/70 to-transparent flex flex-col items-center justify-center gap-2">
+        {callWindow.notice&&<p role="status" className="ps-mini-status">{callWindow.notice}</p>}
         {cameraNotice&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{cameraNotice}</p>}
         {(screenShareFeedback||screenShareNotice)&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{screenShareFeedback||screenShareNotice} {!screenCaptureAvailable&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]"> Installation options</a>}</p>}
         <div className="flex flex-wrap justify-center max-w-full items-center gap-1 sm:gap-4 bg-[#111B21]/95 border border-[#2A3942] rounded-2xl px-2 sm:px-4 py-3">
@@ -622,6 +616,6 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           </button>
         </div>
       </footer>
-    </div></>
+    </div>{callWindow.dialog}</>
   );
 };

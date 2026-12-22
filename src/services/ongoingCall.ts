@@ -1,10 +1,24 @@
-type OngoingBridge={start:(id:string,video:boolean,camera:boolean,mic:boolean)=>void;stop:(id:string)=>void;supported:()=>boolean;background:()=>void;pictureInPicture:()=>void};
+type OngoingBridge={exitAfterCall?:(id:string)=>void;start:(id:string,video:boolean,camera:boolean,mic:boolean)=>void;stop:(id:string)=>void;supported:()=>boolean;background:()=>void;pictureInPicture:()=>void};
 const bridge=()=>typeof window==='undefined'?undefined:(window as Window&{PaksapOngoingCall?:OngoingBridge}).PaksapOngoingCall;
 const desktop=()=>typeof window==='undefined'?undefined:(window as Window&{chrome?:{webview?:{postMessage:(data:unknown)=>void}}}).chrome?.webview;
+export const hasCallHost=()=>Boolean(bridge()||desktop());
+/** Only close a native host once the matching call has released its media. */
+export function prepareCallExit(id:string){
+  try{
+    bridge()?.exitAfterCall?.(id);
+    desktop()?.postMessage({type:'paksap:exit-after-call',id});
+  }catch{/* A previous client can still end normally and stay open. */}
+}
 export function startOngoingCall(id:string,video:boolean,camera:boolean,mic:boolean){try{bridge()?.start(id,video,camera,mic);desktop()?.postMessage({type:'paksap:ongoing-call',active:true,id,video});}catch{}}
 export function stopOngoingCall(id:string){try{bridge()?.stop(id);desktop()?.postMessage({type:'paksap:ongoing-call',active:false,id});}catch{}}
 export function backgroundNativeCall(){try{const native=bridge();if(native){native.background();return true;}const pc=desktop();if(pc){pc.postMessage({type:'paksap:background-call'});return true;}}catch{}return false;}
 type WebkitVideo=HTMLVideoElement&{webkitSupportsPresentationMode?:(mode:string)=>boolean;webkitSetPresentationMode?:(mode:string)=>void;webkitPresentationMode?:string};
+export function releaseCallVideo(video:HTMLVideoElement|null){
+  if(!video||typeof document==='undefined')return;
+  if(document.pictureInPictureElement===video)void document.exitPictureInPicture().catch(()=>{});
+  const legacy=video as WebkitVideo;
+  try{if(legacy.webkitPresentationMode==='picture-in-picture')legacy.webkitSetPresentationMode?.('inline');}catch{}
+}
 export async function toggleFloatingVideo(video:HTMLVideoElement|null):Promise<'native'|'browser'|'in-app'>{
   try{const native=bridge();if(native?.supported()){native.pictureInPicture();return 'native';}}catch{}
   if(video){
@@ -24,6 +38,7 @@ export async function requestAutomaticVideo(video:HTMLVideoElement|null):Promise
   if(!video||typeof document==='undefined'||bridge()||desktop())return 'in-app';
   try {
     if(document.pictureInPictureElement===video)return 'browser';
+    if(document.pictureInPictureElement)return 'in-app';
     // Don't displace a different video's picture-in-picture session.
     if(!document.pictureInPictureElement&&document.pictureInPictureEnabled&&typeof video.requestPictureInPicture==='function'){
       await video.requestPictureInPicture();return 'browser';

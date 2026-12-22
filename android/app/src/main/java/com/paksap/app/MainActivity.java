@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
     private String locationOrigin="";
     private volatile String pendingScreenCapture="";
     private volatile boolean screenCapturePage=false;
-    private String activeNativeCall="",callActionToken="";
+    private String activeNativeCall="",callActionToken="",exitAfterCallId="";
     private boolean videoCall=false,callMic=false,serviceCamera=false;
     private static final String CALL_CHAT="com.paksap.call.CHAT",CALL_END="com.paksap.call.END";
     private final android.os.Handler callHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -510,7 +510,7 @@ public class MainActivity extends Activity {
         }
     }
     private void stopNativeCall(){
-        activeNativeCall="";callActionToken="";videoCall=false;callMic=false;serviceCamera=false;
+        exitAfterCallId="";activeNativeCall="";callActionToken="";videoCall=false;callMic=false;serviceCamera=false;
         updateCallPip();
         stopService(new Intent(this,OngoingCallService.class));
     }
@@ -530,9 +530,23 @@ public class MainActivity extends Activity {
                 }catch(Exception ignored){}
             });
         }
-        @JavascriptInterface public void stop(String id){runOnUiThread(()->{if(id!=null&&id.equals(activeNativeCall))stopNativeCall();});}
+        @JavascriptInterface public void exitAfterCall(String id){runOnUiThread(()->{
+            if(trustedPage&&screenCapturePage&&foreground&&!activeNativeCall.isEmpty()&&activeNativeCall.equals(id))exitAfterCallId=id;
+        });}
+        @JavascriptInterface public void stop(String id){runOnUiThread(()->{
+            if(activeNativeCall.isEmpty()||!activeNativeCall.equals(id))return;
+            boolean exit=id.equals(exitAfterCallId);
+            stopNativeCall();
+            if(exit)exitToHome();
+            else if(isInPictureInPictureMode())moveTaskToBack(true);
+        });}
         @JavascriptInterface public boolean supported(){return Build.VERSION.SDK_INT>=26&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);}
-        @JavascriptInterface public void background(){runOnUiThread(()->{if(!activeNativeCall.isEmpty()&&trustedPage&&!enterCallPip())moveTaskToBack(true);});}
+        @JavascriptInterface public void background(){runOnUiThread(()->{
+            if(!trustedPage||!screenCapturePage||activeNativeCall.isEmpty())return;
+            if(videoCall&&enterCallPip())return;
+            if(videoCall)Toast.makeText(MainActivity.this,"Floating video unavailable. The call will continue in the background.",Toast.LENGTH_LONG).show();
+            moveTaskToBack(true);
+        });}
         @JavascriptInterface public void pictureInPicture(){runOnUiThread(()->{if(trustedPage)enterCallPip();});}
     }
     private void stopAllScreenCapture(){
@@ -614,7 +628,7 @@ public class MainActivity extends Activity {
         if(!trusted(current))return;
         String path=current.getPath();
         if(path==null||path.isEmpty()||"/".equals(path)||"/index.html".equals(path)){
-            if(canUseCallPip()&&enterCallPip())return;
+            // Let the foreground call resolve Back before entering PiP.
             web.evaluateJavascript("window.dispatchEvent(new Event('paksap:navigate-back'))",null);
         }else if(web.canGoBack())web.goBack();
         else web.loadUrl(activeAppUrl());
@@ -622,6 +636,10 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){navigateBack();}
     /** Return to the Android launcher, remove only this app task, preserve storage. */
     private void exitToHome(){
+        if(!activeNativeCall.isEmpty()){
+            if(web!=null&&trustedPage)web.evaluateJavascript("window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}))",null);
+            return;
+        }
         Intent home = new Intent(Intent.ACTION_MAIN);
         home.addCategory(Intent.CATEGORY_HOME);
         home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -834,6 +852,10 @@ public class MainActivity extends Activity {
         });}
         @JavascriptInterface public void exitApp(){runOnUiThread(()->{
             if(!foreground||!trustedPage||web==null||!trusted(Uri.parse(web.getUrl()==null?"":web.getUrl())))return;
+            if(!activeNativeCall.isEmpty()){
+                web.evaluateJavascript("window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}))",null);
+                return;
+            }
             new AlertDialog.Builder(MainActivity.this).setTitle("Exit PAKSAP?")
                 .setMessage("Your encrypted data stays on this device. Active calls and transfers may be interrupted.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Exit",(dialog,which)->exitToHome()).show();

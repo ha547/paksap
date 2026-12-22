@@ -399,11 +399,9 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
   const [exitPrompt,setExitPrompt]=useState(false);
   const openExit=()=>{
-    // Leaving the workspace must never end a live call or require a separate
-    // floating-video action. The call overlay owns its explicit end control.
-    if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:call-background'));return;}
+    if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}));return;}
     const native=(window as Window&{PaksapNavigation?:{exitApp:()=>void}}).PaksapNavigation;
-    if(native){native.exitApp();return;}
+    if(typeof native?.exitApp==='function'){native.exitApp();return;}
     setExitPrompt(true);
   };
   const resetHome=()=>{
@@ -449,7 +447,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     <section role="dialog" aria-modal="true" data-paksap-action="exit" aria-label="Exit PAKSAP" className="w-full max-w-sm bg-[#111B21] text-[#E9EDEF] p-5 rounded-2xl border border-[#34505b] space-y-4">
       <h2 className="font-semibold text-lg">Exit PAKSAP?</h2>
       <p className="text-sm text-[#AEBAC1]">Your encrypted data and account stay on this device. Active transfers may be interrupted.</p>
-      <div className="flex gap-2"><button type="button" onClick={()=>setExitPrompt(false)} className="flex-1 min-h-11 rounded-lg bg-[#202C33]">Cancel</button><button type="button" onClick={()=>{setExitPrompt(false);if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:call-background'));return;}setShowGroups(false);resetHome();closeBrowserApp();}} className="flex-1 min-h-11 rounded-lg bg-[#00A884] text-[#0B141A] font-semibold">Exit app</button></div>
+      <div className="flex gap-2"><button type="button" onClick={()=>setExitPrompt(false)} className="flex-1 min-h-11 rounded-lg bg-[#202C33]">Cancel</button><button type="button" onClick={()=>{setExitPrompt(false);if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}));return;}setShowGroups(false);resetHome();closeBrowserApp();}} className="flex-1 min-h-11 rounded-lg bg-[#00A884] text-[#0B141A] font-semibold">Exit app</button></div>
     </section>
   </div>;
 
