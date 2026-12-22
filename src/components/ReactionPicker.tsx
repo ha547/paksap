@@ -1,4 +1,5 @@
-import { memo, useRef, useState, type PointerEvent } from 'react';
+import {createPortal} from 'react-dom';
+import { useLayoutEffect, memo, useRef, useState, type PointerEvent } from 'react';
 import { ImagePlus, Pencil, Undo2, X } from 'lucide-react';
 import { MESSAGE_REACTIONS } from '../services/messageActions';
 import { encodeReactionImage, isCustomReaction, MAX_REACTION_EDGE, prepareReactionImage } from '../services/customReactions';
@@ -163,8 +164,6 @@ export function ReactionPicker({ busy, onSelect }: { busy: boolean; onSelect: (v
   );
 }
 
-import {createPortal} from 'react-dom';
-import {useLayoutEffect} from 'react';
 
 export function QuickReactions({point,busy,current,onSelect,more,actions,dismiss}:{
   point:{x:number;y:number};busy:boolean;current?:string;onSelect:(value:string)=>void;

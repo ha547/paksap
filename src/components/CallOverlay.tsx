@@ -165,6 +165,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   };
   useEffect(()=>{
     attachMedia(localVideoRef.current,showSelf&&!minimized?localStream:null,true);
+    remoteVideoRef.current?.setAttribute('autopictureinpicture','');
     attachMedia(remoteVideoRef.current,remoteStream,true);
     attachMedia(remoteAudioRef.current,remoteStream,Boolean(call?.isSpeakerMuted||call?.isLoopbackEcho));
   },[localStream,remoteStream,call?.mediaType,call?.isCameraOff,call?.isSpeakerMuted,call?.isLoopbackEcho,call?.status,minimized,trackState,showSelf]);

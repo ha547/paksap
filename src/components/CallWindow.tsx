@@ -2,7 +2,7 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {closeBrowserApp} from '../services/appNavigation';
-import {backgroundNativeCall, hasCallHost, prepareCallExit, requestAutomaticVideo, releaseCallVideo} from '../services/ongoingCall';
+import {canFloatVoice, voiceCallWindow, backgroundNativeCall, hasCallHost, prepareCallExit, requestAutomaticVideo, releaseCallVideo} from '../services/ongoingCall';
 import {PhoneOff, PictureInPicture2, X} from './PaksapIcons';
 
 type CloseTarget = 'view' | 'app';
@@ -113,11 +113,25 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
     try{session.setActionHandler('hangup' as MediaSessionAction,endFromOS);}catch{return;}
     return ()=>{try{session.setActionHandler('hangup' as MediaSessionAction,null);}catch{}};
   },[id]);
+  const voice=useRef<ReturnType<typeof voiceCallWindow>>(null);
+  useEffect(()=>{
+    if(!id||video)return;
+    const panel=voiceCallWindow(group,()=>{if(latest.current.id===id)latest.current.end();});
+    voice.current=panel;
+    return ()=>{voice.current=null;panel?.dispose();};
+  },[id,video,group]);
   const background = async () => {
     cancel();
     if (!id || pending.current) return;
     setNotice('');
     if (backgroundNativeCall()) return;
+    if(!video&&voice.current){
+      pending.current=true;
+      const floatingVoice=await voice.current.enter();
+      if(!active.current||latest.current.id!==id)return;
+      pending.current=false;
+      if(floatingVoice)return;
+    }
     const element = video ? getVideo() : null;
     if (element && element.readyState >= 2) {
       pending.current = true;
@@ -149,8 +163,8 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
       if (!active.current && !document.querySelector('[aria-label="Ongoing call preview"],.paksap-call-overlay,[data-group-call-active=true]')) closeBrowserApp();
     }, 250);
   };
-  const floatButton = video && <button type="button" className="ps-call-float"
-    aria-label="Picture in picture" title="Float video over other apps" onClick={() => void background()}>
+  const floatButton = (video||canFloatVoice()) && <button type="button" className="ps-call-float"
+    aria-label="Picture in picture" title="Float call over other apps" onClick={() => void background()}>
     <PictureInPicture2 size={19}/>
   </button>;
   const closeButton = <button type="button" className="ps-call-close" aria-label="Close call window"

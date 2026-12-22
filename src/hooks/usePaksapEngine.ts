@@ -9,7 +9,7 @@ import {contactPicturePatch,type ContactPictureMode} from '../services/contactPi
 import {evaluateMessageSafety,safetyNotice,isPendingContact,acceptsUntrustedPacket,changeContactInbox} from '../services/messageSafety';
 import {MessageSendQueue} from '../services/messageSendQueue';
 import {validRetentionSeconds,retentionMetadata,retentionBinding,validRetention,shouldBurn,burnMatches,burnedMessage} from '../services/messageRetention';
-import {MESSAGE_CONTROL_PREFIX,parseMessageControl,matchesTextTarget,mayAcceptEdit,validMessageReaction,applyMessageReaction,type MessageControl} from '../services/messageActions';
+import {MESSAGE_REACTIONS,MESSAGE_CONTROL_PREFIX,parseMessageControl,matchesTextTarget,mayAcceptEdit,validMessageReaction,applyMessageReaction,type MessageControl} from '../services/messageActions';
 import {
   generateEphemeralCallKey,
   signCallPayload,
@@ -67,7 +67,7 @@ import {isVoiceRecallPacket,signVoiceRecall,verifyVoiceRecall} from '../services
 import {loadCallRejoin,saveCallRejoin,clearCallRejoin,validCallRejoin,canReplaceInterruptedCall,REJOIN_TTL_MS,type CallRejoin} from '../services/callRejoin';
 import { signalingStalled, authenticatedSocket, shouldPingSignaling, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
 import { PeerCallControl, PEER_CALL_CONTROL_LABEL, hasPinnedCallIdentity } from '../services/peerCallControl';
-import { canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
+import { fitsReactionEnvelope, canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
 
 const ECHO_BOT_UID = 'echo_vault_bot';
 const ECHO_BOT_CODE = 'PK-ECH001';
@@ -1306,6 +1306,8 @@ export function usePaksapEngine() {
       if(envelope.msgType==='message_control'){
         const action=parseMessageControl(decrypted.plaintext);
         if(!action||unknown)return;
+        if(viaRelay&&ownedUserRef.current?.sessionSnapshot().certificate&&
+           (!fitsReactionEnvelope(envelope)||action.action!=='react'||(action.emoji!==''&&!MESSAGE_REACTIONS.some(emoji=>emoji===action.emoji))))return;
         const localId=ownerUid+':'+action.targetId;
         if(action.action==='burn'){
           const rows=await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(ownerUid,peerUid),ownerUid);
@@ -2916,7 +2918,9 @@ export function usePaksapEngine() {
               if(!manifest||!isValidFileManifest(manifest)||manifest.storagePath!==`conversations/${conversationId}/files/${owner}/${peer}/${manifest.fileId}`)continue;
             }
             const socket=getSocket();
-            const relay=!!socket&&(canRelayDeviceMessage(envelope)||(!ownedUserRef.current?.sessionSnapshot().certificate&&canRelayEnvelope(envelope)&&(!manifest||manifest.chunkCount<=LIVE_MAX_FILE_CHUNKS)))&&
+            const reaction=fitsReactionEnvelope(envelope)?parseMessageControl(plaintext):null;
+            const emojiFallback=reaction?.action==='react'&&(reaction.emoji===''||MESSAGE_REACTIONS.some(emoji=>emoji===reaction.emoji));
+            const relay=!!socket&&(canRelayDeviceMessage(envelope)||emojiFallback||(!ownedUserRef.current?.sessionSnapshot().certificate&&canRelayEnvelope(envelope)&&(!manifest||manifest.chunkCount<=LIVE_MAX_FILE_CHUNKS)))&&
               socket.bufferedAmount<LIVE_SOCKET_BUFFER_BYTES;
             if(!direct&&!relay)continue;
             if(envelope.msgType==='voice_note'||envelope.msgType==='text'){

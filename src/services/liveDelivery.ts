@@ -11,6 +11,11 @@ export function canRelayEnvelope(e: { msgType?: unknown; ciphertext?: unknown })
 export function canRelayDeviceMessage(e: {msgType?:unknown;ciphertext?:unknown}):boolean {
   return (e.msgType==='text'||e.msgType==='voice_note')&&canRelayEnvelope(e);
 }
+// Only the two endpoints can inspect a reaction. The online relay enforces
+// the encrypted size budget, and each device validates the clear action.
+export function fitsReactionEnvelope(e:{msgType?:unknown;ciphertext?:unknown}):boolean{
+  return e.msgType==='message_control'&&typeof e.ciphertext==='string'&&e.ciphertext.length>0&&e.ciphertext.length<=2048;
+}
 export function isLiveFilePacket(value: unknown, sender: string, recipient: string): boolean {
   if (!value || typeof value !== 'object') return false;
   const p = value as Record<string, unknown>;

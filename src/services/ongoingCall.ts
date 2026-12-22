@@ -81,3 +81,47 @@ export function registerAutomaticVideo(getVideo:()=>HTMLVideoElement|null){
     releaseCallVideo(activeVideo);
   };
 }
+// A voice call has no video track. On supporting desktop browsers use a
+// document PiP window with call controls, without creating a dummy camera.
+type DocumentPiP={window?:Window|null;requestWindow:(options:{width:number;height:number})=>Promise<Window>};
+const documentPip=()=>typeof window==='undefined'?undefined:(window as Window&{documentPictureInPicture?:DocumentPiP}).documentPictureInPicture;
+export const canFloatVoice=()=>hasCallHost()||!!documentPip()?.requestWindow;
+export function voiceCallWindow(group:boolean,end:()=>void){
+  const api=documentPip();
+  if(!api?.requestWindow||hasCallHost())return null;
+  let panel:Window|null=null,disposed=false,pending=false;
+  const enter=async()=>{
+    if(disposed||pending)return false;
+    if(panel&&!panel.closed)return true;
+    if(api.window||document.pictureInPictureElement)return false;
+    pending=true;
+    try{
+      const child=await api.requestWindow({width:288,height:148});
+      if(disposed){child.close();return false;}
+      panel=child;
+      const doc=child.document;
+      doc.title='PAKSAP';
+      const style=doc.createElement('style');
+      style.textContent='body{display:grid;place-content:center;justify-items:center;min-height:100vh;gap:12px;background:#102540;color:#ffffff;font:600 16px system-ui;margin:0}button{background:#285da3;color:white;border:0;border-radius:24px;padding:11px 14px;cursor:pointer;font:600 14px system-ui}button+button{background:#ba2445;margin-left:6px}';
+      doc.head.append(style);
+      const label=doc.createElement('div'),actions=doc.createElement('div');
+      label.textContent=group?'PAKSAP · Group voice call':'PAKSAP · Voice call';
+      const back=doc.createElement('button'),hangup=doc.createElement('button');
+      back.textContent='Return';back.onclick=()=>{window.focus();child.close();};
+      hangup.textContent=group?'Leave call':'End call';hangup.onclick=()=>{if(!disposed)end();};
+      actions.append(back,hangup);doc.body.append(label,actions);
+      child.addEventListener('pagehide',()=>{if(panel===child)panel=null;},{once:true});
+      return true;
+    }catch{panel?.close();panel=null;return false;}
+    finally{pending=false;}
+  };
+  const session=navigator.mediaSession;
+  const key='enterpictureinpicture' as MediaSessionAction;
+  let listening=false;
+  try{if(session){session.setActionHandler(key,()=>void enter());listening=true;}}catch{}
+  return {enter,dispose:()=>{
+    disposed=true;
+    if(listening)try{session.setActionHandler(key,null);}catch{}
+    panel?.close();panel=null;
+  }};
+}

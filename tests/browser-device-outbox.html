@@ -352,6 +352,13 @@ window.videoCallTest=async()=>{
     // Request the 720p tier for this synthetic sender and keep the real
     // bitrate, decode, resolution and remote track assertions below.
     await applyMediaTier(left,4,{capture:false});
+    // The 10 fps test canvas alternates full frames. Ask Chromium to preserve
+    // resolution instead of downscaling to protect a nonexistent 30 fps camera.
+    const sender=left.getSenders().find(sender=>sender.track?.kind==="video");
+    const encoding=sender.getParameters();
+    encoding.degradationPreference="maintain-resolution";
+    for(const params of encoding.encodings){params.maxFramerate=10;params.scaleResolutionDownBy=1;}
+    await sender.setParameters(encoding);
     for(let j=0;j<150;j++){
       const video=host.querySelector('[data-video-tile=remote] .paksap-call-video');
       if(remote.getVideoTracks().length&&video&&video.srcObject?.getVideoTracks().some(t=>t.id===remote.getVideoTracks()[0].id)&&video.videoWidth>0&&video.readyState>=2&&video.currentTime>0){
