@@ -498,3 +498,6 @@ html[data-paksap-native-pip=true] .ps-native-voice {
 .ps-reaction-strip button:last-child{font-size:14px}
 .ps-reaction-strip button:hover,.ps-reaction-strip button:focus-visible,.ps-reaction-strip button[aria-pressed=true]{background:var(--ps-control);outline:2px solid var(--ps-accent);outline-offset:-2px}
 @media(pointer:coarse){.paksap-message-bubble[data-quick-react=true]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y pinch-zoom}}
+
+/* Full-window remote video; preserve aspect ratio and leave self preview unchanged. */
+html:not([data-paksap-native-pip="true"]) .paksap-call-overlay[data-video-stage=true] .paksap-video-stage[data-layout=remote-only] [data-video-tile=remote] > .paksap-call-video{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;}
