@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     private static string ReleaseCode => typeof(MainWindow).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(x => x.Key == "PaksapReleaseCode")?.Value ?? "1";
     private string? ongoingCall, exitAfterCallId;
-    private bool ongoingVideo, compactCall;
+    private bool compactCall;
     private Rect previousBounds;
     private WindowState previousState;
     private Window? reelsWindow;
@@ -34,7 +34,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Loaded += MainWindow_Loaded;
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && ongoingCall != null && ongoingVideo && !compactCall) Dispatcher.BeginInvoke(new Action(EnterCompactCall)); };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && ongoingCall != null && !compactCall) Dispatcher.BeginInvoke(new Action(EnterCompactCall)); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -74,10 +74,10 @@ public partial class MainWindow : Window
                         if (string.IsNullOrEmpty(id) || id.Length > 128) return;
                         if (message.GetProperty("active").GetBoolean()) {
                             if (ongoingCall != id) exitAfterCallId = null;
-                            ongoingCall = id; ongoingVideo = message.TryGetProperty("video", out var video) && video.ValueKind == JsonValueKind.True;
+                            ongoingCall = id;
                         } else if (ongoingCall == id) {
                             bool exit = exitAfterCallId == id;
-                            ongoingCall = null; exitAfterCallId = null; ongoingVideo = false;
+                            ongoingCall = null; exitAfterCallId = null;
                             if (compactCall) RestoreCallWindow();
                             if (exit) Dispatcher.BeginInvoke(new Action(() => { if (ongoingCall == null) Close(); }));
                         }
@@ -291,7 +291,6 @@ public partial class MainWindow : Window
 
     private void KeepCallInBackground()
     {
-        if (!ongoingVideo) { WindowState = WindowState.Minimized; return; }
         if (!compactCall) EnterCompactCall();
         else { WindowState = WindowState.Normal; Topmost = true; }
     }
@@ -337,6 +336,7 @@ public partial class MainWindow : Window
         await Task.Yield();
         if (ongoingCall != id) return;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        KeepCallInBackground();
         Activate();
         var core = Browser.CoreWebView2;
         if (core == null || !Uri.TryCreate(core.Source, UriKind.Absolute, out var origin) || !IsActiveOrigin(origin)) return;

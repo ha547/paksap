@@ -122,7 +122,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     if(showNetworkDetails){setShowNetworkDetails(false);return true;}
     // Do not turn the system Back action into a decline/hangup.
     if(call?.status==='ringing'&&call.direction==='incoming')return true;
-    callWindow.ask();return true;
+    void callWindow.background();return true;
   });
   useEffect(()=>{const onPip=()=>{if(document.documentElement.dataset.paksapNativePip==='true')setShowSelf(false);};window.addEventListener('paksap:pip-change',onPip);return()=>window.removeEventListener('paksap:pip-change',onPip);},[]);
   const screenCaptureAvailable=screenCaptureKind()!=='unavailable';

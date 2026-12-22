@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "capacitor:sync:after": "node scripts/ios-call-window.mjs",
     "dev": "node --import tsx server.ts",
     "start": "node dist-server/server.mjs",
     "build": "vite build && node scripts/build-offline-shell.mjs && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.mjs",

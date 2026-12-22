@@ -207,7 +207,7 @@ try {
   await waitUntil(()=>evaluate("!!document.getElementById('account-confirmPassword')"),'registration fields');
   await evaluate("document.querySelector('#paksap-account-form button[type=submit]').click()");
   await waitUntil(()=>evaluate("document.querySelectorAll('#paksap-account-form [aria-invalid=true]').length===4&&document.querySelectorAll('#paksap-account-form [role=alert]').length===4"),'red validation feedback');
-  const authUi=await evaluate(`(()=>{const f=document.querySelector('#paksap-account-form');if(!(f.compareDocumentPosition(document.querySelector('[aria-label="Download PAKSAP for all devices"]'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Account form must precede downloads');return {example:f.textContent.includes('amina.khan'),fits:document.documentElement.scrollWidth<=innerWidth+1&&f.getBoundingClientRect().right<=innerWidth+1,icons:Array.from(f.querySelectorAll('[role=alert]')).every(p=>!!p.querySelector('svg'))}})()`);
+  const authUi=await evaluate(`(()=>{const f=document.querySelector('#paksap-account-form');if(!(f.compareDocumentPosition(document.querySelector('[aria-label="Install PAKSAP on any device"]'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Account form must precede downloads');return {example:f.textContent.includes('amina.khan'),fits:document.documentElement.scrollWidth<=innerWidth+1&&f.getBoundingClientRect().right<=innerWidth+1,icons:Array.from(f.querySelectorAll('[role=alert]')).every(p=>!!p.querySelector('svg'))}})()`);
   if(!authUi?.example||!authUi.fits||!authUi.icons)throw new Error('Sign-up guidance or layout regression');
   await evaluate("Array.from(document.querySelectorAll('#paksap-account-form button')).find(b=>b.textContent==='Suggest a strong passphrase').click()");
   await waitUntil(()=>evaluate("document.getElementById('account-password').value.length===24&&document.getElementById('account-password').value===document.getElementById('account-confirmPassword').value"),'local password suggestion');
@@ -298,8 +298,9 @@ try {
   // Verify the website installation path without downloading or launching an APK.
   await send('Page.navigate',{url:origin+'/downloads.html#android'});
   await waitUntil(()=>evaluate("document.readyState==='complete' && !!document.getElementById('install-web-app')"),'Android installation page');
-  const installLayout=await evaluate(`(()=>{const apk=document.getElementById('download-android-apk');return {sameOfficialApk:apk.href===new URL('/downloads/files/paksap-android.apk',location.origin).href&&![...document.querySelectorAll('a[href]')].some(a=>new URL(a.href).hostname==='github.com'),fits:document.documentElement.scrollWidth<=innerWidth+1,button:!!document.getElementById('install-web-app'),fallbackHidden:document.getElementById('install-web-fallback').hidden}})()`);
-  if(!installLayout.sameOfficialApk||!installLayout.fits||!installLayout.button||!installLayout.fallbackHidden)throw new Error('Installation screen regression: '+JSON.stringify(installLayout));
+  const installLayout=await evaluate(`(()=>({noPackage:!document.querySelector('a[href*=".apk"]')&&!document.body.innerText.includes('APK'),fits:document.documentElement.scrollWidth<=innerWidth+1,button:!!document.getElementById('install-web-app'),fallbackHidden:document.getElementById('install-web-fallback').hidden}))()`);
+  if(!installLayout.noPackage||!installLayout.fits||!installLayout.button||!installLayout.fallbackHidden)throw new Error('Installation screen regression: '+JSON.stringify(installLayout));
+  await evaluate("Object.defineProperty(navigator,'install',{configurable:true,value:undefined})");
   await evaluate("document.getElementById('install-web-app').click()");
   await waitUntil(()=>evaluate("!document.getElementById('install-web-fallback').hidden && document.getElementById('install-web-status').textContent.includes('browser')"),'browser install fallback');
   // Dispatch and click synchronously in the same browser task, so a real
@@ -324,7 +325,7 @@ try {
   for(const [width,height] of [[280,620],[320,640],[360,740],[390,844],[430,932],[768,1024],[960,720],[1440,900]]){
     await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     await sleep(150);
-    const header=await evaluate(`(()=>{const h=document.querySelector('.paksap-workspace-header'),logo=h?.querySelector('.paksap-workspace-logo'),title=h?.querySelector('h1 span'),download=h?.querySelector('a[aria-label="Download PAKSAP apps"]');if(!h||!logo||!title||!download)return null;const bounds=h.getBoundingClientRect(),actions=[...h.querySelectorAll('.paksap-header-actions>a,.paksap-header-actions>button')];return {noToolbar:!document.querySelector('.paksap-mobile-backbar,[aria-label="Navigate back"],button[aria-label="Exit PAKSAP"]'),brand:logo.complete&&logo.naturalWidth>0&&title.textContent==='Paksap'&&title.scrollWidth<=title.clientWidth+1,download:new URL(download.href).pathname==='/downloads.html',fits:h.scrollWidth<=h.clientWidth+1&&actions.every(a=>{const r=a.getBoundingClientRect();return r.width>=36&&r.left>=bounds.left&&r.right<=bounds.right+1;}),downloadLabel:getComputedStyle(download.querySelector('span')).display!=='none'};})()`);
+    const header=await evaluate(`(()=>{const h=document.querySelector('.paksap-workspace-header'),logo=h?.querySelector('.paksap-workspace-logo'),title=h?.querySelector('h1 span'),download=h?.querySelector('a[aria-label="Install PAKSAP"]');if(!h||!logo||!title||!download)return null;const bounds=h.getBoundingClientRect(),actions=[...h.querySelectorAll('.paksap-header-actions>a,.paksap-header-actions>button')];return {noToolbar:!document.querySelector('.paksap-mobile-backbar,[aria-label="Navigate back"],button[aria-label="Exit PAKSAP"]'),brand:logo.complete&&logo.naturalWidth>0&&title.textContent==='Paksap'&&title.scrollWidth<=title.clientWidth+1,download:new URL(download.href).pathname==='/downloads.html',fits:h.scrollWidth<=h.clientWidth+1&&actions.every(a=>{const r=a.getBoundingClientRect();return r.width>=36&&r.left>=bounds.left&&r.right<=bounds.right+1;}),downloadLabel:getComputedStyle(download.querySelector('span')).display!=='none'};})()`);
     if(!header||!header.noToolbar||!header.brand||!header.download||!header.fits||(width>=360&&width<960&&!header.downloadLabel))throw Error('Branded header regression at '+width+': '+JSON.stringify(header));
     const dock=await evaluate(`(()=>{const items=[...document.querySelectorAll('[data-nav]')].filter(e=>e.getClientRects().length);return items.length===6&&items.every(e=>{const r=e.getBoundingClientRect();return r.right<=innerWidth+1&&r.left>=0&&r.height>=44;})&&items.some(e=>e.dataset.nav==='public-reels'&&e.textContent.trim()==='Reels');})()`);
     if(!dock)throw Error('Navigation geometry at '+width);
@@ -632,8 +633,8 @@ try {
   await waitUntil(()=>evaluate(`!document.querySelector('[data-video-tile=local]').hidden`),'Tap reveals self preview without swapping');
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=local]').hidden`),'Tap again hides self preview');
-  await evaluate(`window.dispatchEvent(new Event('paksap:navigate-back'))`);
-  await waitUntil(()=>evaluate(`!!document.querySelector('dialog.ps-call-exit[open] .ps-keep-call')`),'Back offers an explicit choice before leaving a call');
+  await evaluate(`document.querySelector('.paksap-call-overlay .ps-call-close').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('dialog.ps-call-exit[open] .ps-keep-call')`),'Close offers an explicit choice before leaving a call');
   await evaluate(`document.querySelector('.ps-call-exit button:last-child').click()`);
   await waitUntil(()=>evaluate(`!document.querySelector('.ps-call-exit') && document.querySelector('[data-video-tile=remote] video')?.videoWidth>0`),'Cancel keeps live video in place');
   await evaluate(`(()=>{
@@ -641,8 +642,7 @@ try {
     Object.defineProperty(document,'pictureInPictureEnabled',{configurable:true,value:false});
     window.dispatchEvent(new Event('paksap:navigate-back'));
   })()`);
-  await waitUntil(()=>evaluate(`!!document.querySelector('.ps-keep-call')`),'Repeat Back offers the same choice');
-  await evaluate(`document.querySelector('.ps-keep-call').click()`);
+  // Back keeps the call alive automatically. Only explicit close asks.
   await waitUntil(()=>evaluate(`document.querySelector('.paksap-call-mini-video video')?.videoWidth>0`),'Denied system PiP preserves ongoing video in-app');
   await evaluate(`(()=>{
     if(window.fixturePiPDescriptor)Object.defineProperty(document,'pictureInPictureEnabled',window.fixturePiPDescriptor);

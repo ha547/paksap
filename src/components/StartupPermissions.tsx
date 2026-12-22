@@ -125,6 +125,6 @@ export function StartupPermissions(){
     </div>
     <p className="paksap-permission-note">Permissions are optional. Camera and microphone checks stop immediately; nothing is recorded or sent. You can change your choices later in Settings.</p>
     {nativePermissionSettingsAvailable()&&rows.some(row=>permissions[row.kind]==='Not granted')&&<button type="button" className="paksap-permission-settings" onClick={openNativePermissionSettings}><Settings2 aria-hidden size={17}/> Open Android app settings</button>}
-    <a href="/downloads.html" id="permission-downloads-link" className="block text-center text-sm font-semibold text-[var(--ps-accent)] py-2">Downloads for all devices</a>
+    <a href="/downloads.html" id="permission-downloads-link" data-paksap-install className="block text-center text-sm font-semibold text-[var(--ps-accent)] py-2">Install PAKSAP</a>
   </dialog>;
 }

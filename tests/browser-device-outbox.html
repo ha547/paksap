@@ -3,7 +3,8 @@
 <script type="module">
 import React from 'react';
 import '../src/index.css';
-import {EMPTY_CALL_STATS,configureVideoQuality,summarizeCallStats} from '../src/services/callQuality.ts';
+import {applyMediaTier} from '../src/services/adaptiveMedia.js';
+import {EMPTY_CALL_STATS,summarizeCallStats} from '../src/services/callQuality.ts';
 import {setupRelayFixture,relayCallTest,closeRelayFixture} from './browser-relay-call.mjs';
 Object.assign(window,{setupRelayFixture,relayCallTest,closeRelayFixture});
 import {createRoot} from 'react-dom/client';
@@ -346,7 +347,11 @@ window.videoCallTest=async()=>{
     for(const c of rightPending.splice(0))await right.addIceCandidate(c);
     await right.setLocalDescription(await right.createAnswer());await left.setRemoteDescription(right.localDescription);
     for(const c of leftPending.splice(0))await left.addIceCandidate(c);
-    await configureVideoQuality(left);
+    // This is a 720p portrait decode and layout test. A CI host's adaptive
+    // startup budget may deliberately cap live calls to 180p or 360p.
+    // Request the 720p tier for this synthetic sender and keep the real
+    // bitrate, decode, resolution and remote track assertions below.
+    await applyMediaTier(left,4,{capture:false});
     for(let j=0;j<150;j++){
       const video=host.querySelector('[data-video-tile=remote] .paksap-call-video');
       if(remote.getVideoTracks().length&&video&&video.srcObject?.getVideoTracks().some(t=>t.id===remote.getVideoTracks()[0].id)&&video.videoWidth>0&&video.readyState>=2&&video.currentTime>0){

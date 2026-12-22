@@ -56,12 +56,14 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
   };
   useAppBackLayer(open, 300, () => {cancel(); return true;});
   // When the workspace has no more pages to pop, Back is an exit attempt.
-  useAppBackLayer(!!id, -1, () => {ask('app'); return true;});
+  useAppBackLayer(!!id, -1, () => {void background(); return true;});
+  const backgroundAction=useRef<()=>void>(()=>{});
 
   useEffect(() => {
     setNotice(''); setChoice(null); pending.current = false;
     if (!id) return;
     active.current = true;
+    const keep = () => backgroundAction.current();
     const askExit = (event: Event) => {
       const requested = (event as CustomEvent<string>).detail;
       if (requested && requested !== id) return;
@@ -79,6 +81,7 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
       if (document.documentElement.dataset.paksapNativePip === 'true') setChoice(null);
     };
     window.addEventListener('paksap:request-call-exit', askExit);
+    window.addEventListener('paksap:background-call', keep);
     window.addEventListener('paksap:pip-change', pipChange);
     // Browsers control the text and buttons of their own tab-close dialog.
     // Do not hang up on beforeunload: the user may cancel it.
@@ -89,6 +92,7 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
     return () => {
       active.current = false;
       window.removeEventListener('paksap:request-call-exit', askExit);
+      window.removeEventListener('paksap:background-call', keep);
       window.removeEventListener('paksap:pip-change', pipChange);
       window.removeEventListener('beforeunload', warn);
       window.removeEventListener('pagehide', leave);
@@ -102,6 +106,13 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  useEffect(()=>{
+    if(!id||!navigator.mediaSession)return;
+    const session=navigator.mediaSession;
+    const endFromOS=()=>{if(latest.current.id===id)latest.current.end();};
+    try{session.setActionHandler('hangup' as MediaSessionAction,endFromOS);}catch{return;}
+    return ()=>{try{session.setActionHandler('hangup' as MediaSessionAction,null);}catch{}};
+  },[id]);
   const background = async () => {
     cancel();
     if (!id || pending.current) return;
@@ -126,6 +137,7 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
     latest.current.minimize();
     setNotice(video ? 'Floating video is unavailable. Keep PAKSAP open.' : 'Keep this tab open to stay on the call.');
   };
+  backgroundAction.current=()=>{void background();};
   const confirmEnd = () => {
     if (!open || latest.current.id !== id) return;
     const exit = choice.target === 'app';
@@ -143,7 +155,12 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
   </button>;
   const closeButton = <button type="button" className="ps-call-close" aria-label="Close call window"
     title="Close call window" onClick={() => ask()}><X size={18}/></button>;
-  const dialog = open && <CallExitDialog exitApp={choice.target === 'app'} group={group}
-    background={() => void background()} end={confirmEnd} cancel={cancel}/>;
+  const dialog = <>
+    {id&&!video&&createPortal(<div className="ps-native-voice">
+      <span>PAKSAP</span><strong>{group?'Group voice call':'Voice call'}</strong>
+      <button type="button" onClick={end}>{group?'Leave call':'End call'}</button>
+    </div>,document.body)}
+    {open && <CallExitDialog exitApp={choice.target === 'app'} group={group}
+    background={() => void background()} end={confirmEnd} cancel={cancel}/>}</>;
   return {ask, background, dialog, floatButton, closeButton, notice};
 }

@@ -478,3 +478,23 @@ html[data-paksap-native-pip=true] [data-group-call-active=true] .paksap-group-re
 
 .paksap-public-hero[data-compact=true] .paksap-public-hero-photo img{object-fit:contain;object-position:top center;}
 .paksap-public-hero[data-compact=true] .paksap-public-hero-photo::after{background:linear-gradient(0deg,#071426 0%,rgba(7,20,38,.96) 33%,rgba(7,20,38,.65) 55%,transparent 100%);}
+
+#paksap-install-help {margin:auto;max-width:min(360px,calc(100vw - 28px));border:1px solid var(--ps-line);border-radius:20px;padding:22px;background:var(--ps-surface);color:var(--ps-text);box-shadow:0 12px 50px #00193826}
+#paksap-install-help::backdrop{background:rgb(4 14 31 / 60%)}
+#paksap-install-help h2{font-size:19px;font-weight:700}
+#paksap-install-help p{font-size:15px;line-height:1.5;margin:10px 0 18px}
+#paksap-install-help button{background:var(--ps-primary);color:var(--ps-on-primary);font-weight:600;border-radius:12px;width:100%;min-height:44px}
+
+.ps-native-voice {display:none}
+html[data-paksap-native-pip=true] .ps-native-voice {
+  display:flex;position:fixed;inset:0;z-index:500;align-items:center;justify-content:center;flex-direction:column;
+  gap:5vh;background:#0b1d36;color:#fff;font-size:clamp(12px,9vmin,23px);
+}
+.ps-native-voice span{font-size:.68em;letter-spacing:.14em;color:#9bccff}
+.ps-native-voice button{background:#bc2143;color:#fff;border-radius:40px;font-size:.75em;padding:.48em 1.5em}
+
+.ps-reaction-strip{position:fixed;z-index:130;display:flex;align-items:center;gap:2px;padding:5px;border:1px solid var(--ps-line);border-radius:28px;background:var(--ps-surface);box-shadow:0 6px 28px #00162d38;overflow-x:auto;overscroll-behavior:contain}
+.ps-reaction-strip button{border:0;min-width:32px;width:clamp(32px,10.8vw,44px);height:42px;flex:0 0 auto;display:grid;place-items:center;border-radius:24px;font-size:clamp(20px,6vw,26px);line-height:1;color:var(--ps-text);touch-action:manipulation}
+.ps-reaction-strip button:last-child{font-size:14px}
+.ps-reaction-strip button:hover,.ps-reaction-strip button:focus-visible,.ps-reaction-strip button[aria-pressed=true]{background:var(--ps-control);outline:2px solid var(--ps-accent);outline-offset:-2px}
+@media(pointer:coarse){.paksap-message-bubble[data-quick-react=true]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y pinch-zoom}}

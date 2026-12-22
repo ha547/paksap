@@ -75,7 +75,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   useAppBackLayer(!minimized||status==='idle',80,()=>{
     if(settingsId){setSettingsId('');return true;}
     if(selectingGroups){if(!bulkGroupBusy){setSelectingGroups(false);setGroupSelection([]);}return true;}
-    if(status!=='idle'){callWindow.ask();return true;}
+    if(status!=='idle'){void callWindow.background();return true;}
     onClose();return true;
   });
 

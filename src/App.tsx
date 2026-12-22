@@ -61,7 +61,7 @@ import {shareText} from './services/shareText';
 import {AttachmentViewer} from './components/AttachmentViewer';
 import {previewKind} from './services/attachmentPreview';
 import type {DecryptedMessage} from './types/paksap';
-import {MessageReaction,ReactionPicker} from './components/ReactionPicker';
+import {MessageReaction,ReactionPicker,QuickReactions} from './components/ReactionPicker';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {IntegratedDeviceDiscovery,EMPTY_DISCOVERY_STATE,discoveryLabel,type DiscoveryAvailability,type DiscoveryState,type DiscoveryContact} from './components/IntegratedDeviceDiscovery';
 import { AuthConnectionStatus } from './components/AuthOpeningScreen';
@@ -161,6 +161,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const [navTab, setNavTab] = useState<NavTab>('chats');
   const [profileFocus,setProfileFocus]=useState(0);
   const openMyProfile=()=>{setShowWorkspaceMenu(false);setProfileFocus(v=>v+1);setNavTab('settings');};
+  const [quickReact,setQuickReact]=useState<{id:string;x:number;y:number}|null>(null);
   const [quickAction,setQuickAction]=useState('');
   const [selectedMessageIds,setSelectedMessageIds]=useState<string[]>([]);
   const [selectingMessages,setSelectingMessages]=useState(false);
@@ -173,7 +174,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const longPress=useRef<{timer:number;x:number;y:number}|null>(null);
   const cancelLongPress=()=>{if(longPress.current)window.clearTimeout(longPress.current.timer);longPress.current=null;};
   const toggleMessage=(id:string)=>setSelectedMessageIds(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id]);
-  useEffect(()=>{setQuickAction('');setPreviewMessage(null);setSelectingMessages(false);setSelectedMessageIds([]);setForwardTexts(null);setForwardTargets([]);cancelLongPress();},[engine.activePeerUid,engine.activeUid,engine.isAppLocked,navTab]);
+  useEffect(()=>{setQuickReact(null);setQuickAction('');setPreviewMessage(null);setSelectingMessages(false);setSelectedMessageIds([]);setForwardTexts(null);setForwardTargets([]);cancelLongPress();},[engine.activePeerUid,engine.activeUid,engine.isAppLocked,navTab]);
   useEffect(()=>()=>cancelLongPress(),[]);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -399,7 +400,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
   const [exitPrompt,setExitPrompt]=useState(false);
   const openExit=()=>{
-    if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}));return;}
+    if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:background-call'));return;}
     const native=(window as Window&{PaksapNavigation?:{exitApp:()=>void}}).PaksapNavigation;
     if(typeof native?.exitApp==='function'){native.exitApp();return;}
     setExitPrompt(true);
@@ -425,6 +426,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     if(showInfoDrawer){setShowInfoDrawer(false);return true;}
     if(showLocation){setShowLocation(false);return true;}
     if(showWorkspaceMenu){setShowWorkspaceMenu(false);return true;}
+    if(quickReact){setQuickReact(null);return true;}
     if(quickAction){setQuickAction('');return true;}
     if(reactionMessage){setReactionMessage('');return true;}
     if(editingMessage){if(!messageActionBusy)setEditingMessage(null);return true;}
@@ -447,7 +449,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     <section role="dialog" aria-modal="true" data-paksap-action="exit" aria-label="Exit PAKSAP" className="w-full max-w-sm bg-[#111B21] text-[#E9EDEF] p-5 rounded-2xl border border-[#34505b] space-y-4">
       <h2 className="font-semibold text-lg">Exit PAKSAP?</h2>
       <p className="text-sm text-[#AEBAC1]">Your encrypted data and account stay on this device. Active transfers may be interrupted.</p>
-      <div className="flex gap-2"><button type="button" onClick={()=>setExitPrompt(false)} className="flex-1 min-h-11 rounded-lg bg-[#202C33]">Cancel</button><button type="button" onClick={()=>{setExitPrompt(false);if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}));return;}setShowGroups(false);resetHome();closeBrowserApp();}} className="flex-1 min-h-11 rounded-lg bg-[#00A884] text-[#0B141A] font-semibold">Exit app</button></div>
+      <div className="flex gap-2"><button type="button" onClick={()=>setExitPrompt(false)} className="flex-1 min-h-11 rounded-lg bg-[#202C33]">Cancel</button><button type="button" onClick={()=>{setExitPrompt(false);if(engine.activeCall||groupCallActive){window.dispatchEvent(new Event('paksap:background-call'));return;}setShowGroups(false);resetHome();closeBrowserApp();}} className="flex-1 min-h-11 rounded-lg bg-[#00A884] text-[#0B141A] font-semibold">Exit app</button></div>
     </section>
   </div>;
 
@@ -1036,7 +1038,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               </h1>
 
               <div className="paksap-header-actions">
-              <a href="/downloads.html" aria-label="Download PAKSAP apps" title="Download Paksap apps" className="paksap-header-download"><Download size={18}/><span>Download</span></a>
+              <a href="/downloads.html" data-paksap-install aria-label="Install PAKSAP" title="Install PAKSAP" className="paksap-header-download"><Download size={18}/><span>Install</span></a>
               <button type="button" aria-label="Workspace menu" aria-expanded={showWorkspaceMenu} onClick={()=>setShowWorkspaceMenu(v=>!v)} className="paksap-header-menu"><Menu size={22}/></button>
               {showWorkspaceMenu&&<div role="menu" className="absolute z-50 top-full right-0 mt-2 w-60 max-h-[65dvh] overflow-auto p-1 bg-[#202C33] border border-[#34505b] rounded-xl shadow-2xl">
                 <div className="px-3 py-2 border-b border-[#34505b] text-xs text-[#AEBAC1]"><p className="font-semibold">My Paksap ID{engine.isLinkedPcSession?' · Linked device':''}</p><p className="font-mono text-[#00A884] break-all mt-1">{engine.profile.paksapCode}</p></div>
@@ -1525,6 +1527,23 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       ? parseVoiceMessagePayload(m.plaintext)
                       : null;
 
+                    const canReact=m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&!isMine&&m.verifiedSignature&&!m.retention&&!isBlockedByMe;
+                    const held=(x:number,y:number)=>{
+                      cancelLongPress();setReactionMessage('');
+                      if(canReact&&!selectingMessages){setQuickAction('');setQuickReact({id:m.id,x,y});}
+                      else setQuickAction(m.id);
+                    };
+                    const sendReaction=async(value:string)=>{
+                      if(messageActionBusy||!canReact)return;
+                      setMessageActionBusy(true);setComposerError('');
+                      try{
+                        const result=await engine.reactToMessage(m.id,value);
+                        if(result.ok){
+                          setQuickReact(r=>r?.id===m.id?null:r);
+                          setReactionMessage(current=>current===m.id?'':current);
+                        }else setComposerError(result.error||'Reaction failed.');
+                      }finally{setMessageActionBusy(false);}
+                    };
                     if (m.msgType === 'key_notice') {
                       return (
                         <div key={m.id} className="flex justify-center py-1">
@@ -1541,10 +1560,19 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                         className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
                       >
                         <div
-                          onContextMenu={e=>{if((e.target as HTMLElement).closest('button,input,textarea,a,audio,video'))return;e.preventDefault();setQuickAction(m.id);}}
-                          onPointerDown={e=>{if(e.pointerType!=='touch'||(e.target as HTMLElement).closest('button,input,textarea,a,audio,video'))return;cancelLongPress();longPress.current={x:e.clientX,y:e.clientY,timer:window.setTimeout(()=>{setQuickAction(m.id);longPress.current=null;},550)};}}
+                          data-quick-react={!!canReact}
+                          onContextMenu={e=>{
+                            if((e.target as Element).closest('button,input,textarea,a,audio,video,label'))return;
+                            e.preventDefault();held(e.clientX,e.clientY);
+                          }}
+                          onPointerDown={e=>{
+                            cancelLongPress();
+                            if(!e.isPrimary||e.button!==0||(e.target as Element).closest('button,input,textarea,a,audio,video,label'))return;
+                            const {clientX:x,clientY:y}=e;
+                            longPress.current={x,y,timer:window.setTimeout(()=>held(x,y),400)};
+                          }}
                           onPointerMove={e=>{const p=longPress.current;if(p&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>10)cancelLongPress();}}
-                          onPointerUp={cancelLongPress} onPointerCancel={cancelLongPress}
+                          onPointerUp={cancelLongPress} onPointerCancel={cancelLongPress} onPointerLeave={cancelLongPress}
                           data-direction={isMine?'outgoing':'incoming'}
                           className={`paksap-message-bubble min-w-0 max-w-[92%] sm:max-w-md px-3 py-2.5 rounded-xl border ${
                             isMine
@@ -1594,11 +1622,11 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             <textarea aria-label="Edit message text" autoFocus  rows={3} value={editingMessage.text} onChange={e=>setEditingMessage({id:m.id,text:e.target.value})} className="min-w-0 w-full p-2 rounded-md bg-[#111B21] text-[#E9EDEF] outline-none border border-[#4B635F]"/>
                             <div className="flex flex-wrap gap-2"><button disabled={messageActionBusy||!editingMessage.text.trim()} className="rounded-md px-3 py-2 bg-[#42dbc0] text-[#0B141A] text-xs disabled:opacity-40" type="submit">Save edit</button><button type="button" onClick={()=>setEditingMessage(null)} className="text-xs px-2 py-2">Cancel</button></div>
                           </form>}
-                          {reactionMessage===m.id&&!isMine&&!isPending&&m.verifiedSignature&&!m.retention&&<ReactionPicker busy={messageActionBusy} onSelect={async value=>{
-                            setMessageActionBusy(true);setComposerError('');
-                            try{const result=await engine.reactToMessage(m.id,value);if(result.ok)setReactionMessage(current=>current===m.id?'':current);else setComposerError(result.error||'Reaction failed.');}
-                            finally{setMessageActionBusy(false);}
-                          }}/>}
+                          {canReact&&quickReact?.id===m.id&&<QuickReactions point={quickReact} current={m.reaction} busy={messageActionBusy}
+                            onSelect={sendReaction} dismiss={()=>setQuickReact(null)}
+                            more={()=>{setQuickReact(null);setReactionMessage(m.id);}}
+                            actions={()=>{setQuickReact(null);setQuickAction(m.id);}}/>}
+                          {canReact&&reactionMessage===m.id&&<ReactionPicker busy={messageActionBusy} onSelect={sendReaction}/>}
                           {m.msgType==='voice_note'&&isMine&&m.voiceRecallState==='requested'&&<p className="text-xs mt-2 text-[#AEBAC1]">Withdrawal requested · awaiting recipient confirmation</p>}
                           {m.msgType==='voice_note'&&isMine&&m.voiceRecallState==='not-confirmed'&&<p className="text-xs mt-2 text-[#AEBAC1]">Withdrawal not confirmed · recording may still be available</p>}
                           {m.msgType==='voice_note'&&!m.retention&&isMine&&m.status!=='read'&&!m.voiceRecallState&&<button type="button" onClick={async()=>{
@@ -1607,7 +1635,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             if(!result.ok)setComposerError(result.error||'Could not withdraw recording.');
                           }} className="mt-2 text-xs underline min-h-9 text-[#E9EDEF]">Withdraw voice note</button>}
                           <div className="flex flex-wrap items-center justify-end gap-1.5 mt-1 text-[11px] text-[#8696A0] tabular-nums">
-                            {m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&!isMine&&m.verifiedSignature&&!m.retention&&<button type="button" aria-label="React to message" aria-expanded={reactionMessage===m.id} title="React to message" onClick={()=>setReactionMessage(reactionMessage===m.id?'':m.id)} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Smile size={18}/></button>}
+                            {canReact&&<button type="button" aria-label="React to message" aria-expanded={reactionMessage===m.id} title="React to message" onClick={()=>setReactionMessage(reactionMessage===m.id?'':m.id)} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Smile size={18}/></button>}
                             {m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&isMine&&m.status!=='read'&&m.editState!=='requested'&&editingMessage?.id!==m.id&&<button type="button" aria-label="Edit message before read" title="Edit message before read" onClick={()=>setEditingMessage({id:m.id,text:m.plaintext})} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Pencil size={17}/></button>}
                             {m.msgType==='text'&&m.expiresAtMs===0&&!m.retention&&<button type="button" aria-label="Copy message" title="Copy message" onClick={()=>void copyMessage(m.plaintext)} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20 focus-visible:ring-2 focus-visible:ring-[#42dbc0]"><Copy size={16} strokeWidth={2.25}/><span className="text-[11px] ml-1">Copy</span></button>}
                             <button type="button" aria-label="Message actions" aria-expanded={quickAction===m.id} onClick={()=>setQuickAction(v=>v===m.id?'':m.id)} className="min-w-9 min-h-9 grid place-items-center rounded-md text-[#E9EDEF] hover:bg-black/20"><MoreHorizontal size={19}/></button>

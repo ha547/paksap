@@ -471,7 +471,7 @@ public class MainActivity extends Activity {
         return PendingIntent.getActivity(this,request,launch,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
     private boolean canUseCallPip(){
-        return Build.VERSION.SDK_INT>=26&&trustedPage&&!activeNativeCall.isEmpty()&&videoCall&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+        return Build.VERSION.SDK_INT>=26&&trustedPage&&!activeNativeCall.isEmpty()&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
     private PictureInPictureParams callPipParams(boolean enabled){
         PictureInPictureParams.Builder params=new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9));
@@ -543,7 +543,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean supported(){return Build.VERSION.SDK_INT>=26&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);}
         @JavascriptInterface public void background(){runOnUiThread(()->{
             if(!trustedPage||!screenCapturePage||activeNativeCall.isEmpty())return;
-            if(videoCall&&enterCallPip())return;
+            if(enterCallPip())return;
             if(videoCall)Toast.makeText(MainActivity.this,"Floating video unavailable. The call will continue in the background.",Toast.LENGTH_LONG).show();
             moveTaskToBack(true);
         });}
@@ -637,7 +637,7 @@ public class MainActivity extends Activity {
     /** Return to the Android launcher, remove only this app task, preserve storage. */
     private void exitToHome(){
         if(!activeNativeCall.isEmpty()){
-            if(web!=null&&trustedPage)web.evaluateJavascript("window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}))",null);
+            if(web!=null&&trustedPage)web.evaluateJavascript("window.dispatchEvent(new Event('paksap:background-call'))",null);
             return;
         }
         Intent home = new Intent(Intent.ACTION_MAIN);
@@ -853,7 +853,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void exitApp(){runOnUiThread(()->{
             if(!foreground||!trustedPage||web==null||!trusted(Uri.parse(web.getUrl()==null?"":web.getUrl())))return;
             if(!activeNativeCall.isEmpty()){
-                web.evaluateJavascript("window.dispatchEvent(new Event('paksap:request-call-exit',{cancelable:true}))",null);
+                web.evaluateJavascript("window.dispatchEvent(new Event('paksap:background-call'))",null);
                 return;
             }
             new AlertDialog.Builder(MainActivity.this).setTitle("Exit PAKSAP?")
