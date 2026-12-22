@@ -155,6 +155,44 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     return () => window.clearInterval(timer);
   }, [call?.status, call?.startedAtMs]);
 
+  const [needsPlayback,setNeedsPlayback]=useState(false);
+  useEffect(()=>{
+    const audio=remoteAudioRef.current, video=remoteVideoRef.current;
+    setNeedsPlayback(false);
+    if(!remoteStream||!audio)return;
+    let active=true;
+    const elements=[audio,video].filter((el):el is HTMLAudioElement|HTMLVideoElement=>!!el);
+    const stalled=()=>elements.some(el=>el.srcObject===remoteStream&&el.paused&&
+      (el===audio?!audio.muted&&remoteStream.getAudioTracks().some(t=>t.readyState==='live'):
+        remoteStream.getVideoTracks().some(t=>t.readyState==='live')));
+    const check=()=>{if(active)setNeedsPlayback(stalled());};
+    const resume=()=>{
+      if(document.visibilityState==='hidden')return;
+      for(const el of elements)if(el.paused&&el.srcObject===remoteStream)void el.play().catch(check);
+    };
+    for(const el of elements){
+      el.addEventListener('pause',check);
+      el.addEventListener('playing',check);
+    }
+    document.addEventListener('visibilitychange',resume);
+    window.addEventListener('pageshow',resume);
+    const timer=window.setTimeout(check,800);
+    return ()=>{
+      active=false;window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange',resume);
+      window.removeEventListener('pageshow',resume);
+      for(const el of elements){
+        el.removeEventListener('pause',check);
+        el.removeEventListener('playing',check);
+      }
+    };
+  },[remoteStream,minimized,trackState,call?.status,call?.isSpeakerMuted,call?.isLoopbackEcho,call?.mediaType]);
+  const resumeButton=needsPlayback&&<button type="button" className="ps-resume-call" onClick={()=>{
+    for(const el of [remoteAudioRef.current,remoteVideoRef.current]){
+      if(el?.srcObject&&el.paused)void el.play().catch(()=>setNeedsPlayback(true));
+    }
+  }}>Tap to resume call playback</button>;
+
   // Video is always muted; the separate audio element owns speaker output.
   // Explicit play on mount / track arrival handles WebView autoplay policies.
   const attachMedia=(element:HTMLMediaElement|null,stream:MediaStream|null,muted:boolean)=>{
@@ -257,7 +295,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             {!hasRemoteVideoTrack&&<span className="ps-mini-wait">Waiting for video</span>}
           </> : <><PhoneCall size={17}/>Ongoing call</>}
         </button>
-        <div className="ps-mini-info">
+        <div className="ps-mini-info">{resumeButton}
           <div className="ps-mini-peer">
             <span className="ps-mini-avatar">{call.peerPhoto
               ? <img src={call.peerPhoto} alt="" referrerPolicy="no-referrer"/>
@@ -349,8 +387,9 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const cameraTarget=currentFacing==='user'?'back':'front';
 
   return (
-    <><audio ref={remoteAudioRef} autoPlay playsInline className="hidden" /><div data-video-stage={videoStage} data-controls-visible={!videoStage||!!callWindow.notice||showSelf||call.status!=='connected'||!!reconnectNotice||!!cameraNotice||!!screenShareFeedback||!!screenShareNotice||showSasInfo||showNetworkDetails} className="paksap-call-overlay fixed inset-0 z-50 bg-[#0B141A] flex flex-col min-w-0 overflow-hidden">
+    <><audio ref={remoteAudioRef} autoPlay playsInline className="hidden" /><div data-video-stage={videoStage} data-controls-visible={needsPlayback||!videoStage||!!callWindow.notice||showSelf||call.status!=='connected'||!!reconnectNotice||!!cameraNotice||!!screenShareFeedback||!!screenShareNotice||showSasInfo||showNetworkDetails} className="paksap-call-overlay fixed inset-0 z-50 bg-[#0B141A] flex flex-col min-w-0 overflow-hidden">
 
+      {resumeButton}
       {/* Top Scrim Header */}
       <header className="relative z-20 flex items-center justify-between gap-2 px-2 sm:px-5 py-3 bg-gradient-to-b from-black/80 to-transparent">
         <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -460,7 +499,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
             </button>
             <div ref={selfPreview.ref} data-video-tile="local" className="paksap-video-tile paksap-self-preview"
-              data-fit={dualCamera||call.isScreenSharing?'contain':'cover'} hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
+              data-fit="contain" hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
               style={selfPreview.position?{left:selfPreview.position.left,top:selfPreview.position.top,right:'auto',bottom:'auto'}:undefined}
               {...selfPreview.handlers}>
               {hasLocalVideoTrack?<video ref={localVideoRef} autoPlay playsInline muted

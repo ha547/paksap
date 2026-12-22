@@ -21,7 +21,7 @@ export function AppDownloads(){
     </div>
     <p className="text-xs leading-relaxed text-[var(--ps-muted)]">Choose a device below for installation help. <a href="/downloads.html#repair" className="font-semibold text-[var(--ps-accent)] underline underline-offset-2">Repair or remove an older installation safely.</a></p>
     <div className="grid grid-cols-2 min-[420px]:grid-cols-3 gap-2">
-      {options.map(({id,label,kind,icon:Icon})=><a key={id} data-download-platform={id} href={'/downloads.html#'+id} className="min-w-0 min-h-14 rounded-xl border border-[var(--ps-line)] bg-[var(--ps-control)] px-2.5 py-2 flex items-center gap-2 hover:border-[var(--ps-accent-line)] hover:bg-[var(--ps-raised)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ps-accent)]">
+      {options.map(({id,label,kind,icon:Icon})=><a key={id} data-paksap-install data-download-platform={id} href={'/downloads.html#'+id} className="min-w-0 min-h-14 rounded-xl border border-[var(--ps-line)] bg-[var(--ps-control)] px-2.5 py-2 flex items-center gap-2 hover:border-[var(--ps-accent-line)] hover:bg-[var(--ps-raised)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ps-accent)]">
         <Icon aria-hidden="true" size={19} className="shrink-0 text-[var(--ps-accent)]"/>
         <span className="min-w-0"><span className="block text-sm font-semibold text-[var(--ps-text)] break-words">{label}</span><span className="block text-[11px] text-[var(--ps-muted)] leading-snug">{kind}</span></span>
       </a>)}

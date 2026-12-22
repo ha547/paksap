@@ -498,3 +498,20 @@ html[data-paksap-native-pip=true] .ps-native-voice {
 .ps-reaction-strip button:last-child{font-size:14px}
 .ps-reaction-strip button:hover,.ps-reaction-strip button:focus-visible,.ps-reaction-strip button[aria-pressed=true]{background:var(--ps-control);outline:2px solid var(--ps-accent);outline-offset:-2px}
 @media(pointer:coarse){.paksap-message-bubble[data-quick-react=true]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:pan-y pinch-zoom}}
+
+/* Keep the remote frame clear of cutouts on rotated phones. */
+.paksap-call-overlay[data-video-stage=true] .paksap-call-main-stage{
+  inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.paksap-call-overlay > footer{flex-shrink:0;max-height:48vh;max-height:48dvh;overflow-y:auto;justify-content:safe center}
+.paksap-call-overlay > header{min-width:0;overflow-x:auto;flex-shrink:0}
+.paksap-call-overlay[data-video-stage=false] .paksap-call-main-stage{overflow-y:auto;align-items:safe center}
+@media(max-height:500px){
+  .paksap-call-overlay[data-video-stage=false] .w-32.h-32{width:14vh;height:14vh;font-size:1rem}
+  .paksap-call-overlay[data-video-stage=false] .paksap-call-main-stage>div>*{margin-block:2px}
+  .paksap-call-overlay>footer,.paksap-call-overlay>footer>div,.paksap-call-overlay>header{padding-block:4px}
+}
+.ps-resume-call{background:#096e5d;color:white;min-height:44px;padding:8px 14px;border-radius:16px;font-weight:600}
+.paksap-call-overlay>.ps-resume-call{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;width:max-content;max-width:90%}
+#paksap-install-help a{display:block;text-decoration:underline;margin-bottom:16px}
+#paksap-install-help[open]{position:fixed;inset:0;z-index:9999;max-height:90vh;overflow:auto}

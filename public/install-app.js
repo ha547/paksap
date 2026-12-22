@@ -50,9 +50,17 @@
     h.id='install-title';h.textContent=installed?'PAKSAP is installed':'Install PAKSAP';
     p.textContent=message;
     done.type='button';done.textContent='Done';done.onclick=()=>dialog.close();
-    dialog.append(h,p,done);document.body.append(dialog);
+    dialog.append(h,p);
+    if(!installed){
+      const downloads=document.createElement('a');
+      downloads.href='/downloads.html';downloads.target='_blank';downloads.rel='noopener';
+      downloads.textContent='All installation options';
+      dialog.append(downloads);
+    }
+    dialog.append(done);document.body.append(dialog);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-    dialog.showModal();
+    if(typeof dialog.showModal==='function')dialog.showModal();
+    else{dialog.setAttribute('open','');done.onclick=()=>dialog.remove();done.focus();}
   }
   window.addEventListener('beforeinstallprompt',event=>{
     if(installed)return;
@@ -80,7 +88,15 @@
       ios.textContent=list.hidden?'Show iPhone installation steps':'Hide installation steps';
       return;
     }
-    if(!event.target.closest('#install-web-app,[data-paksap-install]'))return;
+    const installLink=event.target.closest('#install-web-app,[data-paksap-install]');
+    if(!installLink)return;
+    if(installLink.hasAttribute?.('data-download-platform')){
+      if(installed)return;
+      const target=installLink.getAttribute('data-download-platform');
+      if(!(apple&&target==='ios'||android&&target==='android'||target==='web'||
+        !apple&&!android&&(target==='windows'&&/Windows/.test(ua)||target==='macos'&&/Macintosh/.test(ua)||
+        target==='linux'&&/Linux/.test(ua)||target==='chromeos'&&/CrOS/.test(ua))))return;
+    }
     event.preventDefault();
     if(installing)return;
     if(installed){showHelp('This device is already using PAKSAP. To install on another device, open paksap.com there and choose Install.');return;}

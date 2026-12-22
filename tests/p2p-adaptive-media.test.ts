@@ -171,3 +171,17 @@ test('30 FPS is a preferred camera target even on a 1 GB device, not a hard hard
  const saving=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}});
  assert.equal(saving.startTier,0);assert.equal(saving.receiveTier,2);
 });
+
+test('speech priority survives browsers rejecting network priority',async()=>{
+ const track={kind:'audio',contentHint:'',readyState:'live'};
+ const attempts:any[]=[];
+ const sender={track,getParameters:()=>({encodings:[{}]}),setParameters:async(params:any)=>{
+  attempts.push(params.encodings[0]);
+  if(params.encodings[0].networkPriority)throw new Error('unsupported');
+ }};
+ const pc={getSenders:()=>[sender]};
+ await applyMediaTier(pc,3);
+ await applyMediaTier(pc,2);
+ assert.equal(track.contentHint,'speech');
+ assert.deepEqual(attempts,[{priority:'high',networkPriority:'high'},{priority:'high'}]);
+});

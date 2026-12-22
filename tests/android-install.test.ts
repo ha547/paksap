@@ -233,6 +233,9 @@ test('download center presents platform-specific update, repair and backup contr
 test('the same Install action works on phones and desktops and never prompts automatically',async()=>{
   class Button {
     hidden=true;disabled=false;textContent='';id='install-web-app';
+    platform='';
+    hasAttribute(name:string){return name==='data-download-platform'&&!!this.platform;}
+    getAttribute(){return this.platform;}
     focus(){} scrollIntoView(){} close(){}
     closest(selector:string){return selector.includes('#install-web-app')?this:null;}
   }
@@ -255,7 +258,13 @@ test('the same Install action works on phones and desktops and never prompts aut
     assert.match(guide.textContent,ua.includes('iPhone')?/Share, then Add to Home Screen/:ua.includes('Android')?/Chrome.*Add to Home screen/:/address bar/);
     handlers.beforeinstallprompt({preventDefault(){},prompt:async()=>{prompts++;},userChoice:Promise.resolve({outcome:'dismissed'})});
     assert.equal(prompts,0);
-    await click();assert.equal(prompts,1);assert.match(element('install-web-status').textContent,/cancelled/);
+    const tile=new Button();
+    tile.platform=ua.includes('Android')?'ios':'android';
+    await handlers.click({target:tile,preventDefault(){assert.fail('other devices should open the downloads page');}});
+    assert.equal(prompts,0);
+    tile.platform=ua==='iPhone'?'ios':ua.toLowerCase()==='cros'?'chromeos':ua.toLowerCase();
+    await handlers.click({target:tile,preventDefault(){}});
+    assert.equal(prompts,1);assert.match(element('install-web-status').textContent,/cancelled/);
     await click();assert.equal(prompts,1);
     handlers.appinstalled();assert.equal(element('install-web-app').disabled,true);
   }

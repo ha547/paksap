@@ -290,8 +290,18 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true}={}){
  await Promise.all(senders.map(sender=>serializeMedia(mediaSenderWork,sender,async()=>{
   const track=sender.track;if(!track||track.readyState==='ended')return;
   if(track.kind==='audio'){
+   try{if('contentHint' in track)track.contentHint='speech';}catch{}
    if(audioConfigured.has(sender))return;
-   try{const params=sender.getParameters();if(params.encodings?.length){for(const e of params.encodings){e.priority='high';e.networkPriority='high';}await sender.setParameters(params);audioConfigured.add(sender);}}catch{/* Browser uses its own audio congestion control. */}
+   // Some engines support bitrate priority but reject network priority.
+   for(const network of [true,false]){
+    if(sender.track!==track)return;
+    try{
+     const params=sender.getParameters();
+     if(!params.encodings?.length)return;
+     for(const e of params.encodings){e.priority='high';if(network)e.networkPriority='high';}
+     await sender.setParameters(params);audioConfigured.add(sender);break;
+    }catch{/* Keep browser defaults if neither option is supported. */}
+   }
    return;
   }
   if(track.kind!=='video')return;
