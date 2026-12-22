@@ -1,3 +1,5 @@
+import {FlipHorizontal2} from 'lucide-react';
+import {useCameraPreview} from '../hooks/useCameraPreview';
 import {useCallWindow} from './CallWindow';
 import {registerAutomaticVideo} from '../services/ongoingCall';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
@@ -109,6 +111,10 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [showSasInfo, setShowSasInfo] = useState(false);
   const [showSelf,setShowSelf]=useState(false);
   const [fitFrame,setFitFrame]=useState(false);
+  const preview=useCameraPreview(localStream,cameraFacing,dualCamera||!!call?.isScreenSharing);
+  // Echo returns our own camera. Real participants and presentations always
+  // keep their transmitted orientation, including in the floating window.
+  const echoPreview=call?.isLoopbackEcho?preview.className:'';
   const sharedContent=call?.isLoopbackEcho?call.isScreenSharing||dualCamera:!!call?.remoteFullFrame;
   useEffect(()=>{setFitFrame(false);},[call?.callId]);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
@@ -295,7 +301,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           onClick={e=>{if(e.detail!==0&&suppressPreviewTap.current){suppressPreviewTap.current=false;return;}setShowSelf(false);setMinimized(false);}}
           onKeyDown={e=>{const delta:Record<string,[number,number]>={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]};const v=delta[e.key];if(!v)return;e.preventDefault();const r=miniRef.current?.getBoundingClientRect();if(r)setMiniPosition(clampMini(r.left+v[0],r.top+v[1]));}}>
           {videoStage ? <>
-            <video ref={remoteVideoRef} autoPlay muted playsInline/>
+            <video ref={remoteVideoRef} autoPlay muted playsInline className={echoPreview}/>
             {!hasRemoteVideoTrack&&<span className="ps-mini-wait">Waiting for video</span>}
           </> : <><PhoneCall size={17}/>Ongoing call</>}
         </button>
@@ -422,6 +428,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           {callWindow.floatButton}
           {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Chat during call" title="Chat during call" onClick={()=>{setShowSelf(false);setMinimized(true);onOpenChat();}} className="inline-flex items-center justify-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><MessageSquare size={17}/><span className="hidden sm:inline text-xs">Chat</span></button>}
           <button
+            aria-label="Verify call security" aria-expanded={showSasInfo}
             onClick={() => setShowSasInfo((prev) => !prev)}
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-xs font-mono text-[#E9EDEF] hover:bg-[#2A3942] transition-colors whitespace-nowrap"
           >
@@ -494,7 +501,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             <button type="button" className="paksap-video-tile" data-video-tile="remote" data-fit={fitFrame||sharedContent?'contain':'cover'}
               aria-label={showSelf?'Hide your camera preview and call controls':'Show your camera preview and call controls'} aria-pressed={showSelf} onClick={()=>setShowSelf(v=>!v)}>
               {/* Keep the decoder attached across transient RTP mute/unmute events. */}
-              <video ref={remoteVideoRef} autoPlay playsInline muted className="paksap-call-video" />
+              <video ref={remoteVideoRef} autoPlay playsInline muted className={`paksap-call-video ${echoPreview}`} />
               {!hasRemoteVideoTrack&&(
                 <div className="paksap-video-placeholder">
                   <div className="paksap-video-avatar">{call.peerPhoto?<img src={call.peerPhoto} alt="" referrerPolicy="no-referrer"/>:<MonogramAvatar name={call.peerName}/>}</div>
@@ -504,11 +511,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
             </button>
             <div ref={selfPreview.ref} data-video-tile="local" className="paksap-video-tile paksap-self-preview"
-              data-fit="contain" hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
+              data-fit={dualCamera||call.isScreenSharing?"contain":"cover"} hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
               style={selfPreview.position?{left:selfPreview.position.left,top:selfPreview.position.top,right:'auto',bottom:'auto'}:undefined}
               {...selfPreview.handlers}>
               {hasLocalVideoTrack?<video ref={localVideoRef} autoPlay playsInline muted
-                className={`paksap-call-video ${dualCamera||call.isScreenSharing||currentFacing==='environment'?'':'-scale-x-100'}`} />:(
+                className={`paksap-call-video ${preview.className}`} />:(
                 <div className="paksap-video-placeholder"><VideoOff className="w-7 h-7"/><span>Camera off</span></div>
               )}
               <span className="paksap-video-label">{dualCamera?'You · both cameras':'You'}</span>
@@ -569,101 +576,113 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         {callWindow.notice&&<p role="status" className="ps-mini-status">{callWindow.notice}</p>}
         {cameraNotice&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{cameraNotice}</p>}
         {(screenShareFeedback||screenShareNotice)&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{screenShareFeedback||screenShareNotice} {!screenCaptureAvailable&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]"> Installation options</a>}</p>}
-        <div className="flex flex-wrap justify-center max-w-full items-center gap-1 sm:gap-4 bg-[#111B21]/95 border border-[#2A3942] rounded-2xl px-2 sm:px-4 py-3">
-          {videoStage&&!sharedContent&&<button type="button" onClick={()=>setFitFrame(v=>!v)}
-            className="ps-video-fit rounded-xl" aria-label={fitFrame?'Fill screen':'Show full frame'}>
-            {fitFrame?<Maximize2 size={18}/>:<Minimize2 size={18}/>}
-            <span>{fitFrame?'Fill screen':'Full frame'}</span>
-          </button>}
-          <button
-            onClick={onToggleSpeaker}
-            aria-label={call.isSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
-            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
-              call.isSpeakerMuted
-                ? 'bg-[#2A3942] text-[#EA4335]'
-                : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
-            }`}
-          >
-            {call.isSpeakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-          </button>
-
-          {isVideo ? (
+        <div className="ps-call-dock flex flex-wrap justify-center max-w-full items-center gap-1 sm:gap-4 bg-[#111B21]/95 border border-[#2A3942] rounded-2xl px-2 sm:px-4 py-3">
+          <div className="ps-call-extras">
+            {videoStage&&!sharedContent&&<button type="button" onClick={()=>setFitFrame(v=>!v)}
+              className="ps-video-fit rounded-xl" title={fitFrame?'Fill screen':'Show full frame'} aria-label={fitFrame?'Fill screen':'Show full frame'}>
+              {fitFrame?<Maximize2 size={18}/>:<Minimize2 size={18}/>}
+              <span>{fitFrame?'Fill screen':'Full frame'}</span>
+            </button>}
+            {isVideo&&preview.available&&!call.isCameraOff&&<button type="button" title="Mirror your preview only"
+              aria-label="Mirror my preview" aria-pressed={preview.mirrored} onClick={preview.toggle}>
+              <FlipHorizontal2 size={20}/><span>Mirror</span>
+            </button>}
+            {isVideo&&onToggleDualCamera&&<button type="button" onClick={onToggleDualCamera} aria-label={dualCamera?'Turn off both cameras':'Use both cameras'} aria-pressed={dualCamera}
+              title={dualCamera?'Return to one camera':'Share front and rear cameras together'}
+              disabled={cameraSwitching||screenSharePending||call.isScreenSharing||call.isCameraOff||!hasLocalVideoTrack||call.status!=='connected'}
+              className="paksap-dual-camera min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-xl bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40">
+              <LayoutGrid size={20}/><span className="text-[11px] font-semibold">{dualCamera?'Both on':'Both'}</span>
+            </button>}
             <button
-              onClick={onToggleCamera}
-              disabled={call.isScreenSharing||screenSharePending||cameraSwitching}
-              title={call.isScreenSharing?'Stop screen sharing to change camera':''}
-              aria-label={call.isCameraOff ? 'Turn camera on' : 'Turn camera off'}
+              onClick={()=>{
+                if(cameraSwitching||screenSharePending)return;
+                if(dualCamera){setScreenShareNotice('Turn off Both cameras before sharing your screen.');return;}
+                if(screenCaptureKind()==='unavailable'&&!call.isScreenSharing){setScreenShareNotice(screenCaptureHelp());return;}
+                if(call.status!=='connected'){setScreenShareNotice('Wait for the call to connect first.');return;}
+                setScreenShareNotice('');onToggleScreenShare();
+              }}
+              disabled={screenSharePending||cameraSwitching}
+              title={screenCaptureAvailable?'Share screen':'See screen-sharing options for this device'}
+              aria-pressed={call.isScreenSharing}
+              aria-label={call.isScreenSharing ? 'Stop screen sharing' : screenSharePending?'Requesting screen sharing':'Share screen'}
               className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
-                call.isCameraOff
+                call.isScreenSharing
+                  ? 'bg-[#00A884] text-[#0B141A]'
+                  : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
+              }`}
+            >
+              <MonitorUp className="w-5 h-5" />
+              {videoStage&&<span>{call.isScreenSharing?'Stop share':screenSharePending?'Waiting…':'Share'}</span>}
+            </button>
+          </div>
+          <div className="ps-call-primary">
+            <button
+              onClick={onToggleSpeaker}
+              aria-pressed={call.isSpeakerMuted}
+              aria-label={call.isSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
+                call.isSpeakerMuted
                   ? 'bg-[#2A3942] text-[#EA4335]'
                   : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
               }`}
             >
-              {call.isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              {call.isSpeakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
             </button>
-          ) : (
+
+            {isVideo ? (
+              <button
+                onClick={onToggleCamera}
+                disabled={call.isScreenSharing||screenSharePending||cameraSwitching}
+                title={call.isScreenSharing?'Stop screen sharing to change camera':''}
+                aria-pressed={call.isCameraOff}
+                aria-label={call.isCameraOff ? 'Turn camera on' : 'Turn camera off'}
+                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
+                  call.isCameraOff
+                    ? 'bg-[#2A3942] text-[#EA4335]'
+                    : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
+                }`}
+              >
+                {call.isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+              </button>
+            ) : (
+              <button
+                onClick={onUpgradeToVideo}
+                aria-label="Switch to video call"
+                className="min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-1.5 rounded-xl bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942] transition-colors text-xs font-medium whitespace-nowrap"
+              >
+                <Video className="w-4 h-4 text-[#00A884]" />
+                <span className="hidden sm:inline">Video</span>
+              </button>
+            )}
+
+            {isVideo&&onSwitchCamera&&<button type="button" onClick={onSwitchCamera}
+              aria-label={'Switch to '+cameraTarget+' camera'} title={call.isScreenSharing?'Stop screen sharing before switching camera':call.isCameraOff?'Turn the camera on first':'Switch to '+cameraTarget+' camera'}
+              disabled={dualCamera||cameraSwitching||screenSharePending||call.isScreenSharing||call.isCameraOff||!hasLocalVideoTrack||call.status!=='connected'}
+              className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-xl bg-[var(--ps-control)] text-[var(--ps-accent)] hover:bg-[var(--ps-raised)] disabled:opacity-40">
+              <SwitchCamera size={21}/><span className="ps-flip-label text-[11px] font-semibold">{cameraSwitching?'Switching…':cameraTarget==='back'?'Back':'Front'}</span>
+            </button>}
+
             <button
-              onClick={onUpgradeToVideo}
-              aria-label="Switch to video call"
-              className="min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-1.5 rounded-xl bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942] transition-colors text-xs font-medium whitespace-nowrap"
+              onClick={onToggleMic}
+              aria-pressed={call.isMicMuted}
+              aria-label={call.isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
+                call.isMicMuted
+                  ? 'bg-[#EA4335]/20 text-[#EA4335]'
+                  : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
+              }`}
             >
-              <Video className="w-4 h-4 text-[#00A884]" />
-              <span className="hidden sm:inline">Video</span>
+              {call.isMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
             </button>
-          )}
 
-          {isVideo&&onSwitchCamera&&<button type="button" onClick={onSwitchCamera}
-            aria-label={'Switch to '+cameraTarget+' camera'} title={call.isScreenSharing?'Stop screen sharing before switching camera':call.isCameraOff?'Turn the camera on first':'Switch to '+cameraTarget+' camera'}
-            disabled={dualCamera||cameraSwitching||screenSharePending||call.isScreenSharing||call.isCameraOff||!hasLocalVideoTrack||call.status!=='connected'}
-            className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-xl bg-[var(--ps-control)] text-[var(--ps-accent)] hover:bg-[var(--ps-raised)] disabled:opacity-40">
-            <SwitchCamera size={21}/><span className="text-[11px] font-semibold">{cameraSwitching?'Switching…':cameraTarget==='back'?'Back':'Front'}</span>
-          </button>}
-
-          {isVideo&&onToggleDualCamera&&<button type="button" onClick={onToggleDualCamera} aria-label={dualCamera?'Turn off both cameras':'Use both cameras'} aria-pressed={dualCamera}
-            title={dualCamera?'Return to one camera':'Share front and rear cameras together'}
-            disabled={cameraSwitching||screenSharePending||call.isScreenSharing||call.isCameraOff||!hasLocalVideoTrack||call.status!=='connected'}
-            className="paksap-dual-camera min-h-[44px] px-2 flex items-center justify-center gap-1 rounded-xl bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40">
-            <LayoutGrid size={20}/><span className="text-[11px] font-semibold">{dualCamera?'Both on':'Both cameras'}</span>
-          </button>}
-          <button
-            onClick={()=>{
-              if(cameraSwitching||screenSharePending)return;
-              if(dualCamera){setScreenShareNotice('Turn off Both cameras before sharing your screen.');return;}
-              if(screenCaptureKind()==='unavailable'&&!call.isScreenSharing){setScreenShareNotice(screenCaptureHelp());return;}
-              if(call.status!=='connected'){setScreenShareNotice('Wait for the call to connect first.');return;}
-              setScreenShareNotice('');onToggleScreenShare();
-            }}
-            disabled={screenSharePending||cameraSwitching}
-            title={screenCaptureAvailable?'Share screen':'See screen-sharing options for this device'}
-            aria-label={call.isScreenSharing ? 'Stop screen sharing' : screenSharePending?'Requesting screen sharing':'Share screen'}
-            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
-              call.isScreenSharing
-                ? 'bg-[#00A884] text-[#0B141A]'
-                : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
-            }`}
-          >
-            <MonitorUp className="w-5 h-5" />
-          </button>
-
-          <button
-            onClick={onToggleMic}
-            aria-label={call.isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
-            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
-              call.isMicMuted
-                ? 'bg-[#EA4335]/20 text-[#EA4335]'
-                : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
-            }`}
-          >
-            {call.isMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
-
-          <button
-            onClick={onHangup}
-            data-paksap-action="end-call" aria-label="End call"
-            className="min-w-[56px] min-h-[44px] px-5 flex items-center justify-center rounded-xl bg-[#EA4335] text-white hover:bg-red-600 transition-colors"
-          >
-            <PhoneOff className="w-5 h-5" />
-          </button>
+            <button
+              onClick={onHangup}
+              data-paksap-action="end-call" aria-label="End call"
+              className="min-w-[56px] min-h-[44px] px-5 flex items-center justify-center rounded-xl bg-[#EA4335] text-white hover:bg-red-600 transition-colors"
+            >
+              <PhoneOff className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </footer>
     </div>{callWindow.dialog}</>

@@ -183,19 +183,30 @@ try {
  await a.eval(`(()=>{const input=document.querySelector('[aria-label="Type a message"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Quick reaction test');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
  await until(()=>a.eval(`!document.querySelector('[aria-label="Send encrypted message"]').disabled`),'send ready');
  await click(a,'[aria-label="Send encrypted message"]');
- await until(()=>b.eval(`!!document.querySelector('.paksap-message-bubble[data-quick-react=true]')`),'received a message',10000);
- const measure=()=>b.eval(`(()=>{const r=document.querySelector('.paksap-message-bubble[data-quick-react=true] p').getBoundingClientRect();return{x:r.left+10,y:r.top+8}})()`);
+ // Location cards are also reactable messages. Wait for the new text itself
+ // and hit-test it after layout, including after the reaction badge changes.
+ const message=`[...document.querySelectorAll('.paksap-message-bubble[data-quick-react=true] p')].find(p=>p.textContent==='Quick reaction test')`;
+ const measure=()=>until(()=>b.eval(`(()=>{
+   const p=${message};if(!p)return null;
+   const r=p.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   return p.contains(document.elementFromPoint(x,y))?{x,y}:null;
+ })()`),'visible, touchable reaction test message',10000);
+ await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
  let point=await measure();
  const touch=async(type,delta=0)=>b.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:point.x,y:point.y+delta}]});
- await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
  await touch('touchStart');await touch('touchMove',-38);await sleep(520);await touch('touchEnd');
  check(await b.eval('!document.querySelector(".ps-reaction-strip")'),'Scrolling cancels press');
  for(const [n,action] of [[1,'React 👍'],[2,'Remove reaction 👍'],[3,'More message actions']]){
    point=await measure();
-   await touch('touchStart');await sleep(480);await touch('touchEnd');await sleep(100);
+   await touch('touchStart');
+   try{await until(()=>b.eval(`!!document.querySelector('.ps-reaction-strip')`),'reaction strip on long press',2000);}
+   finally{await touch('touchEnd');}
    check(await b.eval(`document.querySelectorAll('.ps-reaction-strip button').length===8`),'Six quick reactions and two action buttons');
    await click(b,'[aria-label="'+action+'"]');
-   if(n<3)await until(async()=>await a.eval(`!!document.querySelector('[aria-label="Reaction 👍"]')===${n===1}`)&&await b.eval(`!!document.querySelector('[aria-label="Reaction 👍"]')===${n===1}&&!document.querySelector('.ps-reaction-strip')`),'reaction delivered or removed',10000);
+   if(n<3){
+     const applied=`(()=>{const p=[...document.querySelectorAll('.paksap-message-bubble p')].find(el=>el.textContent==='Quick reaction test');return !!p&&!!p.closest('.paksap-message-bubble').querySelector('[aria-label="Reaction 👍"]')===${n===1}})()`;
+     await until(async()=>await a.eval(applied)&&await b.eval(applied+`&&!document.querySelector('.ps-reaction-strip')`),'reaction delivered or removed on the test message',10000);
+   }
    else await until(()=>b.eval(`!!document.querySelector('[aria-label="Quick message actions"]')`),'More actions');
  }
  console.log('Real long press, two-account emoji send/remove and secondary actions: PASS');

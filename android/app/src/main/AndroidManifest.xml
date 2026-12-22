@@ -33,6 +33,7 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
+            android:screenOrientation="fullUser"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">

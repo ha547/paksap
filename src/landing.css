@@ -268,3 +268,24 @@
 @media(prefers-reduced-motion:reduce){
   .site-home :is(button,a){transition:none;transform:none}
 }
+
+/* Keep sign-in immediately accessible on the installed home screen. */
+.site-home[data-installed-shell=true]{
+  padding-inline:env(safe-area-inset-left) env(safe-area-inset-right);
+  padding-bottom:env(safe-area-inset-bottom);
+}
+.site-home[data-installed-shell=true] .site-header{padding-top:env(safe-area-inset-top)}
+.site-home[data-installed-shell=true] #login-actions{scroll-margin-top:calc(94px + env(safe-area-inset-top))}
+@media(max-width:1023px){
+  .site-home[data-installed-shell=true] #login{max-width:590px;width:100%;padding:12px 14px 24px}
+  .site-home[data-installed-shell=true] .paksap-public-hero-copy{min-height:0;padding:clamp(76px,28vw,166px) 18px 16px}
+  .site-home[data-installed-shell=true] .paksap-public-hero-copy h1{font-size:clamp(22px,6.2vw,31px)}
+  .site-home[data-installed-shell=true] .paksap-public-hero-copy p{font-size:14px;line-height:1.45;margin-top:6px}
+  .site-home[data-installed-shell=true] .paksap-public-hero-photo img{object-fit:cover;object-position:center 32%}
+  .site-home[data-installed-shell=true] .paksap-public-hero-photo::after{background:linear-gradient(0deg,#06192ff7,#06192fd6 32%,#06192f0d 80%)}
+}
+@media(max-height:500px) and (min-width:620px){
+  .site-home[data-installed-shell=true] #login{max-width:980px}
+  .site-home[data-installed-shell=true] .paksap-public-hero{grid-template-columns:1fr 1.2fr;align-items:start}
+  .site-home[data-installed-shell=true] .site-header{position:relative}
+}

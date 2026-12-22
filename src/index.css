@@ -538,3 +538,115 @@ html[data-paksap-native-pip=true] .ps-native-voice {
 .paksap-call-overlay>.ps-resume-call{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;width:max-content;max-width:90%}
 #paksap-install-help a{display:block;text-decoration:underline;margin-bottom:16px}
 #paksap-install-help[open]{position:fixed;inset:0;z-index:9999;max-height:90vh;overflow:auto}
+
+/* One reflection for the local selfie only. Older WebViews lack the
+   individual CSS scale property. Keep transform and scale mutually exclusive. */
+@supports not (scale: -1 1){
+  video.-scale-x-100{transform:scaleX(-1)}
+}
+.ps-call-primary,.ps-call-extras{display:contents}
+.paksap-call-overlay[data-video-stage=true] {
+  --dock-offset:94px;
+  --call-ink:#f5f9ff;
+  --call-button:#25374e;
+}
+.paksap-call-overlay[data-video-stage=true]>header{
+  background:linear-gradient(180deg,#040f21de,transparent);padding:12px clamp(10px,2vw,24px) 6px;
+}
+.paksap-call-overlay[data-video-stage=true]>header :is(h2,span){color:var(--call-ink)}
+.paksap-call-overlay[data-video-stage=true]>header button{
+  color:#fff;background:#0c1b30cf;border-radius:50%;height:42px;min-width:42px;justify-content:center;
+}
+.paksap-call-overlay[data-video-stage=true]>header button:has(span){border-radius:24px}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-network{
+  width:fit-content;max-width:100%;border-radius:20px;gap:8px 16px;padding:7px 12px;min-height:34px;
+}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-network[data-quality=good]{color:#a8f1d6!important}
+.paksap-call-overlay[data-video-stage=true] .ps-call-quality{padding:0 clamp(10px,2vw,24px) 6px}
+.paksap-call-overlay[data-video-stage=true] .paksap-call-network-details{top:100%}
+.paksap-call-overlay[data-video-stage=true] .paksap-self-preview{
+  bottom:calc(var(--dock-offset) + env(safe-area-inset-bottom));right:calc(12px + env(safe-area-inset-right));
+  max-height:34dvh;box-shadow:0 3px 15px #02081466!important;
+}
+.paksap-call-overlay[data-video-stage=true]>footer{
+  margin-top:auto;max-height:48dvh;padding:12px 8px 16px;
+  background:linear-gradient(to top,#030a189e,transparent);pointer-events:none;
+}
+.paksap-call-overlay[data-video-stage=true]>footer>*{pointer-events:auto}
+.paksap-call-overlay[data-video-stage=true]>footer>.ps-call-dock{
+  display:flex;align-items:center;flex-wrap:nowrap;gap:12px;flex-shrink:0;
+  background:#0c192eee!important;border-radius:38px;padding:8px 10px;box-shadow:0 4px 16px #030a183d;
+}
+.ps-call-dock .ps-call-extras,.ps-call-dock .ps-call-primary{min-width:0}
+[data-video-stage=true] .ps-call-dock :is(.ps-call-extras,.ps-call-primary){
+  display:flex;align-items:center;justify-content:center;gap:clamp(5px,1.5vw,14px);
+}
+[data-video-stage=true] .ps-call-dock .ps-call-extras{gap:4px}
+[data-video-stage=true] .ps-call-dock .ps-call-extras:not(:empty){padding-right:10px;border-right:1px solid #ffffff38}
+[data-video-stage=true] .ps-call-dock .ps-call-extras:empty{display:none}
+.paksap-call-overlay[data-video-stage=true] .ps-call-dock button,
+[data-group-live=true] footer .ps-group-mirror{
+  display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
+  padding:0;width:48px;height:48px;min-width:44px;border-radius:50%;background:var(--call-button,#25374e);
+  color:#f4f8ff;box-shadow:none;transition:background-color .14s ease;
+}
+.paksap-call-overlay[data-video-stage=true] .ps-call-extras button{
+  flex-direction:column;gap:3px;border-radius:16px;background:transparent;width:62px;height:48px;
+}
+.paksap-call-overlay[data-video-stage=true] .ps-call-extras span{font-size:11px;line-height:1.15;font-weight:600}
+.paksap-call-overlay[data-video-stage=true] .ps-flip-label{display:none}
+.paksap-call-overlay[data-video-stage=true] .ps-call-primary svg{width:22px;height:22px}
+.paksap-call-overlay[data-video-stage=true] .ps-call-dock button[aria-pressed=true],
+[data-group-live=true] footer .ps-group-mirror[aria-pressed=true]{background:#c6e2ff!important;color:#092448!important}
+.paksap-call-overlay[data-video-stage=true] .ps-call-dock button[data-paksap-action=end-call],
+[data-group-live=true] footer button[data-paksap-action=end-call]{background:#d52e49!important;color:white;border-radius:28px}
+.paksap-call-overlay[data-video-stage=true] .ps-call-dock button[data-paksap-action=end-call]{width:62px}
+.paksap-call-overlay[data-video-stage=true] .ps-call-dock button:hover:enabled{filter:brightness(1.15)}
+.paksap-call-overlay[data-video-stage=true] .ps-call-dock button:focus-visible{outline:3px solid white;outline-offset:2px}
+.paksap-call-overlay[data-video-stage=true][data-controls-visible=false]>footer>*{pointer-events:none}
+[data-group-live=true] footer{padding:8px 8px calc(8px + env(safe-area-inset-bottom));max-height:40dvh;overflow:auto}
+[data-group-live=true] .paksap-group-self{bottom:calc(90px + env(safe-area-inset-bottom));right:calc(12px + env(safe-area-inset-right))}
+@media(max-width:740px){
+  [data-group-live=true] footer{gap:5px}
+  [data-group-live=true] footer button{min-height:44px;min-width:44px;padding:9px}
+  [data-group-live=true] footer button span{display:none}
+}
+@media(max-width:640px),(max-height:460px){
+  .paksap-call-overlay[data-video-stage=true] .ps-call-primary button{width:44px;height:44px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-primary button[data-paksap-action=end-call]{width:52px}
+  .paksap-call-overlay[data-video-stage=true]>header button span{display:none}
+  .paksap-call-overlay[data-video-stage=true]>header button{padding:0;width:40px;height:40px;min-width:40px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-extras button{width:54px}
+}
+@media(max-width:575px){
+  .paksap-call-overlay[data-video-stage=true]{--dock-offset:148px}
+  .paksap-call-overlay[data-video-stage=true]>footer>.ps-call-dock{flex-direction:column;border-radius:28px;gap:8px;padding:8px 10px 10px;width:min(344px,100%)}
+  [data-video-stage=true] .ps-call-dock :is(.ps-call-extras,.ps-call-primary){width:100%;gap:4px;justify-content:space-evenly}
+  [data-video-stage=true] .ps-call-dock .ps-call-extras:not(:empty){border-right:0;border-bottom:1px solid #ffffff29;padding:0 0 7px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-extras button{width:24%;max-width:72px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-primary button[data-paksap-action=end-call]{width:clamp(46px,16vw,64px)}
+}
+@media(max-height:460px){
+  .paksap-call-overlay[data-video-stage=true]>header{padding-block:4px}
+  .paksap-call-overlay[data-video-stage=true]>footer{padding-block:4px 6px}
+  .paksap-call-overlay[data-video-stage=true]{--dock-offset:80px}
+  .paksap-call-overlay[data-video-stage=true] .paksap-self-preview{max-height:30dvh}
+}
+@media(max-height:460px) and (min-width:480px) and (max-width:740px){
+  .paksap-call-overlay[data-video-stage=true]>footer>.ps-call-dock{width:auto;flex-direction:row;padding:6px;gap:4px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-dock .ps-call-extras:not(:empty){width:auto;padding:0 5px 0 0;border-bottom:0;border-right:1px solid #ffffff38}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-dock .ps-call-primary{width:auto;gap:4px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-extras button{width:44px;height:44px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-extras span{display:none}
+}
+@media(max-width:479px) and (max-height:460px){
+  .paksap-call-overlay[data-video-stage=true]{--dock-offset:128px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-extras button{height:44px}
+  .paksap-call-overlay[data-video-stage=true] .ps-call-extras span{display:none}
+}
+@media(max-width:340px){
+  .paksap-call-overlay[data-video-stage=true]>header{gap:4px;padding-inline:6px}
+  .paksap-call-overlay[data-video-stage=true]>header button{width:38px;min-width:38px}
+  .paksap-call-overlay[data-video-stage=true] .paksap-call-network-rates{display:none}
+  .paksap-call-overlay[data-video-stage=true]>footer>.ps-call-dock{padding-inline:6px}
+}

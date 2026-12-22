@@ -60,3 +60,11 @@ test('repeated PiP requests keep the same video and cleanup leaves other session
   assert.equal(closed,1);
  }finally{if(previous)Object.defineProperty(globalThis,'document',previous);else Reflect.deleteProperty(globalThis,'document');}
 });
+
+test('both landscape directions are available without restarting the Android call activity',()=>{
+  const manifest=readFileSync(new URL('../android/app/src/main/AndroidManifest.xml',import.meta.url),'utf8');
+  const webManifest=JSON.parse(readFileSync(new URL('../public/manifest.webmanifest',import.meta.url),'utf8'));
+  assert.match(manifest,/android:screenOrientation="fullUser"/);
+  assert.match(manifest,/android:configChanges="[^"]*orientation[^"]*screenSize/);
+  assert.equal(webManifest.orientation,'any');
+});

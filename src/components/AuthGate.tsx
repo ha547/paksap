@@ -85,6 +85,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [showCompanion,setShowCompanion]=useState(!!initialRoomCode);
   const companionVisible=showCompanion&&!accountUser&&!openingPhase&&!signingIn;
   const publicLanding=!installed&&!accountUser&&!recoveryOwnerId;
+  // Installed clients open the same sign-in and support UI first. Account
+  // recovery and direct invites keep their dedicated, compact flows.
+  const installedLanding=installed&&!accountUser&&!recoveryOwnerId&&!initialRoomCode&&!/(?:^#|&)(?:connect|group)=/.test(location.hash);
+  const useHero=publicLanding||installedLanding;
   const beginSetup=useBeginSetup();
   const onLogin=useCallback(()=>{
     beginSetup();
@@ -92,9 +96,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     panel?.focus({preventScroll:true});
     panel?.scrollIntoView({block:'start'});
   },[beginSetup]);
-  const showSite=publicLanding&&!initialRoomCode&&!/(?:^#|&)(?:connect|group)=/.test(location.hash);
+  const showSite=installedLanding||publicLanding&&!initialRoomCode&&!/(?:^#|&)(?:connect|group)=/.test(location.hash);
   useEffect(()=>{
-    if(!publicLanding)return;
+    if(!useHero)return;
     if(!showSite){beginSetup();return;}
     const target=location.hash.slice(1);
     if(target==='login'||target==='paksap-account-form')onLogin();
@@ -103,7 +107,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       if(guide instanceof HTMLDetailsElement){guide.open=true;guide.scrollIntoView();}
     } else if(['features','calls','groups','privacy','crypto','status','business','apps','blog','help'].includes(target))
       document.getElementById(target)?.scrollIntoView();
-  },[showSite,publicLanding,beginSetup,onLogin]);
+  },[showSite,useHero,beginSetup,onLogin]);
   const [rightTab, setRightTab] = useState<'qr' | 'room'>(initialRoomCode ? 'room' : 'qr');
   useAppBackLayer(true,20,()=>{
     if(showPrimaryRecovery){if(!signingIn){setShowPrimaryRecovery(false);setConfirmPrimaryRecovery(false);setRecoveryPassword('');}return true;}
@@ -440,13 +444,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       {showBackup&&<BackupPanel ownerId={accountUser?.uid||recoveryOwnerId} initialMode={showBackup} onClose={()=>setShowBackup(null)}/>}
 
       <main>
-      {showSite&&<PublicStories onLogin={onLogin}/>}
-      <div id="login" className={`flex-1 min-w-0 w-full mx-auto px-3 sm:px-6 py-8 grid grid-cols-1 gap-8 items-start ${installed?(companionVisible?"max-w-5xl lg:grid-cols-12":"max-w-lg"):(companionVisible?"max-w-6xl lg:py-10 lg:grid-cols-12":"max-w-6xl lg:py-12")}`}>
+      {showSite&&!installed&&<PublicStories onLogin={onLogin}/>}
+      <div id="login" className={`flex-1 min-w-0 w-full mx-auto px-3 sm:px-6 py-8 grid grid-cols-1 gap-8 items-start ${installed&&!installedLanding?(companionVisible?"max-w-5xl lg:grid-cols-12":"max-w-lg"):(companionVisible?"max-w-6xl lg:py-10 lg:grid-cols-12":"max-w-6xl lg:py-12")}`}>
         {/* Left Hero Column */}
         <div className={`min-w-0 flex flex-col justify-between space-y-8 ${companionVisible?"lg:col-span-7":""}`}>
-          <div className={`grid min-w-0 gap-5 sm:gap-8 ${!installed&&!companionVisible?"lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start":""} ${publicLanding?"paksap-public-hero":""}`} data-compact={companionVisible?"true":"false"}>
-          <div className={`min-w-0 space-y-3 lg:space-y-4 ${publicLanding?"paksap-public-hero-copy":""}`}>
-            {publicLanding&&<div className="paksap-public-hero-photo" aria-hidden="true"><img src="/src/assets/images/paksap-friends-laughing.webp" alt="" width={1200} height={800} decoding="async" loading={showSite?"lazy":"eager"}/></div>}
+          <div className={`grid min-w-0 gap-5 sm:gap-8 ${(!installed||installedLanding)&&!companionVisible?"lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start":""} ${useHero?"paksap-public-hero":""}`} data-compact={companionVisible?"true":"false"}>
+          <div className={`min-w-0 space-y-3 lg:space-y-4 ${useHero?"paksap-public-hero-copy":""}`}>
+            {useHero&&<div className="paksap-public-hero-photo" aria-hidden="true"><img src="/src/assets/images/paksap-friends-laughing.webp" alt="" width={1200} height={800} decoding="async" loading={showSite&&!installed?"lazy":"eager"}/></div>}
             {!installed&&<div className="flex flex-wrap items-center gap-2 text-xs text-[#00A884] font-medium">
               <Lock className="w-3.5 h-3.5" />
               <span>Private messages</span>
@@ -455,7 +459,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
             </div>}
 
-            {showSite?<h2>Welcome to Paksap</h2>:<h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#E9EDEF] leading-tight text-balance">
+            {showSite&&!installed?<h2>Welcome to Paksap</h2>:<h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#E9EDEF] leading-tight text-balance">
               {installed?"Welcome to PAKSAP":"Stay connected. Keep your conversations private."}
             </h1>}
 
@@ -464,7 +468,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </p>
             {!installed&&<p className="text-sm text-[var(--ps-muted)] leading-relaxed">Already using PAKSAP elsewhere? Link this device with a QR code or restore an encrypted backup.</p>}
           </div>
-          <div id="login-actions" tabIndex={-1} onFocusCapture={beginSetup} className={`min-w-0 space-y-3 ${publicLanding?"paksap-public-hero-actions":""}`}>
+          <div id="login-actions" tabIndex={-1} onFocusCapture={beginSetup} className={`min-w-0 space-y-3 ${useHero?"paksap-public-hero-actions":""}`}>
 
             {openingPhase&&<AuthConnectionStatus key={openingPhase} phase={openingPhase} onRetry={()=>window.location.reload()}/>}
             {authError&&<div role="alert" className="flex gap-2 p-3 rounded-lg border border-[#ff8181]/50 bg-[#3A2024] text-[#ffb8b8] text-sm break-words"><XCircle size={19} className="shrink-0 mt-0.5"/><div className="min-w-0"><p className="font-semibold">{accountUser?"Account signed in":"Unable to continue"}</p><p>{authError}</p>{recoveryOwnerId&&<div className="mt-3 flex flex-wrap gap-2"><button className="px-3 py-2 rounded bg-[#00A884] text-[#0B141A] font-semibold" onClick={()=>setShowBackup('backup')}>Back up local data</button><button className="px-3 py-2 rounded border border-[#ff8181]/50" onClick={()=>setShowBackup('restore')}>Restore chat history</button></div>}<button className="mt-2 mr-3 underline" onClick={()=>window.location.reload()}>Retry connection</button>{onRecoverySignOut&&<button className="mt-2 underline" onClick={()=>void onRecoverySignOut()}>Sign out without deleting device data</button>}</div></div>}
@@ -720,6 +724,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           )}
         </div>}
       </div>
+      {installedLanding&&<PublicStories onLogin={onLogin} signedOutApp/>}
       {showSite&&<PublicResources/>}
       </main>
       {showSite?<PublicFooter onLogin={onLogin} onRestore={()=>setShowBackup('restore')}/>:<footer className="flex flex-wrap justify-center items-center gap-x-5 gap-y-2 px-4 py-5 border-t border-[var(--ps-line)] text-sm text-[var(--ps-muted)]"><a className="underline underline-offset-4" href="/downloads.html">Installation help</a><a className="underline underline-offset-4" href="mailto:infopaksap@gmail.com">Support: infopaksap@gmail.com</a></footer>}

@@ -444,10 +444,26 @@ window.videoCallTest=async()=>{
         check(getComputedStyle(video).objectFit==='contain','Full frame must show the entire source');
         host.querySelector('[aria-label="Fill screen"]').click();await wait();
         check(getComputedStyle(video).objectFit==='cover'&&remoteTile.querySelector('video')===video,'Fill must restore cropping without restarting the video');
-        check(footer.getBoundingClientRect().top<innerHeight/2,'Call controls are not over the upper video stage');
+        const dock=footer.querySelector('.ps-call-dock').getBoundingClientRect();
+        check(dock.top>innerHeight/2&&dock.bottom<=innerHeight+1&&dock.left>=0&&dock.right<=innerWidth+1,'Bottom call controls must stay on screen');
+        check([...footer.querySelectorAll('button')].every(button=>{
+          const r=button.getBoundingClientRect();
+          return r.width>=44&&r.height>=44&&button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        }),'Call actions must stay touchable');
         check(remoteTile.querySelector('.paksap-call-video')===video&&localTile.querySelector('.paksap-call-video')===localVideo,'Showing self remounted video elements');
         for(let attempt=0;attempt<40&&(!localVideo.srcObject||!localVideo.videoWidth);attempt++)await wait();
         check(localVideo.srcObject?.getVideoTracks()[0]===local.getVideoTracks()[0]&&localVideo.videoWidth>0,'Revealed self preview is not decoding the live local camera');
+        const mirrored=el=>{
+          const style=getComputedStyle(el);
+          return Number.parseFloat(style.scale)<0||new DOMMatrixReadOnly(style.transform==='none'?undefined:style.transform).a<0;
+        };
+        const mirror=host.querySelector('[aria-label="Mirror my preview"]');
+        const original=localVideo.srcObject.getVideoTracks()[0],initial=mirrored(localVideo);
+        check(!!mirror&&!mirrored(video)&&initial===(mirror.getAttribute('aria-pressed')==='true'),'Front preview must be independent from the remote video');
+        mirror.click();await wait();
+        check(mirrored(localVideo)!==initial&&!mirrored(video)&&localVideo.srcObject.getVideoTracks()[0]===original,'Mirror must change only the local view');
+        mirror.click();await wait();
+        check(mirrored(localVideo)===initial,'Mirror toggle must restore the original view');
         const beforeMove=localTile.getBoundingClientRect();
         localTile.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));await wait();
         const moved=localTile.getBoundingClientRect(),r=remoteTile.getBoundingClientRect();

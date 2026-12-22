@@ -185,9 +185,9 @@ function Business(){
   </section>;
 }
 
-export function PublicStories({onLogin}: LoginProps){
+export function PublicStories({onLogin,signedOutApp=false}: LoginProps & {signedOutApp?:boolean}){
   return <div className="site-stories">
-    <CityHero onLogin={onLogin}/>
+    {!signedOutApp&&<CityHero onLogin={onLogin}/>}
     <Greetings/>
     <Calls onLogin={onLogin}/>
     <div className="site-pair"><GroupPreview/><StatusPreview/></div>
