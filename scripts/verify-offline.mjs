@@ -124,7 +124,10 @@ try {
  // Voice notes require a real contact; Echo Vault intentionally rejects them.
  await click(b,'[aria-label="Record voice note"]');
  await until(()=>b.eval('!!document.querySelector(\'[aria-label="Stop and review voice note"]\')'),'recording active');
- await sleep(4500);await click(b,'[aria-label="Stop and review voice note"]');
+ await sleep(1200);await click(b,'[aria-label="Pause recording"]');
+ await until(()=>click(b,'[aria-label="Resume recording"]'),'paused recorder resumes');
+ await sleep(3500);await click(b,'[aria-label="Stop and review voice note"]');
+ await until(()=>b.eval('document.querySelectorAll(".vn-review .vn-bars i").length===44'),'waveform preview');
  await until(()=>textClick(b,'Send voice'),'send real-contact voice note');
  await until(()=>b.eval('!!document.querySelector(\'[aria-label="Play voice note"]\')'),'ordinary voice note saved');
  const playPosition=await b.eval(`(()=>{const el=document.querySelector('[aria-label="Play voice note"]');el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`);
@@ -147,6 +150,15 @@ try {
  await click(b,'[aria-label="Stop voice playback"]');await until(()=>b.eval('!document.querySelector(\'[aria-label="Ongoing voice playback"]\')'),'explicit stop clears player');
  check(true,'Voice playback continues after Back and stops via X');
  await until(()=>peerClick(b),'reopen peer after voice playback');
+ await until(()=>click(b,'.vn-delete'),'open voice note deletion');
+ await until(()=>textClick(b,'Delete for me'),'confirm local deletion');
+ await until(()=>b.eval('!document.querySelector(".vn-player")&&!document.querySelector(".vn-dialog[open]")'),'local recording removed');
+ await click(b,'.vn-mic');
+ await until(()=>b.eval('!!document.querySelector(".vn-dot[data-active=true]")'),'new recording active');
+ await sleep(900);await click(b,'[aria-label="Stop and review voice note"]');
+ await until(()=>click(b,'[aria-label="Delete recording"]'),'discard unsent recording');
+ await until(()=>b.eval('!document.querySelector(".vn-panel,.vn-player")'),'no audio sent after discard');
+ check(true,'Pause and resume recording, waveform preview, local deletion and draft discard');
  await b.send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
  await until(()=>b.eval('navigator.onLine===false'),'browser offline');
  await reload(b);
@@ -161,6 +173,7 @@ try {
  await click(b,'[data-nav=settings]');await until(()=>has(b,'Settings'),'open unvisited lazy settings screen');check(true,'Previously unvisited lazy settings screen loads offline');
  await click(b,'[data-nav=chats]');await until(()=>peerClick(b),'cached contact after reload');
  await until(()=>has(b,'Saved before offline fixture'),'saved chat history offline');check(true,'Encrypted saved conversation available offline');
+ check(await b.eval('!document.querySelector(".vn-player")'),'Deleted voice stays deleted across reload');
  await typeMessage(b,'Queued without internet fixture');await until(()=>has(b,'Queued without internet fixture'),'offline queued message');check(true,'Composed and queued message offline');
  await reload(b);await until(()=>b.eval('!!document.querySelector(".paksap-workspace-header")'),'second offline reopen');
  await until(()=>peerClick(b),'open contact after second offline reload');await until(()=>has(b,'Queued without internet fixture'),'durable offline queue');check(true,'Outbox persisted across offline reload');
@@ -187,7 +200,9 @@ try {
  await until(()=>connected(a),'caller real video connected',45000);await until(()=>connected(b),'callee real video connected',45000);
  const savedId=await until(()=>b.eval(`(async()=>{const {loadCallRejoin}=await import('/src/services/callRejoin.ts');return (await loadCallRejoin(${JSON.stringify(bp.uid)}))?.callId||null})()`),'encrypted local rejoin reference');
  await reload(b);
- await until(()=>has(a,'lost connection')||has(a,'Connection interrupted'),'remaining participant sees interrupted connection',45000);
+ // Check both reconnect states in the same render. A Promise on the left of ||
+ // always wins, even when it eventually resolves to false.
+ await until(()=>a.eval(`(()=>{const notice=document.querySelector('.paksap-reconnect-notice');return !!notice?.getClientRects().length&&/lost connection|Connection interrupted/.test(notice.textContent)})()`),'remaining participant sees interrupted connection',45000);
  await until(()=>b.eval('!!document.querySelector(\'[aria-label="Interrupted call"]\')'),'returning browser offers rejoin',45000);
  await until(()=>textClick(b,'Rejoin call','document.querySelector(\'[aria-label="Interrupted call"]\')'),'user explicitly rejoins');
  await until(()=>has(a,'Incoming Paksap video call'),'interrupted peer accepts a fresh incoming offer',45000);

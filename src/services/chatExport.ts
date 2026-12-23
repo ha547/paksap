@@ -6,12 +6,13 @@ const MAX_IMAGE_CHARS=280;
 
 export function messageSearchText(message: DecryptedMessage): string {
   if(isPollVoteMessage(message))return '';
-  if(message.msgType==='voice_note') return 'Voice message';
+  if(message.msgType==='voice_note'||message.voiceRecallState) return message.voiceRecallState&&!message.plaintext?'Voice note deleted':'Voice message';
   if(message.msgType==='file') {
     try {
       const prefix='PAKSAP_FILE_V1:';
       if(message.plaintext.startsWith(prefix)){
         const data=JSON.parse(message.plaintext.slice(prefix.length));
+        if(data.voiceNote&&String(data.mimeType).startsWith('audio/'))return 'Voice message';
         return typeof data.name==='string' ? 'Attachment: '+data.name.slice(0,500) : 'Attachment';
       }
     }catch{/* Never export the raw attachment descriptor. */}
