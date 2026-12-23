@@ -233,6 +233,12 @@ public partial class MainWindow : Window
     private void OpenPortableRemoval()
     {
         if (ongoingCall != null) { MessageBox.Show(this, "End your active call before removing PAKSAP."); return; }
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe")))
+        {
+            try { Process.Start(new ProcessStartInfo("ms-settings:appsfeatures") { UseShellExecute = true }); }
+            catch { MessageBox.Show(this, "Open Windows Settings, then Apps, then Installed apps. Find PAKSAP and choose Uninstall."); }
+            return;
+        }
         if (MessageBox.Show(this, "PAKSAP is distributed as a portable ZIP. Close it and remove the extracted application files in File Explorer. Local data may be lost. Other devices and your account are unaffected. Open the application location and close PAKSAP?", "Uninstall from this device", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable)) return;

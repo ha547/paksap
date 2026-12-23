@@ -47,8 +47,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Standalone PAKSAP activity with a bundled application shell. The HTTPS origin
- * is retained for the authenticated API and local encrypted storage; HTML, CSS,
- * JavaScript and static artwork are served from the signed APK, not a website. */
+ * is retained for the authenticated API and local encrypted storage. Signed
+ * assets provide the first and offline launch. The mobile edition also uses
+ * the official release worker for verified web content on this same origin. */
 public class MainActivity extends Activity {
     private static final String HOST = "paksap.com";
     // The previous storage origin is retained solely for explicit recovery of
@@ -59,7 +60,7 @@ public class MainActivity extends Activity {
     private String activeAppUrl(){return "https://"+activeHost+"/";}
     private void initializeStorageOrigin(){
         android.content.SharedPreferences prefs=getSharedPreferences("paksap-origin",MODE_PRIVATE);
-        if(prefs.getBoolean("official",false))return;
+        if("com.paksap.mobile".equals(getPackageName())||prefs.getBoolean("official",false))return;
         try{
             android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
             if(info.firstInstallTime<info.lastUpdateTime){activeHost=LEGACY_STORAGE_HOST;prefs.edit().putBoolean("hasLegacyStorage",true).apply();return;}
@@ -127,7 +128,7 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         String nativeRelease="";
-        if("com.paksap.messenger".equals(getPackageName())||"com.paksap.app".equals(getPackageName())){
+        if("com.paksap.mobile".equals(getPackageName())||"com.paksap.messenger".equals(getPackageName())||"com.paksap.app".equals(getPackageName())){
             try { nativeRelease=" PAKSAPNative/"+getPackageManager().getPackageInfo(getPackageName(),0).versionCode+" PAKSAPNativePackage/"+getPackageName(); }
             catch(Exception ignored) {}
         }

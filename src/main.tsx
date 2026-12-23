@@ -4,7 +4,7 @@ import App from './App.tsx';
 import {PermissionBoundary} from './components/StartupPermissions';
 import './index.css';
 import './theme.css';
-import {installAutomaticWebUpdates,installNativeReleaseChecks,updateSafe} from './services/appUpdates';
+import {installAutomaticWebUpdates,installNativeReleaseChecks,updateSafe,usesBundledShellOnly} from './services/appUpdates';
 
 // Recover once when a deployment replaces a lazy-loaded versioned chunk.
 // Do not clear caches containing local records or enter a reload loop.
@@ -23,11 +23,13 @@ createRoot(document.getElementById('root')!).render(welcome
 if(import.meta.env.PROD)installNativeReleaseChecks();
 
 // The release worker saves only public build files, including all lazy chunks.
-// Native Android has a separate bundled shell. Loopback is a secure test origin.
-if (/PAKSAPAndroid\//.test(navigator.userAgent)&&'serviceWorker' in navigator) {
+// The new Android client boots from signed assets, then uses the release
+// worker on the official origin. Keep older packages and recovery origins isolated.
+const bundledOnly=usesBundledShellOnly(navigator.userAgent,location.origin);
+if (bundledOnly&&'serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then(registrations=>Promise.all(registrations.map(r=>r.unregister()))).catch(()=>{});
 }
-if (import.meta.env.PROD && 'serviceWorker' in navigator && window.isSecureContext && !/PAKSAPAndroid\//.test(navigator.userAgent)) {
+if (import.meta.env.PROD && 'serviceWorker' in navigator && window.isSecureContext && !bundledOnly) {
   navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(registration=>installAutomaticWebUpdates(registration)).catch(()=>undefined);
   // Request durable browser storage where supported; users and browsers can
   // still explicitly remove local storage.

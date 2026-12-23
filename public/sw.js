@@ -7,17 +7,32 @@ const CACHE=PREFIX+release.version;
 const assets=new Set(release.assets.map(([path])=>path));
 const staticPath=path=>path==='/'?'/index.html':path;
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+// Look only in our last public shell, never in API or personal caches.
+// A same-named file is reusable only when its bytes match the new release.
+async function verified(response,expected){
+  if(!response?.ok||response.type!=='basic')return false;
+  return !expected||hex(await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer()))===expected;
+}
+async function installAsset(cache,previous,path,expected){
+  if(previous&&expected){
+    try{
+      const saved=await previous.match(path);
+      if(await verified(saved,expected)){await cache.put(path,saved);return;}
+    }catch{/* An evicted or unreadable entry is a normal cache miss. */}
+  }
+  const response=await fetch(path,{cache:'reload',credentials:'omit',redirect:'error'});
+  if(!await verified(response,expected))throw Error('Offline asset version mismatch: '+path);
+  await cache.put(path,response);
+}
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   try{
+    const prior=(await caches.keys()).reverse().find(name=>name.startsWith(PREFIX)&&name!==CACHE);
+    const previous=prior?await caches.open(prior):null;
     const cache=await caches.open(CACHE);
     // A release is usable only when ALL its public assets were saved and verified.
     for(let i=0;i<release.assets.length;i+=8){
-      const results=await Promise.allSettled(release.assets.slice(i,i+8).map(async([path,expected])=>{
-        const response=await fetch(path,{cache:'reload',credentials:'omit',redirect:'error'});
-        if(!response.ok||response.type!=='basic')throw Error('Offline asset unavailable: '+path);
-        if(expected&&hex(await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer()))!==expected)throw Error('Offline asset version mismatch: '+path);
-        await cache.put(path,response);
-      }));
+      const results=await Promise.allSettled(release.assets.slice(i,i+8).map(([path,expected])=>
+        installAsset(cache,previous,path,expected)));
       if(results.some(r=>r.status==='rejected'))throw Error('Incomplete offline shell');
     }
     await self.skipWaiting();

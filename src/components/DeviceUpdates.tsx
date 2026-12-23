@@ -1,5 +1,5 @@
 import {useState,useSyncExternalStore} from 'react';
-import {checkForNativeUpdate,checkForWebUpdate,hasPendingWebUpdate,isInstalledApp,nativeUpdateOffer,setWebUpdatesEnabled,subscribeWebUpdate,webUpdatesEnabled} from '../services/appUpdates';
+import {usesBundledShellOnly,checkForNativeUpdate,checkForWebUpdate,hasPendingWebUpdate,isInstalledApp,nativeUpdateOffer,setWebUpdatesEnabled,subscribeWebUpdate,webUpdatesEnabled} from '../services/appUpdates';
 
 export function DeviceUpdates(){
   const automatic=useSyncExternalStore(subscribeWebUpdate,webUpdatesEnabled);
@@ -10,7 +10,7 @@ export function DeviceUpdates(){
   if(!isInstalledApp())return null;
   const nativeAndroid=/PAKSAPAndroid\//.test(navigator.userAgent);
   const nativeDesktop=/PAKSAPDesktop\//.test(navigator.userAgent);
-  const supported=!nativeAndroid&&window.isSecureContext&&'serviceWorker' in navigator;
+  const supported=!usesBundledShellOnly(navigator.userAgent,location.origin)&&window.isSecureContext&&'serviceWorker' in navigator;
   const native=nativeAndroid||nativeDesktop;
   const nativeControl=native&&<div className="space-y-2">
     <p className="text-sm text-[var(--ps-muted)]">
@@ -23,7 +23,7 @@ export function DeviceUpdates(){
     }}>{checking?'Checking…':'Check for an app package update'}</button>
     {nativeOffer!==null&&<p role="status" className="text-sm">New package build {nativeOffer}. <a className="underline" href={'/downloads.html#'+(nativeAndroid?'android':'windows')}>Open in-place update instructions</a></p>}
   </div>;
-  if(nativeAndroid)return <div aria-label="Updates on this device" className="space-y-2 border-t border-[var(--ps-line)] pt-3">
+  if(nativeAndroid&&!supported)return <div aria-label="Updates on this device" className="space-y-2 border-t border-[var(--ps-line)] pt-3">
     {nativeControl}<p role="status" className="text-xs text-[var(--ps-muted)]">{status}</p>
   </div>;
   if(!supported)return null;

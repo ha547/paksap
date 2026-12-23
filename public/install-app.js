@@ -4,8 +4,19 @@
   const $ = id => document.getElementById(id);
   const ua = navigator.userAgent;
   const embedded = /PAKSAPAndroid\/|PAKSAPDesktop\/|PAKSAPiOS\//.test(ua);
-  const apple = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
-  const android = /Android/i.test(ua);
+  const apple = /iPhone|iPad|iPod/i.test(ua) || ((/Macintosh/i.test(ua)||navigator.platform==='MacIntel') && navigator.maxTouchPoints > 1);
+  const android = !apple && /Android/i.test(ua);
+  const platform = apple ? 'ios' : android ? 'android' : /Windows/i.test(ua) ? 'windows'
+    : /Macintosh/i.test(ua) ? 'macos' : /CrOS/.test(ua) ? 'chromeos' : /Linux/.test(ua) ? 'linux' : 'web';
+  const guidance = {
+    ios: 'On iPhone or iPad, install the web app from Safari using Share and Add to Home Screen.',
+    macos: 'Use Add to Dock in Safari or install the web app from Chrome.',
+    android: 'Choose how to install PAKSAP on your Android device.',
+    windows: 'Choose how to install PAKSAP on your Windows PC.',
+    chromeos: 'Install PAKSAP from Chrome and open it from the launcher.',
+    linux: 'Install the web app from Chrome or a compatible browser.',
+    web: 'Install the web app in a supported browser or choose your device below.'
+  };
   const safariMac = /Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
   let installed = embedded || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   let pendingPrompt = null, installing = false;
@@ -19,13 +30,11 @@
     const button = $('install-web-app');
     if(button){
       button.disabled = installed || installing;
-      button.textContent = installed ? 'PAKSAP is installed' : installing ? 'Waiting for confirmation…' : 'Install PAKSAP';
+      button.textContent = installed ? 'PAKSAP is installed' : installing ? 'Waiting for confirmation…' : apple ? 'How to add to Home Screen' : safariMac ? 'How to add to Dock' : 'Install web app';
     }
     const summary = $('device-summary');
     if(summary) summary.textContent = installed ? 'Use your existing app to open chats and calls. Keep your data when updating.'
-      : apple ? 'Add PAKSAP to your iPhone or iPad Home Screen using Safari.'
-      : android ? 'Open your chats and calls from your Android home screen.'
-      : 'Open your chats and calls in a separate window on your desktop.';
+      : guidance[platform];
     document.documentElement.toggleAttribute('data-paksap-installed',installed);
   }
   function status(message){
@@ -74,11 +83,17 @@
   });
   document.addEventListener('click',async event=>{
     if(!(event.target instanceof Element))return;
-    const windows=event.target.closest('#download-windows');
-    if(windows){
-      if(windows.getAttribute('aria-disabled')==='true'){event.preventDefault();return;}
-      if(embedded){event.preventDefault();if(/PAKSAPDesktop\//.test(ua)&&window.PaksapNavigation?.openOfficialUpdate)window.PaksapNavigation.openOfficialUpdate();
-        else showHelp('Open paksap.com on your Windows computer to install PAKSAP.');}
+    const entry=event.target.closest('[data-paksap-install]');
+    if(entry&&entry.getAttribute('href')?.startsWith('/downloads.html')){
+      // Open separately so obtaining an installer does not leave a call or draft.
+      if(embedded&&window.PaksapNavigation?.openOfficialUpdate){
+        event.preventDefault();window.PaksapNavigation.openOfficialUpdate();
+      }else{entry.target='_blank';entry.rel='noopener';}
+      return;
+    }
+    if(embedded&&event.target.closest('[data-native]')){
+      event.preventDefault();
+      showHelp('Open paksap.com/downloads.html in your device browser to download the app.');
       return;
     }
     const ios=event.target.closest('#install-ios-app');
@@ -90,17 +105,18 @@
     }
     const installLink=event.target.closest('#install-web-app,[data-paksap-install]');
     if(!installLink)return;
-    if(installLink.hasAttribute?.('data-download-platform')){
-      if(installed)return;
-      const target=installLink.getAttribute('data-download-platform');
-      if(!(apple&&target==='ios'||android&&target==='android'||target==='web'||
-        !apple&&!android&&(target==='windows'&&/Windows/.test(ua)||target==='macos'&&/Macintosh/.test(ua)||
-        target==='linux'&&/Linux/.test(ua)||target==='chromeos'&&/CrOS/.test(ua))))return;
+    if(installLink.hasAttribute?.('data-download-platform'))return;
+    const section=installLink.closest('.card');
+    if(section&&section.id!=='web'&&(section.id==='desktop'?'macos':section.id)!==platform){
+      event.preventDefault();
+      showHelp(guidance[section.id==='desktop'?'macos':section.id]+' Open paksap.com on that device to install.');
+      return;
     }
     event.preventDefault();
     if(installing)return;
     if(installed){showHelp('This device is already using PAKSAP. To install on another device, open paksap.com there and choose Install.');return;}
     const prompt=pendingPrompt;
+    if(apple||safariMac){status('Follow the steps for your browser.');showHelp(steps);return;}
     if(!prompt&&typeof navigator.install!=='function'){
       status('Follow the steps for your browser.');showHelp(steps);return;
     }
@@ -120,23 +136,56 @@
       else{status('Follow the steps for your browser.');showHelp(steps);}
     }finally{installing=false;refresh();}
   });
-  async function windowsRelease(){
-    const link=$('download-windows'),card=$('windows-release-status');
-    if(!link||!card)return;
-    const get=async url=>{
-      const res=await fetch(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(8000)});
-      return res.ok?res.json():null;
-    };
+  const formats={
+    'paksap-mobile.apk':{platform:'android',id:'com.paksap.mobile',label:'Download Android app',note:'Android 8 or later. Open the signed APK and confirm installation. It installs separately from older editions. Keep your original app until you verify your restored backup.'},
+    'paksap-setup.exe':{platform:'windows',id:'com.paksap.desktop',label:'Download Windows Setup',note:'Windows x64 with WebView2. Unsigned installer. Keep Windows security enabled. Use the web app if Windows blocks installation.'},
+    'paksap-windows.zip':{platform:'windows',id:'com.paksap.desktop',label:'Download Windows ZIP',note:'Portable Windows x64 app with WebView2. Extract the ZIP and open PAKSAP.exe. Unsigned package. Keep Windows security enabled.'}
+  };
+  let request=0;
+  function renderRelease(os,release){
+    const button=$('download-'+os),info=$(os+'-release-status');
+    if(!button||!info)return;
+    const primary=os===platform&&!embedded;
+    const targets=primary?[button,$('native-install')]:[button];
+    const format=release&&Object.hasOwn(formats,release.file)?formats[release.file]:null;
+    const ok=format&&format.platform===os&&release.packageName===format.id&&
+      Number.isSafeInteger(release.versionCode)&&release.versionCode>0&&release.versionCode<=2100000000&&
+      Number.isSafeInteger(release.size)&&release.size>0&&/^[a-f0-9]{64}$/.test(release.sha256);
+    for(const link of targets){
+      if(!link)continue;
+      link.hidden=!ok;
+      if(!ok){link.removeAttribute('href');continue;}
+      link.href='/downloads/files/'+release.file+'?build='+release.versionCode;
+      link.textContent=format.label+' · '+(release.size/1048576).toFixed(1)+' MB';
+    }
+    if(primary){
+      $('install-web-app').classList.toggle('secondary',!!ok);
+      $('native-info').textContent=ok?format.note:'';
+    }
+    info.textContent=ok?'Build '+release.versionCode+'. '+format.note:'';
+    if(ok){
+      const details=document.createElement('details'),summary=document.createElement('summary');
+      summary.textContent='Verify this download';
+      details.append(summary,document.createTextNode('SHA-256 '+release.sha256));
+      if(release.mirror){
+        const local=document.createElement('a');
+        local.href=button.href+'&local=1';local.textContent='Download from the backup server';
+        local.setAttribute('data-native','');details.append(document.createElement('br'),local);
+      }
+      info.append(details);
+    }
+  }
+  async function nativeReleases(){
+    if(!$('download-windows')||embedded)return;
+    const serial=++request;
+    let catalog=null;
     try{
-      const [release,availability]=await Promise.all([get('/api/downloads/windows-release'),get('/api/downloads/availability')]);
-      if(availability?.['paksap-windows.zip']===false){
-        link.setAttribute('aria-disabled','true');link.textContent='Desktop package unavailable';
-      }else link.removeAttribute('aria-disabled');
-      const verified=release?.packageName==='com.paksap.desktop'&&/^[a-f0-9]{64}$/.test(release.sha256)&&Number.isSafeInteger(release.versionCode)&&release.versionCode>0;
-      const code=Number(ua.match(/PAKSAPDesktop\/(\d+)/)?.[1]);
-      card.querySelector('strong').textContent=verified?'Windows build '+release.versionCode:'Windows desktop';
-      card.querySelector('p').textContent=(verified&&code&&release.versionCode>code?'A newer build is available. ':'')+'Unsigned Windows package. Keep Windows security enabled.';
-    }catch{card.querySelector('p').textContent='Release details are unavailable. Try again when connected.';}
+      const response=await fetch('/api/downloads/catalog',{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)});
+      if(response.ok)catalog=await response.json();
+    }catch{/* The web installer remains usable offline. */}
+    if(serial!==request)return;
+    for(const os of ['android','windows'])renderRelease(os,catalog?.[os]);
+    if(!catalog&&['android','windows'].includes(platform))$('native-info').textContent='Could not check app downloads. Reconnect to try again.';
   }
   function initialize(){
     refresh();
@@ -145,7 +194,7 @@
       const theme=localStorage.getItem('paksap-theme')||'system';
       document.documentElement.dataset.paksapTheme=theme==='light'||(theme==='system'&&window.matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';
     }catch{}
-    void windowsRelease();window.addEventListener('online',windowsRelease);
+    void nativeReleases();window.addEventListener('online',nativeReleases);
     if(!embedded&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initialize,{once:true});else initialize();

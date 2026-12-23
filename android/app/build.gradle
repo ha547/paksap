@@ -19,7 +19,7 @@ android {
         // Stable updates must retain the verified existing application ID.
         def stable = System.getenv("PAKSAP_ANDROID_EXPECTED_CERT")
         def existingPackage = System.getenv("PAKSAP_ANDROID_RELEASE_PACKAGE")
-        if (stable && !(existingPackage in ["com.paksap.app", "com.paksap.messenger"])) {
+        if (stable && !(existingPackage in ["com.paksap.app", "com.paksap.messenger", "com.paksap.mobile"])) {
             throw new GradleException("Original APK package must be verified before signing a stable update.")
         }
         applicationId (stable ? existingPackage : "com.paksap.messenger.preview")
