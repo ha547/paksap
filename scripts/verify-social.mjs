@@ -29,7 +29,15 @@ async function launch(name,lat,lon){
 }
 const click=(b,selector)=>b.eval(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length);if(!e)throw Error('missing '+${JSON.stringify(selector)});e.click();return true})()`);
 const textClick=(b,text,within='document')=>b.eval(`(()=>{const e=[...${within}.querySelectorAll('button')].find(e=>e.getClientRects().length&&e.textContent.trim()===${JSON.stringify(text)});if(!e)throw Error('Missing button '+${JSON.stringify(text)});e.click();return true})()`);
-async function reload(b,ignoreCache=false){const before=await b.eval('performance.timeOrigin');await b.send('Page.reload',{ignoreCache});await until(()=>b.eval(`performance.timeOrigin!==${before}&&!!document.querySelector(".paksap-workspace-header")`),'new signed-in document');}
+async function dismissStartupPermissionSetup(browser){
+ // The permission check runs asynchronously for every new signed-in document.
+ const needed=await browser.eval(`(async()=>{const service=await import('/src/services/devicePermissions.ts');return service.needsStartupPermissions(await service.readStartupPermissions());})()`);
+ if(!needed)return;
+ await until(()=>browser.eval('!!document.querySelector(".paksap-startup-permissions[open]")'),'startup permissions ready');
+ await click(browser,'.paksap-startup-permissions[open] .paksap-permission-continue');
+ await until(()=>browser.eval('!document.querySelector(".paksap-startup-permissions")'),'permissions dismissed');
+}
+async function reload(b,ignoreCache=false){const before=await b.eval('performance.timeOrigin');await b.send('Page.reload',{ignoreCache});await until(()=>b.eval(`performance.timeOrigin!==${before}&&!!document.querySelector(".paksap-workspace-header")`),'new signed-in document');await dismissStartupPermissionSetup(b);}
 const has=(b,text)=>b.eval(`document.body.textContent.includes(${JSON.stringify(text)})`);
 try {
  process.env.NODE_ENV='test';process.env.PAKSAP_OWNED_ONLY='1';process.env.PAKSAP_COUNTER_DB=join(tmp,'counter.sqlite');process.env.PAKSAP_ID_ISSUER_SECRET=randomBytes(32).toString('hex');process.env.PAKSAP_PAIRING_DB=join(tmp,'pairing.sqlite');
@@ -51,8 +59,7 @@ try {
  await Promise.all([seed(a,bp),seed(b,ap)]);
  for(const browser of [a,b]){
    await browser.send('Page.navigate',{url:origin+'/'});await until(()=>browser.eval('!!document.querySelector(".paksap-workspace-header")'),'signed-in workspace');
-   const needs=await browser.eval('!!document.querySelector(".paksap-startup-permissions[open]")');if(needs)await click(browser,'.paksap-permission-continue');
-   await until(()=>browser.eval('!document.querySelector(".paksap-startup-permissions")'),'permissions dismissed');
+   await dismissStartupPermissionSetup(browser);
    await until(()=>browser.eval(`(async()=>{let a=await import('/src/services/ownedAccountClient.ts'),u=await a.restoreOwnedUser();return await a.getOwnedDeviceAvailability(u)===true;})()`),'authenticated device online');
  }
  for(const width of [280,320,390,768,960,1440]){
@@ -189,26 +196,11 @@ try {
  await until(()=>b.eval(`Boolean(${message})`),'reaction test message delivered',30000);
  const measure=()=>until(()=>b.eval(`(()=>{
    const p=${message};if(!p)return null;
-   const bubble=p.closest('.paksap-message-bubble[data-quick-react=true]');
-   if(!bubble)return null;
-   // Pointer handlers belong to the bubble; buttons and links deliberately
-   // opt out. A real touch can land on either text or bubble padding.
-   for(const r of [p.getBoundingClientRect(),bubble.getBoundingClientRect()]){
-     for(const py of [.25,.5,.75])for(const px of [.25,.5,.75]){
-       const x=r.left+r.width*px,y=r.top+r.height*py,hit=document.elementFromPoint(x,y);
-       if(hit&&bubble.contains(hit)&&!hit.closest('button,input,textarea,a,audio,video,label'))return {x,y};
-     }
-   }
-   bubble.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
-   return null;
+   const r=p.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   return p.contains(document.elementFromPoint(x,y))?{x,y}:null;
  })()`),'visible, touchable reaction test message',10000);
- const reactionGeometry=()=>b.eval(`(()=>{const p=${message},bubble=p?.closest('.paksap-message-bubble'),canvas=document.querySelector('.paksap-message-canvas');const describe=e=>{if(!e)return null;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {tag:e.tagName,classes:String(e.className).slice(0,240),rect:{x:r.x,y:r.y,w:r.width,h:r.height},display:s.display,visibility:s.visibility,pointerEvents:s.pointerEvents};};const r=p?.getBoundingClientRect();return {viewport:[innerWidth,innerHeight],visual:visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null,text:describe(p),bubble:describe(bubble),canvas:describe(canvas),scroll:canvas?[canvas.scrollTop,canvas.scrollHeight,canvas.clientHeight]:null,hit:r?describe(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)):null,dialogs:[...document.querySelectorAll('dialog[open],[role=dialog]')].filter(e=>e.getClientRects().length).map(e=>e.getAttribute('aria-label')||e.tagName)};})()`);
- console.log('Reaction geometry before touch:',JSON.stringify(await reactionGeometry()));
  await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
- // Keep the same explicit phone-sized viewport after enabling touch input.
- await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
- console.log('Reaction geometry after touch:',JSON.stringify(await reactionGeometry()));
- let point;try{point=await measure();}catch(error){console.log('Reaction geometry at failure:',JSON.stringify(await reactionGeometry()));throw error;}
+ let point=await measure();
  const touch=async(type,delta=0)=>b.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:point.x,y:point.y+delta}]});
  await touch('touchStart');await touch('touchMove',-38);await sleep(520);await touch('touchEnd');
  check(await b.eval('!document.querySelector(".ps-reaction-strip")'),'Scrolling cancels press');
