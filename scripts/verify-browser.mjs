@@ -607,7 +607,7 @@ try {
   await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=remote] .paksap-call-video');return v&&v.videoWidth>0&&!!document.querySelector('[aria-label="Chat during call"]')})()`),'Echo video is connected and chat button is visible',45000);
   // Full-frame is the default: retain the decoded stream and fill the viewport
   // without cropping when a phone rotates or a desktop window is resized.
-  await evaluate(`window.fixtureFramingVideo=document.querySelector('[data-video-tile=remote] .paksap-call-video')`);
+  if(!await evaluate(`Boolean(window.fixtureFramingVideo=document.querySelector('[data-video-tile=remote] .paksap-call-video'))`))throw Error('Connected remote video missing before viewport checks');
   for(const [width,height] of [[390,844],[412,915],[844,390],[1440,900],[360,740]]){
     await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=remote] .paksap-call-video'),r=v?.getBoundingClientRect();return innerWidth===${width}&&innerHeight===${height}&&v===window.fixtureFramingVideo&&v.videoWidth>0&&v.closest('[data-video-tile]').dataset.fit==='contain'&&getComputedStyle(v).objectFit==='contain'&&Math.abs(r.left)<=1&&Math.abs(r.top)<=1&&Math.abs(r.right-innerWidth)<=1&&Math.abs(r.bottom-innerHeight)<=1})()`),'Uncropped full viewport '+width+'x'+height);
