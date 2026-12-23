@@ -29,7 +29,15 @@ async function launch(name,lat,lon){
 }
 const click=(b,selector)=>b.eval(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length);if(!e)throw Error('missing '+${JSON.stringify(selector)});e.click();return true})()`);
 const textClick=(b,text,within='document')=>b.eval(`(()=>{const e=[...${within}.querySelectorAll('button')].find(e=>e.getClientRects().length&&e.textContent.trim()===${JSON.stringify(text)});if(!e)throw Error('Missing button '+${JSON.stringify(text)});e.click();return true})()`);
-async function reload(b,ignoreCache=false){const before=await b.eval('performance.timeOrigin');await b.send('Page.reload',{ignoreCache});await until(()=>b.eval(`performance.timeOrigin!==${before}&&!!document.querySelector(".paksap-workspace-header")`),'new signed-in document');}
+async function dismissStartupPermissionSetup(browser){
+ // The permission check runs asynchronously for every new signed-in document.
+ const needed=await browser.eval(`(async()=>{const service=await import('/src/services/devicePermissions.ts');return service.needsStartupPermissions(await service.readStartupPermissions());})()`);
+ if(!needed)return;
+ await until(()=>browser.eval('!!document.querySelector(".paksap-startup-permissions[open]")'),'startup permissions ready');
+ await click(browser,'.paksap-startup-permissions[open] .paksap-permission-continue');
+ await until(()=>browser.eval('!document.querySelector(".paksap-startup-permissions")'),'permissions dismissed');
+}
+async function reload(b,ignoreCache=false){const before=await b.eval('performance.timeOrigin');await b.send('Page.reload',{ignoreCache});await until(()=>b.eval(`performance.timeOrigin!==${before}&&!!document.querySelector(".paksap-workspace-header")`),'new signed-in document');await dismissStartupPermissionSetup(b);}
 const has=(b,text)=>b.eval(`document.body.textContent.includes(${JSON.stringify(text)})`);
 try {
  process.env.NODE_ENV='test';process.env.PAKSAP_OWNED_ONLY='1';process.env.PAKSAP_COUNTER_DB=join(tmp,'counter.sqlite');process.env.PAKSAP_ID_ISSUER_SECRET=randomBytes(32).toString('hex');process.env.PAKSAP_PAIRING_DB=join(tmp,'pairing.sqlite');
@@ -51,8 +59,7 @@ try {
  await Promise.all([seed(a,bp),seed(b,ap)]);
  for(const browser of [a,b]){
    await browser.send('Page.navigate',{url:origin+'/'});await until(()=>browser.eval('!!document.querySelector(".paksap-workspace-header")'),'signed-in workspace');
-   const needs=await browser.eval('!!document.querySelector(".paksap-startup-permissions[open]")');if(needs)await click(browser,'.paksap-permission-continue');
-   await until(()=>browser.eval('!document.querySelector(".paksap-startup-permissions")'),'permissions dismissed');
+   await dismissStartupPermissionSetup(browser);
    await until(()=>browser.eval(`(async()=>{let a=await import('/src/services/ownedAccountClient.ts'),u=await a.restoreOwnedUser();return await a.getOwnedDeviceAvailability(u)===true;})()`),'authenticated device online');
  }
  for(const width of [280,320,390,768,960,1440]){
@@ -96,6 +103,9 @@ try {
  await reload(b,true);await until(()=>b.eval('!!document.querySelector(".paksap-workspace-header")'),'recipient reload after large file');await click(b,'[data-nav=updates]');await until(()=>has(b,'Original file saved privately in Paksap'),'Status attachment stays cached after reload');console.log('Large attachment persisted offline: PASS');
  }
  await click(a,'[data-nav=settings]');await until(()=>a.eval('!!document.querySelector("[aria-label=\\"Live location privacy\\"] [role=switch]")'),'location settings');
+ // Chromium timestamps the emulated GPS reading when it is installed. The
+ // preceding large transfer can outlast the app's 90-second freshness window.
+ await a.send('Emulation.setGeolocationOverride',{latitude:33.565,longitude:73.01,accuracy:12});
  await textClick(a,'Enable device location');
  await until(()=>has(a,'Device location is ready'),'explicit device location check');
  check(await a.eval(`!document.querySelector('[aria-label="Live location privacy"] [role=switch]').checked`),'Location permission alone never enables profile sharing');
@@ -166,6 +176,8 @@ try {
  await click(a,'button[aria-label="Attach file"]');await click(a,'[aria-label="Request mutual location"]');await until(()=>has(b,'Accept & share'),'mutual request');
  check(await b.eval('!!document.querySelector(".paksap-message-canvas [aria-label=\\"Incoming location request\\"]")&&!document.querySelector(".ps-chat-location-panel")'),'Mutual request is inside the chat canvas, not a separate panel');
  check(!(await has(b,"Alpha Fixture's live chat location")),'No live position before consent');
+ // Provide a current fix on the accepting device without granting consent.
+ await b.send('Emulation.setGeolocationOverride',{latitude:33.577,longitude:73.025,accuracy:12});
  await textClick(b,'Accept & share');await until(()=>has(a,"Beta Fixture's live chat location"),'requester receives peer fix');
  await until(()=>has(b,"Alpha Fixture's live chat location"),'recipient receives peer fix');
  check(await a.eval('!!document.querySelector(".ps-relative-map")'),'Mutual share retains relative distance');
@@ -179,6 +191,39 @@ try {
  await textClick(a,'Stop live sharing');await until(()=>b.eval(`!document.body.textContent.includes("Alpha Fixture's live chat location")`),'restarted share revoked');
  console.log('Immediate one-way restart and revocation: PASS');
  check(await a.eval(`(async()=>{const api=await import('/src/services/ownedAccountClient.ts'),h=await import('/src/services/localEncryptedHistory.ts'),u=await api.restoreOwnedUser(),rows=await h.readLocalOwnerRecords(u.uid);return !rows.some(r=>r.payload?.envelope?.msgType==='social_update')})()`),'No live coordinates stored in durable chat history');
+ {
+ await a.eval(`(()=>{const input=document.querySelector('[aria-label="Type a message"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Quick reaction test');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+ await until(()=>a.eval(`!document.querySelector('[aria-label="Send encrypted message"]').disabled`),'send ready');
+ await click(a,'[aria-label="Send encrypted message"]');
+ // Location cards are also reactable messages. Wait for the new text itself
+ // and hit-test it after layout, including after the reaction badge changes.
+ const message=`[...document.querySelectorAll('.paksap-message-bubble[data-quick-react=true] p')].find(p=>p.textContent==='Quick reaction test')`;
+ await until(()=>b.eval(`Boolean(${message})`),'reaction test message delivered',30000);
+ const measure=()=>until(()=>b.eval(`(()=>{
+   const p=${message};if(!p)return null;
+   const r=p.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   return p.contains(document.elementFromPoint(x,y))?{x,y}:null;
+ })()`),'visible, touchable reaction test message',10000);
+ await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+ let point=await measure();
+ const touch=async(type,delta=0)=>b.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:point.x,y:point.y+delta}]});
+ await touch('touchStart');await touch('touchMove',-38);await sleep(520);await touch('touchEnd');
+ check(await b.eval('!document.querySelector(".ps-reaction-strip")'),'Scrolling cancels press');
+ for(const [n,action] of [[1,'React 👍'],[2,'Remove reaction 👍'],[3,'More message actions']]){
+   point=await measure();
+   await touch('touchStart');
+   try{await until(()=>b.eval(`!!document.querySelector('.ps-reaction-strip')`),'reaction strip on long press',2000);}
+   finally{await touch('touchEnd');}
+   check(await b.eval(`document.querySelectorAll('.ps-reaction-strip button').length===8`),'Six quick reactions and two action buttons');
+   await click(b,'[aria-label="'+action+'"]');
+   if(n<3){
+     const applied=`(()=>{const p=[...document.querySelectorAll('.paksap-message-bubble p')].find(el=>el.textContent==='Quick reaction test');return !!p&&!!p.closest('.paksap-message-bubble').querySelector('[aria-label="Reaction 👍"]')===${n===1}})()`;
+     await until(async()=>await a.eval(applied)&&await b.eval(applied+`&&!document.querySelector('.ps-reaction-strip')`),'reaction delivered or removed on the test message',10000);
+   }
+   else await until(()=>b.eval(`!!document.querySelector('[aria-label="Quick message actions"]')`),'More actions');
+ }
+ console.log('Real long press, two-account emoji send/remove and secondary actions: PASS');
+ }
  // Exercise the actual encrypted poll flow in the existing two-account
  // mobile fixture. The recipient must not see counts until participating;
  // neither chat may expose the internal vote record.

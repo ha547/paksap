@@ -57,3 +57,16 @@ test('unreachable STUN servers cannot block ringing indefinitely',async()=>{
   await waitForCallIceGathering(pc,10);
   assert.equal(pc.iceGatheringState,'gathering');
 });
+
+test('restart signaling escapes a stalled data channel even before aggregate ICE failure',async()=>{
+ const {preferCallSocket}=await import('../src/services/signalingRecovery.ts');
+ const healthy={connectionState:'connected',iceConnectionState:'completed'} as const;
+ const broken={connectionState:'disconnected',iceConnectionState:'disconnected'} as const;
+ for(const type of ['call:restart_request','call:restart_offer','call:restart_answer']){
+  assert.equal(preferCallSocket(type,broken),true);
+  assert.equal(preferCallSocket(type,healthy),true);
+ }
+ assert.equal(preferCallSocket('call:ice',broken),true);
+ assert.equal(preferCallSocket('call:ice',healthy),false);
+ assert.equal(preferCallSocket('call:upgrade_video',healthy),false);
+});

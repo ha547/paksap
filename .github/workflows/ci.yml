@@ -21,6 +21,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Show public build identity
+        run: echo "Building $GITHUB_REPOSITORY (repository ID $GITHUB_REPOSITORY_ID)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -49,86 +52,31 @@ jobs:
       - name: Server hardening, pairing, and P2P tests
         run: npm test
 
-      - name: Ensure real Chromium browser is available
-        shell: bash
-        run: |
-          set -euo pipefail
-          for browser in google-chrome chromium chromium-browser; do
-            if command -v "$browser" >/dev/null && timeout 20 "$browser" --version; then
-              echo "CHROME_BIN=$(command -v "$browser")" >> "$GITHUB_ENV"
-              exit 0
-            fi
-          done
-          npx --yes playwright@1.51.1 install --with-deps chromium
-          browser="$(find "$HOME/.cache/ms-playwright" -type f -name chrome -executable -print -quit)"
-          test -n "$browser"
-          "$browser" --version
-          echo "CHROME_BIN=$browser" >> "$GITHUB_ENV"
-
-      - name: Install isolated TURN test relay
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends coturn
-
-      - name: Real-browser encrypted history and WebRTC fixture
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PAKSAP_TEST_TURN=1
-          export TURN_SHARED_SECRET="$(openssl rand -hex 32)"
-          export TURN_URLS='turn:127.0.0.1:34789?transport=udp,turn:127.0.0.1:34789?transport=tcp'
-          RELAY_IP="$(ip -4 route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p' | head -1)"
-          [[ "$RELAY_IP" =~ ^[0-9.]+$ ]]
-          turnserver -c /dev/null --no-cli --no-tls --no-dtls \
-            --listening-ip=127.0.0.1 --relay-ip="$RELAY_IP" \
-            --listening-port=34789 --min-port=49000 --max-port=49199 \
-            --realm=paksap-fixture.invalid --use-auth-secret --static-auth-secret="$TURN_SHARED_SECRET" \
-            --no-multicast-peers --pidfile="$RUNNER_TEMP/paksap-turn.pid" \
-            --log-file="$RUNNER_TEMP/paksap-turn.log" --simple-log &
-          TURN_PID=$!
-          trap 'kill "$TURN_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 20); do
-            if (echo >/dev/tcp/127.0.0.1/34789) 2>/dev/null; then break; fi
-            kill -0 "$TURN_PID"
-            sleep 1
-          done
-          (echo >/dev/tcp/127.0.0.1/34789) 2>/dev/null
-          npm run test:browser
-
-      - name: Two-account location and status browser tests
-        run: npm run test:social
-
-      - name: Counter-only offline browser regression and reconnect
-        run: npm run test:offline
-
-      - name: Pairing storage tests
-        run: npm run test:pairing-storage
-
-      - name: P2P messaging bridge tests
-        run: npm run test:p2p-bridge
-
-      - name: P2P hook integration tests
-        run: npm run test:p2p-hook
-
-      - name: P2P file-transfer protocol tests
-        run: npm run test:p2p-file
-
       - name: Prepare APK signing
         shell: bash
         # Never expose the permanent signer to pull request builds.
         env:
-          ANDROID_KEYSTORE_B64: ${{ github.ref == 'refs/heads/free' && secrets.PAKSAP_ANDROID_KEYSTORE_BASE64 || '' }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/free' && secrets.PAKSAP_ANDROID_KEYSTORE_PASSWORD || '' }}
-          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/free' && secrets.PAKSAP_ANDROID_KEY_ALIAS || '' }}
-          ANDROID_SIGNER_SHA256: ${{ github.ref == 'refs/heads/free' && vars.PAKSAP_ANDROID_SIGNER_SHA256 || '' }}
+          ANDROID_KEYSTORE_B64: ${{ github.ref == 'refs/heads/main' && secrets.PAKSAP_ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.PAKSAP_ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && secrets.PAKSAP_ANDROID_KEY_ALIAS || '' }}
+          ANDROID_SIGNER_SHA256: ${{ github.ref == 'refs/heads/main' && vars.PAKSAP_ANDROID_SIGNER_SHA256 || '' }}
         run: bash scripts/prepare-android-signing.sh
 
       - name: Resolve the installed Android release identity
         shell: bash
+        env:
+          RELEASE_PACKAGE: ${{ vars.PAKSAP_ANDROID_RELEASE_PACKAGE }}
         run: |
           set -euo pipefail
           # Preview CI must not reach or replace the public APK.
           [[ -n "${PAKSAP_ANDROID_EXPECTED_CERT:-}" ]] || exit 0
+          # A new key can only sign this separate package. The older app
+          # IDs still require verification against the original certificate.
+          if [[ "$RELEASE_PACKAGE" == com.paksap.mobile ]]; then
+            echo 'PAKSAP_ANDROID_RELEASE_PACKAGE=com.paksap.mobile' >> "$GITHUB_ENV"
+            echo 'PAKSAP_ANDROID_PREVIOUS_VERSION=0' >> "$GITHUB_ENV"
+            exit 0
+          fi
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
             https://paksap.com/downloads/files/paksap-android.apk -o "$RUNNER_TEMP/paksap-previous.apk"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
@@ -241,6 +189,72 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+    # Preserve verified APK/AAB diagnostics even if a browser integration test fails.
+    # Publishing still requires this entire job to pass.
+      - name: Ensure real Chromium browser is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          for browser in google-chrome chromium chromium-browser; do
+            if command -v "$browser" >/dev/null && timeout 20 "$browser" --version; then
+              echo "CHROME_BIN=$(command -v "$browser")" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          npx --yes playwright@1.51.1 install --with-deps chromium
+          browser="$(find "$HOME/.cache/ms-playwright" -type f -name chrome -executable -print -quit)"
+          test -n "$browser"
+          "$browser" --version
+          echo "CHROME_BIN=$browser" >> "$GITHUB_ENV"
+
+      - name: Install isolated TURN test relay
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends coturn
+
+      - name: Real-browser encrypted history and WebRTC fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PAKSAP_TEST_TURN=1
+          export TURN_SHARED_SECRET="$(openssl rand -hex 32)"
+          export TURN_URLS='turn:127.0.0.1:34789?transport=udp,turn:127.0.0.1:34789?transport=tcp'
+          RELAY_IP="$(ip -4 route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p' | head -1)"
+          [[ "$RELAY_IP" =~ ^[0-9.]+$ ]]
+          turnserver -c /dev/null --no-cli --no-tls --no-dtls \
+            --listening-ip=127.0.0.1 --relay-ip="$RELAY_IP" \
+            --listening-port=34789 --min-port=49000 --max-port=49199 \
+            --realm=paksap-fixture.invalid --use-auth-secret --static-auth-secret="$TURN_SHARED_SECRET" \
+            --no-multicast-peers --pidfile="$RUNNER_TEMP/paksap-turn.pid" \
+            --log-file="$RUNNER_TEMP/paksap-turn.log" --simple-log &
+          TURN_PID=$!
+          trap 'kill "$TURN_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 20); do
+            if (echo >/dev/tcp/127.0.0.1/34789) 2>/dev/null; then break; fi
+            kill -0 "$TURN_PID"
+            sleep 1
+          done
+          (echo >/dev/tcp/127.0.0.1/34789) 2>/dev/null
+          npm run test:browser
+
+      - name: Two-account location and status browser tests
+        run: npm run test:social
+
+      - name: Counter-only offline browser regression and reconnect
+        run: npm run test:offline
+
+      - name: Pairing storage tests
+        run: npm run test:pairing-storage
+
+      - name: P2P messaging bridge tests
+        run: npm run test:p2p-bridge
+
+      - name: P2P hook integration tests
+        run: npm run test:p2p-hook
+
+      - name: P2P file-transfer protocol tests
+        run: npm run test:p2p-file
+
   github-release:
     # Prevent publishing debug/preview artifacts as a production release.
     # Set repository variable PAKSAP_RELEASE_APPROVED=true only after the
@@ -318,26 +332,43 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Build Windows desktop client
-        run: dotnet publish windows/Paksap.Desktop/Paksap.Desktop.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PaksapReleaseCode=${{ github.run_number }} --output windows/publish
+        shell: pwsh
+        run: |
+          $build = 100000 + [int]$env:GITHUB_RUN_NUMBER
+          dotnet publish windows/Paksap.Desktop/Paksap.Desktop.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PaksapReleaseCode=$build --output windows/publish
       - name: Package Windows desktop client
         shell: pwsh
         run: Compress-Archive -Path windows/publish/* -DestinationPath paksap-windows.zip -Force
+      - name: Build and smoke test the per-user Windows installer
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) { choco install innosetup --yes --no-progress }
+          $build = 100000 + [int]$env:GITHUB_RUN_NUMBER
+          & $compiler "/DBuild=$build" scripts\paksap-windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Setup compilation failed' }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\PAKSAP'
+          $setup = Start-Process .\paksap-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$dir\PAKSAP.exe")) { throw 'Setup smoke test failed' }
+          Set-Content "$dir\profile-test.txt" 'keep'
+          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path "$dir\PAKSAP.exe") -or !(Test-Path "$dir\profile-test.txt")) { throw 'Uninstall smoke test failed' }
       - name: Upload Windows desktop client
         uses: actions/upload-artifact@v4
         with:
           name: paksap-windows-desktop
-          path: paksap-windows.zip
+          path: |
+            paksap-windows.zip
+            paksap-setup.exe
           if-no-files-found: error
           retention-days: 14
 
 
 
   public-downloads:
-    # Windows can publish independently of Android. Only the pinned, verified
-    # persistent signer may replace the permanent Android download. An unsigned
-    # or disposable build must never be advertised as an in-place update.
-    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/free' && (needs.verify.result == 'success' || needs.windows-desktop.result == 'success')
-    needs: [verify, windows-desktop]
+    # Only publish complete, tested main builds. Never distribute previews.
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.repository == 'ha547/paksap' && github.ref == 'refs/heads/main' && needs.verify.result == 'success' && needs.windows-desktop.result == 'success'
+    needs: [verify, windows-desktop, ios-simulator]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -346,13 +377,13 @@ jobs:
       group: paksap-public-downloads
       cancel-in-progress: false
     steps:
-      - name: Check that this is still the latest production (free) commit
+      - name: Check that this is still the latest production (main) commit
         id: current
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          HEAD="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/free" --jq .object.sha)"
+          HEAD="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [[ "$HEAD" == "$GITHUB_SHA" ]]; then echo 'ready=true' >> "$GITHUB_OUTPUT"; else echo 'ready=false' >> "$GITHUB_OUTPUT"; fi
       - uses: actions/download-artifact@v4
         if: steps.current.outputs.ready == 'true' && needs.verify.result == 'success'
@@ -376,42 +407,24 @@ jobs:
           ANDROID_PUBLIC_READY: ${{ needs.verify.outputs.android_release_ready }}
         run: |
           set -euo pipefail
-          mkdir -p release-files checksums
-          if [[ -f windows-download/paksap-windows.zip ]]; then
-            cp windows-download/paksap-windows.zip release-files/
-          fi
-          if [[ -f android-download/paksap-android.apk ]]; then
-            if [[ "$ANDROID_PUBLIC_READY" == true ]]; then
-              cp android-download/paksap-android.apk release-files/
-              cp android-bundle/ANDROID-CERT-SHA256.txt release-files/
-            else
-              # A disposable signer cannot update a previous preview. Publish
-              # a commit-specific, explicitly distinct test package only.
-              PREVIEW="paksap-android-preview-${GITHUB_SHA:0:12}.apk"
-              cp android-download/paksap-android.apk "release-files/$PREVIEW"
-              cp android-bundle/ANDROID-CERT-SHA256.txt "release-files/${PREVIEW%.apk}-CERT-SHA256.txt"
+          mkdir -p release-files
+          cp windows-download/paksap-{windows.zip,setup.exe} release-files/
+          if [[ "$ANDROID_PUBLIC_READY" == true ]]; then
+            cp android-download/paksap-android.apk release-files/
+            if [[ "$(cat android-bundle/ANDROID-PACKAGE-NAME.txt)" == com.paksap.mobile ]]; then
+              mv release-files/paksap-{android,mobile}.apk
             fi
+            cp android-bundle/ANDROID-CERT-SHA256.txt release-files/
           fi
-          if ! gh release view downloads --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create downloads --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "PAKSAP direct-install downloads" --notes "Verified direct-install packages. See the download page for platform instructions."
+          (cd release-files && sha256sum paksap-*) > release-files/SHA256SUMS.txt
+          tag="install-$((100000 + GITHUB_RUN_NUMBER))"
+          # Immutable names keep old downloads valid while a newer build is staged.
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$tag" -R "$GITHUB_REPOSITORY" -D prior
+            diff -r prior release-files
+          else
+            gh release create "$tag" release-files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PAKSAP build $((100000 + GITHUB_RUN_NUMBER))" --notes "Install from https://paksap.com/downloads.html. Windows x64 packages are unsigned and require WebView2. Keep a verified encrypted backup before switching apps."
           fi
-          # Retain and checksum the untouched platform asset too, without
-          # re-uploading it or misrepresenting its build date.
-          for file in paksap-android.apk paksap-windows.zip; do
-            if [[ -f "release-files/$file" ]]; then
-              cp "release-files/$file" checksums/
-            elif gh release view downloads --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$file"; then
-              gh release download downloads --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir checksums
-            fi
-          done
-          if [[ -n "$(ls -A checksums)" ]]; then
-            (cd checksums && sha256sum *) > release-files/SHA256SUMS.txt
-          fi
-          if [[ -n "${PREVIEW:-}" ]]; then
-            (cd release-files && sha256sum "$PREVIEW") > "release-files/${PREVIEW%.apk}-SHA256.txt"
-          fi
-          gh release upload downloads --repo "$GITHUB_REPOSITORY" release-files/* --clobber
-          gh release edit downloads --repo "$GITHUB_REPOSITORY" --title "PAKSAP direct-install downloads" --prerelease --notes "Windows: unsigned self-contained WebView2 desktop client. Android: paksap-android.apk retains its prior signer until the permanent release certificate is configured. Commit-specific paksap-android-preview-*.apk packages are verified test builds with disposable signers, not in-place updates: keep your previous installation and verify encrypted backup recovery before any removal. See https://paksap.com/downloads.html for installation guidance."
 
       - name: Publish verified packages to the official PAKSAP website
         if: steps.current.outputs.ready == 'true'
@@ -422,25 +435,21 @@ jobs:
           publish() {
             local file="$1" name="$2" digest token
             local -a metadata=()
-            if [[ "$name" == paksap-android.apk ]]; then
+            if [[ "$name" == paksap-android.apk || "$name" == paksap-mobile.apk ]]; then
               local version package
               version="$(cat android-bundle/ANDROID-VERSION-CODE.txt)"
               package="$(cat android-bundle/ANDROID-PACKAGE-NAME.txt)"
-              [[ "$package" == com.paksap.app || "$package" == com.paksap.messenger ]]
+              [[ "$package" == com.paksap.app || "$package" == com.paksap.messenger || "$package" == com.paksap.mobile ]]
               [[ "$version" =~ ^[0-9]+$ ]]
               metadata=(-H "X-Package-Version-Code: $version" -H "X-Package-Name: $package")
-            elif [[ "$name" == paksap-windows.zip ]]; then
-              metadata=(-H "X-Package-Version-Code: $GITHUB_RUN_NUMBER")
+            elif [[ "$name" == paksap-windows.zip || "$name" == paksap-setup.exe ]]; then
+              metadata=(-H "X-Package-Version-Code: $((100000 + GITHUB_RUN_NUMBER))")
             fi
             digest="$(sha256sum "$file" | cut -d ' ' -f 1)"
             token="$(curl --fail --silent --show-error --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=paksap-production-download-publisher" | jq -er .value)"
             echo "::add-mask::$token"
-            curl --fail --silent --show-error --retry 4 --retry-delay 5 --retry-all-errors --max-time 180 -H "Authorization: Bearer $token" -H "X-Package-SHA256: $digest" "${metadata[@]}" -H "Content-Type: application/octet-stream" --upload-file "$file" "$endpoint/$name"
+            curl --fail --silent --show-error --retry 4 --retry-delay 5 --retry-all-errors --max-time 180 -H "Authorization: Bearer $token" -H "X-Package-SHA256: $digest" -H "X-Release-Mirror: github" "${metadata[@]}" -H "Content-Type: application/octet-stream" --upload-file "$file" "$endpoint/$name"
           }
-          for file in paksap-windows.zip paksap-android.apk; do
+          for file in paksap-setup.exe paksap-windows.zip paksap-mobile.apk paksap-android.apk; do
             if [[ -f "release-files/$file" ]]; then publish "release-files/$file" "$file"; fi
-          done
-          shopt -s nullglob
-          for file in release-files/paksap-android-preview-*.apk; do
-            publish "$file" paksap-android-preview.apk
           done

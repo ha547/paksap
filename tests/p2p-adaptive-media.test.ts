@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture,inspectMediaInterval} from '../src/services/adaptiveMedia.js';
+import {MEDIA_TIERS,deviceMediaPolicy,cameraCaptureProfile,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture,inspectMediaInterval} from '../src/services/adaptiveMedia.js';
 const strong=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:12});
 const weak=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
 test('device hints choose bounded capture; unknown devices start conservatively',()=>{
@@ -170,4 +170,97 @@ test('30 FPS is a preferred camera target even on a 1 GB device, not a hard hard
  assert.ok(MEDIA_TIERS.every(profile=>profile.fps===30));
  const saving=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8,connection:{saveData:true}});
  assert.equal(saving.startTier,0);assert.equal(saving.receiveTier,2);
+});
+
+test('speech priority survives browsers rejecting network priority',async()=>{
+ const track={kind:'audio',contentHint:'',readyState:'live'};
+ const attempts:any[]=[];
+ const sender={track,getParameters:()=>({encodings:[{}]}),setParameters:async(params:any)=>{
+  attempts.push(params.encodings[0]);
+  if(params.encodings[0].networkPriority)throw new Error('unsupported');
+ }};
+ const pc={getSenders:()=>[sender]};
+ await applyMediaTier(pc,3);
+ await applyMediaTier(pc,2);
+ assert.equal(track.contentHint,'speech');
+ assert.deepEqual(attempts,[{priority:'high',networkPriority:'high'},{priority:'high'}]);
+});
+
+test('8 → 0 → 8 kbps holds the session in speech mode and restores motion after capacity returns',()=>{
+ let state=newMediaAdaptation(strong);
+ for(const [i,kbps] of [8,0,8,16,35,62].entries()){
+  state=advanceMediaAdaptation(state,{availableKbps:kbps,measured:true},strong,null,i*1500);
+  assert.equal(state.mode,'speech');assert.equal(state.tier,0);
+ }
+ state=advanceMediaAdaptation(state,{availableKbps:110,measured:true},strong,null,9000);
+ assert.equal(state.mode,'narrow');
+ state=advanceMediaAdaptation(state,{availableKbps:650,measured:true},strong,null,10500);
+ assert.equal(state.mode,'narrow','ignore a single spike');
+ state=advanceMediaAdaptation(state,{availableKbps:700,measured:true},strong,null,12000);
+ assert.equal(state.mode,'normal');assert.equal(state.tier,0);
+ for(let i=1;i<=9;i++)state=advanceMediaAdaptation(state,{availableKbps:6000,measured:true},strong,1,12000+1500*i);
+ assert.equal(state.tier,1,'gradual recovery still respects the other device');
+});
+test('senders probe after a stale estimate, never infer congestion from quiet scenes, and skip probes while disconnected',()=>{
+ const start=newMediaAdaptation(strong);
+ assert.equal(advanceMediaAdaptation(start,{outgoingVideoKbps:0},strong).mode,'normal');
+ const pause=advanceMediaAdaptation(start,{availableKbps:0},strong,null,2000);
+ assert.equal(advanceMediaAdaptation(pause,{disconnected:true},strong,null,20000).mode,'speech');
+ const probe=advanceMediaAdaptation(pause,{},strong,null,20000);
+ assert.equal(probe.mode,'narrow');
+ assert.equal(advanceMediaAdaptation(probe,{},strong,null,36000).mode,'normal');
+});
+test('temporary speech budget leaves camera and mic controls alone and restores sender limits',async()=>{
+ const make=(kind:string,original:any)=>{
+  let saved={encodings:[original]};
+  return {track:{kind,enabled:false,readyState:'live',getSettings:()=>({width:720,height:1280})},
+   getParameters:()=>structuredClone(saved),setParameters:async(p:any)=>{saved=p}};
+ };
+ const video=make('video',{active:true}),audio=make('audio',{active:true,maxBitrate:48000});
+ const pc={getSenders:()=>[audio,video]};
+ await applyMediaTier(pc,0,{mode:'speech'});
+ assert.equal(video.getParameters().encodings[0].active,false);
+ assert.equal(audio.getParameters().encodings[0].active,true);
+ assert.equal(audio.getParameters().encodings[0].maxBitrate,10000);
+ await applyMediaTier(pc,0,{mode:'narrow'});
+ assert.equal(video.getParameters().encodings[0].active,true);
+ assert.equal(video.getParameters().encodings[0].maxBitrate,32000);
+ assert.equal(video.getParameters().encodings[0].scaleResolutionDownBy,8);
+ await applyMediaTier(pc,0,{mode:'low'});
+ assert.equal(video.getParameters().encodings[0].maxFramerate,30);
+ assert.equal(audio.getParameters().encodings[0].maxBitrate,48000);
+ await applyMediaTier(pc,4);
+ assert.equal(video.getParameters().encodings[0].maxBitrate,2200000);
+ assert.equal(video.getParameters().encodings[0].scaleResolutionDownBy,1);
+ assert.equal(audio.track.enabled,false);assert.equal(video.track.enabled,false);
+});
+test('handheld browser camera follows orientation while desktops keep their webcam profile',()=>{
+ const phone={innerWidth:390,innerHeight:844},landscape={innerWidth:844,innerHeight:390,screen:{orientation:{type:'landscape-secondary'}}};
+ const android={userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Mobile',mediaDevices:{getSupportedConstraints:()=>({resizeMode:true})}};
+ const ios={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'};
+ const ipad={userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',platform:'MacIntel',maxTouchPoints:5};
+ const windows={userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',platform:'Win32',maxTouchPoints:10};
+ const mac={userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',platform:'MacIntel',maxTouchPoints:0};
+ for(const nav of [android,ios,ipad,{userAgentData:{mobile:false,platform:'Android'}}]){
+  const vertical=cameraCaptureProfile(nav,phone),horizontal=cameraCaptureProfile(nav,landscape);
+  assert.equal(vertical.handheld,true);assert.equal(vertical.portrait,true);assert.equal(horizontal.portrait,false);
+  const front=tierConstraints(2,undefined,undefined,true,vertical),back=tierConstraints(2,'environment',undefined,true,horizontal);
+  assert.deepEqual(front.width,{ideal:360,max:360});assert.deepEqual(front.height,{ideal:640,max:640});assert.deepEqual(front.facingMode,{ideal:'user'});
+  assert.deepEqual(back.width,{ideal:640,max:640});assert.deepEqual(back.height,{ideal:360,max:360});assert.deepEqual(back.facingMode,{ideal:'environment'});
+ }
+ for(const nav of [windows,mac,{}]){
+  const desktop=cameraCaptureProfile(nav,phone),webcam=tierConstraints(2,undefined,undefined,true,desktop);
+  assert.equal(desktop.handheld,false);assert.equal(desktop.portrait,false);assert.deepEqual(webcam.width,{ideal:640,max:640});assert.deepEqual(webcam.height,{ideal:360,max:360});assert.equal('facingMode' in webcam,false);
+ }
+ assert.deepEqual(tierConstraints(2,undefined,undefined,true,cameraCaptureProfile(android,phone)).resizeMode,{ideal:'none'});
+ assert.equal('resizeMode' in tierConstraints(2,undefined,undefined,true,cameraCaptureProfile(ios,phone)),false);
+ assert.equal(cameraCaptureProfile(ios,{...phone,screen:{orientation:{type:'landscape-primary'}}}).portrait,false);
+});
+test('handheld capture keeps portrait and front-camera preferences on a bounded-capture retry',async()=>{
+ const profile=cameraCaptureProfile({userAgent:'Android'},{innerWidth:390,innerHeight:844});
+ const attempts:any[]=[];const stream={getVideoTracks:()=>[]};
+ const devices={getUserMedia:async(c:any)=>{attempts.push(c);if(attempts.length===1)throw Object.assign(Error('bounded camera'),{name:'OverconstrainedError'});return stream;}};
+ assert.equal(await captureAdaptiveMedia(devices,true,weak,profile),stream);
+ assert.equal(attempts.length,2);assert.deepEqual(attempts[0].video.width,{ideal:180,max:180});assert.deepEqual(attempts[0].video.height,{ideal:320,max:320});
+ assert.deepEqual(attempts[1].video.width,{ideal:180});assert.deepEqual(attempts[1].video.height,{ideal:320});assert.deepEqual(attempts[1].video.facingMode,{ideal:'user'});
 });

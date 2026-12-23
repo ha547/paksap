@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
 import {validGroupRing,type GroupRing} from '../services/groupCallProtocol';
-import {isManagedGroup,loadSavedGroups,type ManagedGroup} from '../services/managedGroups';
+import {isManagedGroup,loadSavedGroups,type ManagedGroup,type SavedGroup} from '../services/managedGroups';
 import {clearCallNotification,deviceNotificationsEnabled,notifyDevice} from '../services/deviceNotifications';
 
-type Incoming={packet:GroupRing;group:ManagedGroup;caller:string};
-type Options={owner:string;locked:boolean;busy:boolean;blocked:Set<string>;subscribe:(cb:(m:Record<string,unknown>)=>void)=>()=>void;send:(m:Record<string,unknown>)=>boolean};
+type Incoming={packet:GroupRing;group:SavedGroup;caller:string};
+type Options={owner:string;locked:boolean;busy:boolean;blocked:Set<string>;contacts:{uid:string;name:string}[];subscribe:(cb:(m:Record<string,unknown>)=>void)=>()=>void;send:(m:Record<string,unknown>)=>boolean};
 export function useGroupCallInvitations(options:Options){
   const current=useRef(options);current.current=options;
   const [incoming,setIncoming]=useState<Incoming|null>(null);
@@ -22,8 +22,8 @@ export function useGroupCallInvitations(options:Options){
       if(message.type==='group:disconnected'){seen.clear();update(null);return;}
       if(!validGroupRing(message)||seen.has(message.ringId)||!options.owner)return;
       const packet=message;
-      // The room's authenticated, encrypted member roster is authoritative.
-      // A socket cannot force a stranger to ring by guessing an account ID.
+      // Only an existing roster member or a saved contact can ring this device.
+      // Guests are admitted to the live session only; no saved membership changes.
       if(current.current.locked||current.current.blocked.has(packet.fromUid))return;
       if(seen.size>=256)seen.clear();seen.add(packet.ringId);
       void loadSavedGroups(options.owner).then(groups=>{
@@ -31,9 +31,13 @@ export function useGroupCallInvitations(options:Options){
         if(stopped||now.owner!==options.owner||now.locked||now.blocked.has(packet.fromUid)||cancelled.has(packet.ringId)||!validGroupRing(packet))return;
         const group=groups.find((g):g is ManagedGroup=>isManagedGroup(g)&&!g.removed&&!g.left&&g.roomId===packet.roomId&&
           g.members.some(m=>m.uid===options.owner)&&g.members.some(m=>m.uid===packet.fromUid));
-        if(!group)return;
+        if(groups.some(g=>g.roomId===packet.roomId&&(g.removed||g.left)))return;
+        const contact=now.contacts.find(c=>c.uid===packet.fromUid);
+        if(!group&&!contact)return;
+        const callGroup:SavedGroup=group||{id:'grp_'+packet.roomId.slice(4,36),roomId:packet.roomId,name:'Group call'};
+
         if(now.busy||pending.current){reply(packet,'busy');return;}
-        update({packet,group,caller:group.members.find(m=>m.uid===packet.fromUid)?.name||'Group member'});
+        update({packet,group:callGroup,caller:contact?.name||group?.members.find(m=>m.uid===packet.fromUid)?.name||'Group member'});
         reply(packet,'ringing');
       }).catch(()=>{});
     });

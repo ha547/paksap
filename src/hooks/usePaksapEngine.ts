@@ -1,3 +1,4 @@
+import {voiceFile,type VoiceMeta} from '../services/voiceNote';
 import {holdAppUpdate,noteIncomingTransfer} from '../services/appUpdates';
 import {deviceTextPacketBudget,estimatedTextPacketBytes,textCapacityError,textFitsDevice} from '../services/longMessages';
 import { forgetOfflineLinked, rememberOfflineLinked, restoreOfflineLinked } from '../services/offlineLinkedSession';
@@ -9,7 +10,7 @@ import {contactPicturePatch,type ContactPictureMode} from '../services/contactPi
 import {evaluateMessageSafety,safetyNotice,isPendingContact,acceptsUntrustedPacket,changeContactInbox} from '../services/messageSafety';
 import {MessageSendQueue} from '../services/messageSendQueue';
 import {validRetentionSeconds,retentionMetadata,retentionBinding,validRetention,shouldBurn,burnMatches,burnedMessage} from '../services/messageRetention';
-import {MESSAGE_CONTROL_PREFIX,parseMessageControl,matchesTextTarget,mayAcceptEdit,validMessageReaction,applyMessageReaction,type MessageControl} from '../services/messageActions';
+import {MESSAGE_REACTIONS,MESSAGE_CONTROL_PREFIX,parseMessageControl,matchesTextTarget,mayAcceptEdit,validMessageReaction,applyMessageReaction,type MessageControl} from '../services/messageActions';
 import {
   generateEphemeralCallKey,
   signCallPayload,
@@ -17,7 +18,7 @@ import {
 } from '../crypto/paksapCallCrypto';
 import {PROFILE_MEDIA_PREFIX,parseProfileMedia,validProfilePicture,type ProfileMedia} from '../services/profileMedia';
 import { notifyDevice, clearCallNotification, configureBackgroundCalls, backgroundPushStatus, disableBackgroundCalls, deviceNotificationsEnabled, updateNotificationMutes } from '../services/deviceNotifications';
-import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
+import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, needsMediaUpdate, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
 import {openDualCamera,replaceCameraFeed,type DualCameraSession} from '../services/dualCamera';
 import {changeCamera,cameraFacingOf,oppositeFacing,type CameraFacing} from '../services/cameraSwitch';
 import {requestScreenCapture,stopScreenCapture,screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
@@ -65,9 +66,9 @@ import { readLocalMessages, readLocalMessage, saveLocalMessage, clearLocalHistor
 
 import {isVoiceRecallPacket,signVoiceRecall,verifyVoiceRecall} from '../services/voiceRecall';
 import {loadCallRejoin,saveCallRejoin,clearCallRejoin,validCallRejoin,canReplaceInterruptedCall,REJOIN_TTL_MS,type CallRejoin} from '../services/callRejoin';
-import { signalingStalled, authenticatedSocket, shouldPingSignaling, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
+import { signalingStalled, authenticatedSocket, shouldPingSignaling, preferCallSocket, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
 import { PeerCallControl, PEER_CALL_CONTROL_LABEL, hasPinnedCallIdentity } from '../services/peerCallControl';
-import { canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
+import { fitsReactionEnvelope, canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
 
 const ECHO_BOT_UID = 'echo_vault_bot';
 const ECHO_BOT_CODE = 'PK-ECH001';
@@ -86,6 +87,11 @@ type PaksapP2PPacket =
   | { kind: 'paksap:file-ack:v1'; fileId: string; index: number }
   | {kind:'paksap:file-resume:v1';fileId:string;requestId:string;chunkCount:number}
   | {kind:'paksap:file-resume-state:v1';fileId:string;requestId:string;next:number};
+
+function storedVoice(row:PaksapLocalMessage){
+  const e=row.envelope;
+  return e.msgType==='voice_note'||(e.msgType==='file'&&!!voiceFile(row.plaintext,e.senderUid,e.recipientUid));
+}
 
 function isP2PEnvelope(value: unknown): value is EncryptedMessageEnvelope {
   if (!value || typeof value !== 'object') return false;
@@ -289,17 +295,27 @@ export function usePaksapEngine() {
   const dispatchPeerCallSignal=useRef<(msg:Record<string,unknown>)=>void>(()=>{});
   const sendCallControl=(signal:Record<string,unknown>)=>{
     const call=activeCallRef.current;
-    if(call&&signal.callId===call.callId&&signal.targetUid===call.peerUid&&peerCallControlRef.current?.send(signal))return true;
     const socket=authenticatedSocket(wsRef.current,registeredWsRef.current);
-    if(!socket)return false;
-    try{socket.send(JSON.stringify(signal));return true;}catch{return false;}
+    const direct=()=>!!(call&&signal.callId===call.callId&&signal.targetUid===call.peerUid&&peerCallControlRef.current?.send(signal));
+    const preferSocket=pcRef.current&&preferCallSocket(signal.type,pcRef.current);
+    if(!preferSocket&&direct())return true;
+    if(socket)try{socket.send(JSON.stringify(signal));return true;}catch{/* Socket closed during a network change. */}
+    return !!preferSocket&&direct();
   };
   const bindPeerCallControl=(pc:RTCPeerConnection,channel:RTCDataChannel,callId:string,peerUid:string,role:'incoming'|'outgoing')=>{
     const owner=activeUidRef.current;
     if(channel.label!==PEER_CALL_CONTROL_LABEL||peerCallControlRef.current||pcRef.current!==pc){channel.close();return;}
     peerCallControlRef.current=new PeerCallControl(channel,callId,role,()=>directCallPeerVerifiedRef.current?callFrameKeyRef.current:null,
       ()=>pcRef.current===pc&&activeUidRef.current===owner&&activeCallRef.current?.callId===callId&&activeCallRef.current.peerUid===peerUid&&!blockedUidSetRef.current.has(peerUid),
-      signal=>{if(signal.type==='call:media-budget'){remoteMediaBudgetRef.current={callId,maxTier:Number(signal.maxTier)};return;}dispatchPeerCallSignal.current({...signal,fromUid:peerUid});});
+      signal=>{
+        if(signal.type==='call:media-budget'){
+          remoteMediaBudgetRef.current={callId,maxTier:Number(signal.maxTier)};
+          const fullFrame=signal.fullFrame===true;
+          setActiveCall(prev=>prev?.callId===callId&&!!prev.remoteFullFrame!==fullFrame?{...prev,remoteFullFrame:fullFrame}:prev);
+          return;
+        }
+        dispatchPeerCallSignal.current({...signal,fromUid:peerUid});
+      });
   };
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   const ringtoneTimerRef = useRef<number | null>(null);
@@ -318,6 +334,16 @@ export function usePaksapEngine() {
   const [callReconnectNotice,setCallReconnectNotice]=useState('');
   const [callConnectionEpoch,setCallConnectionEpoch]=useState(0);
   const interruptedPeerRef=useRef('');
+  // The signaling socket may close before the peer's direct channel. Retain
+  // that event and recheck it with the existing connection watchdog.
+  const missingSignalRef=useRef('');
+  const checkInterruptedPeer=()=>{
+    const call=activeCallRef.current,pc=pcRef.current;
+    if(!call?.startedAtMs||missingSignalRef.current!==call.callId)return;
+    if(pc&&peerCallControlRef.current?.ready&&callMediaConnected(pc.connectionState,pc.iceConnectionState))return;
+    interruptedPeerRef.current=call.callId;
+    setCallReconnectNotice(call.peerName+' lost connection. Waiting for them to return.');
+  };
   const verifyingIncomingRef=useRef<{callId:string;peerUid:string;candidates:RTCIceCandidateInit[]}|null>(null);
   const [rejoinCandidate,setRejoinCandidate]=useState<CallRejoin|null>(null);
   const rejoinRef=useRef<CallRejoin|null>(null);
@@ -420,7 +446,7 @@ export function usePaksapEngine() {
 
   // Clean up WebRTC connections & media tracks
   const cleanupCallMedia = useCallback((flushPeerHangup=false) => {
-    stopRingtone();resumeCallRef.current=null;interruptedPeerRef.current='';verifyingIncomingRef.current=null;restartBusy.current=false;lastRestart.current=0;setCallReconnectNotice('');
+    stopRingtone();resumeCallRef.current=null;missingSignalRef.current='';interruptedPeerRef.current='';verifyingIncomingRef.current=null;restartBusy.current=false;lastRestart.current=0;setCallReconnectNotice('');
     const directControl=peerCallControlRef.current;peerCallControlRef.current=null;directCallPeerVerifiedRef.current=false;
     directControl?.dispose(!flushPeerHangup);
     if (pcRef.current) {
@@ -920,35 +946,44 @@ export function usePaksapEngine() {
           sampledPc=pc;history=new Map();pressureHistory=new Map();lastSentTier=-1;
           if(mediaAdaptationRef.current?.pc!==pc)mediaAdaptationRef.current={pc,state:newMediaAdaptation(policy)};
           const current=mediaAdaptationRef.current.state;
-          await configureAdaptiveMediaQuality(pc,current.tier,activeCall.isScreenSharing);
+          await configureAdaptiveMediaQuality(pc,current.tier,activeCall.isScreenSharing,!dualCamera,current.mode);
         }
         if(cancelled||pcRef.current!==pc)return;
         const reports=await pc.getStats();
         if(cancelled||pcRef.current!==pc||mediaAdaptationRef.current?.pc!==pc)return;
         const rows=[...reports.values()];
         const result=summarizeCallStats(rows,history,pc.connectionState,activeCall.mediaType==='video'&&!activeCall.isCameraOff);
-        history=result.history;setCallStats(result.stats);
+        history=result.history;
         const pressure=mediaObservation(rows,pressureHistory);pressureHistory=pressure.history;
         const previous=mediaAdaptationRef.current.state;
         const peer=remoteMediaBudgetRef.current;
-        const next=advanceMediaAdaptation(previous,pressure.observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
+        const disconnected=callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState);
+        const observation=disconnected?{...pressure.observation,availableKbps:0,disconnected}:pressure.observation;
+        const next=advanceMediaAdaptation(previous,observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
+        setCallStats({...result.stats,prioritizingAudio:next.mode==='speech'&&!activeCall.isCameraOff});
         mediaAdaptationRef.current.state=next;
-        if(next.tier!==previous.tier){
-          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,shouldRetuneCapture(previous.tier,next.tier,pressure.observation));
+        if(needsMediaUpdate(pc,previous,next)){
+          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,!dualCamera&&shouldRetuneCapture(previous.tier,next.tier,observation),next.mode);
         }
         if(next.receiveTier!==previous.receiveTier&&loopbackPcRef.current)await configureAdaptiveMediaQuality(loopbackPcRef.current,next.receiveTier,false,false);
         if(cancelled||pcRef.current!==pc)return;
         if(next.receiveTier!==lastSentTier||Date.now()-lastSentAt>15000){
-          if(peerCallControlRef.current?.send({type:'call:media-budget',callId:activeCall.callId,maxTier:next.receiveTier})){lastSentTier=next.receiveTier;lastSentAt=Date.now();}
+          if(peerCallControlRef.current?.send({type:'call:media-budget',callId:activeCall.callId,maxTier:next.receiveTier,fullFrame:activeCall.isScreenSharing||dualCamera})){lastSentTier=next.receiveTier;lastSentAt=Date.now();}
         }
       }catch{
         if(!cancelled&&pcRef.current===pc)setCallStats({...EMPTY_CALL_STATS,quality:pc.connectionState==='disconnected'||pc.connectionState==='failed'?'weak':'measuring'});
       }finally{busy=false;}
     };
     void sample();
-    const timer=window.setInterval(sample,2500);
-    return()=>{cancelled=true;window.clearInterval(timer);};
-  }, [activeCall?.callId,activeCall?.status,activeCall?.mediaType,activeCall?.isCameraOff,activeCall?.isScreenSharing]);
+    const timer=window.setInterval(sample,1500);
+    window.addEventListener('online',sample);
+    window.addEventListener('pageshow',sample);
+    return()=>{
+      cancelled=true;window.clearInterval(timer);
+      window.removeEventListener('online',sample);
+      window.removeEventListener('pageshow',sample);
+    };
+  }, [activeCall?.callId,activeCall?.status,activeCall?.mediaType,activeCall?.isCameraOff,activeCall?.isScreenSharing,dualCamera]);
 
   const purgeBurnedAttachment=async (message:PaksapLocalMessage)=>{
     if(message.envelope.msgType!=='file'||!message.plaintext.startsWith('PAKSAP_FILE_V1:'))return;
@@ -1025,7 +1060,7 @@ export function usePaksapEngine() {
       await burnRows(owner,peer,true);
       const rows=await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(owner,peer),owner);
       for(const row of rows){
-        if(row.payload.burned||row.payload.envelope.senderUid!==peer||row.payload.envelope.recipientUid!==owner||!((row.payload.envelope.retention==='seen'&&!row.payload.seenSession)||(row.payload.envelope.msgType==='voice_note'&&row.payload.voiceUnseen===true)||(row.payload.envelope.msgType==='text'&&row.payload.textUnseen===true)))continue;
+        if(row.payload.burned||row.payload.envelope.senderUid!==peer||row.payload.envelope.recipientUid!==owner||!((row.payload.envelope.retention==='seen'&&!row.payload.seenSession)||(row.payload.voiceUnseen===true&&storedVoice(row.payload))||(row.payload.envelope.msgType==='text'&&row.payload.textUnseen===true)))continue;
         const result=await mutateLocalMessage<PaksapLocalMessage>(row.id,owner,p=>{
           if(p.burned||(!p.voiceUnseen&&!p.textUnseen&&(p.envelope.retention!=='seen'||p.seenSession))||p.voiceRecallState==='withdrawn')return;
           return {...p,...(p.envelope.retention==='seen'?{seenSession:viewSessionRef.current}:{}),voiceUnseen:false,textUnseen:false,envelope:{...p.envelope,status:profileRef.current?.readReceipts?'read':p.envelope.status}};
@@ -1064,13 +1099,16 @@ export function usePaksapEngine() {
       if(!key||!await verifyVoiceRecall(p,key)||activeUidRef.current!==ownerUid)return;
       const rowId=ownerUid+':'+p.messageId;
       if(p.kind==='paksap:voice-recall:v1'){
+        let original:PaksapLocalMessage|undefined;
         const result=await mutateLocalMessage<PaksapLocalMessage>(rowId,ownerUid,current=>{
           const e=current.envelope;
-          if(e.senderUid!==peerUid||e.recipientUid!==ownerUid||e.msgType!=='voice_note'||e.signature!==p.originalSignature||
+          if(e.senderUid!==peerUid||e.recipientUid!==ownerUid||!storedVoice(current)||e.retention||e.signature!==p.originalSignature||
             !current.verifiedSignature||current.voiceRecallState==='withdrawn'||current.voiceUnseen!==true||e.status==='read'||
             viewedPeerRef.current===peerUid||!profileRef.current?.readReceipts)return;
+          original=current;
           return {...current,voiceRecallState:'withdrawn',voiceUnseen:false,plaintext:'',envelope:{...e,ciphertext:''}};
         });
+        if(result.changed&&original)await purgeBurnedAttachment(original);
         const saved=result.payload;
         const withdrawn=saved?.voiceRecallState==='withdrawn'&&saved.envelope.signature===p.originalSignature&&saved.envelope.senderUid===peerUid&&saved.envelope.recipientUid===ownerUid;
         if(withdrawn&&activeUidRef.current===ownerUid)setMessages(prev=>prev.map(m=>m.id===p.messageId?{...m,plaintext:'',voiceRecallState:'withdrawn'}:m));
@@ -1081,7 +1119,7 @@ export function usePaksapEngine() {
       }else{
         const result=await mutateLocalMessage<PaksapLocalMessage>(rowId,ownerUid,current=>{
           const e=current.envelope;
-          if(e.senderUid!==ownerUid||e.recipientUid!==peerUid||e.msgType!=='voice_note'||e.signature!==p.originalSignature||current.voiceRecallState!=='requested')return;
+          if(e.senderUid!==ownerUid||e.recipientUid!==peerUid||!['voice_note','file'].includes(e.msgType)||e.signature!==p.originalSignature||current.voiceRecallState!=='requested')return;
           return {...current,pendingDelivery:false,voiceRecallRequest:undefined,voiceRecallState:p.outcome,
             ...(p.outcome==='withdrawn'?{plaintext:'',envelope:{...e,ciphertext:''}}:{})};
         });
@@ -1306,6 +1344,8 @@ export function usePaksapEngine() {
       if(envelope.msgType==='message_control'){
         const action=parseMessageControl(decrypted.plaintext);
         if(!action||unknown)return;
+        if(viaRelay&&ownedUserRef.current?.sessionSnapshot().certificate&&
+           (!fitsReactionEnvelope(envelope)||action.action!=='react'||(action.emoji!==''&&!MESSAGE_REACTIONS.some(emoji=>emoji===action.emoji))))return;
         const localId=ownerUid+':'+action.targetId;
         if(action.action==='burn'){
           const rows=await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(ownerUid,peerUid),ownerUid);
@@ -1384,7 +1424,7 @@ export function usePaksapEngine() {
       }
       const inserted=await saveLocalMessage({
         id: `${ownerUid}:${envelope.id}`, conversationId, createdAt: envelope.createdAtMs, ownerId: ownerUid,
-        payload: { envelope: storedEnvelope, plaintext: decrypted.plaintext, verifiedSignature: true, ...(envelope.retention==='seen'&&isViewed?{seenSession:viewSessionRef.current}:{}), ...(envelope.msgType==='voice_note'?{voiceUnseen:!isViewed}: envelope.msgType==='text'?{textUnseen:!isViewed}:{}) } satisfies PaksapLocalMessage,
+        payload: { envelope: storedEnvelope, plaintext: decrypted.plaintext, verifiedSignature: true, ...(envelope.retention==='seen'&&isViewed?{seenSession:viewSessionRef.current}:{}), ...(envelope.msgType==='voice_note'||(envelope.msgType==='file'&&voiceFile(decrypted.plaintext,peerUid,ownerUid))?{voiceUnseen:!isViewed}: envelope.msgType==='text'?{textUnseen:!isViewed}:{}) } satisfies PaksapLocalMessage,
       },true);
       if(!inserted||activeUidRef.current!==ownerUid)return;
       if (isActiveConversation&&activePeerUidRef.current===peerUid) {
@@ -1748,14 +1788,23 @@ export function usePaksapEngine() {
 
         if(type==='call:peer_disconnected'){
           const cur=activeCallRef.current;if(!cur?.startedAtMs||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid)return;
-          if(peerCallControlRef.current?.ready&&pcRef.current&&callMediaConnected(pcRef.current.connectionState,pcRef.current.iceConnectionState))return;
-          interruptedPeerRef.current=cur.callId;setCallReconnectNotice(cur.peerName+' lost connection. Waiting for them to return.');return;
+          missingSignalRef.current=cur.callId;
+          checkInterruptedPeer();return;
         }
 
         if(type==='call:resumed'||type==='call:restart_request'||type==='call:restart_offer'||type==='call:restart_answer'){
           const cur=activeCallRef.current,pc=pcRef.current;
           if(!cur||!pc||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid||!callCanRecover(cur.status)||!pc.remoteDescription||processingAnswerRef.current===pc)return;
-          if(type==='call:resumed'){if(msg.peerOnline===true){interruptedPeerRef.current='';if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);else if(callMediaConnected(pc.connectionState,pc.iceConnectionState))setCallReconnectNotice('');}return;}
+          if(type==='call:resumed'){
+            if(msg.peerOnline===true){
+              missingSignalRef.current='';interruptedPeerRef.current='';
+              if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);
+              else if(callMediaConnected(pc.connectionState,pc.iceConnectionState))setCallReconnectNotice('');
+            }else if(msg.peerOnline===false){
+              missingSignalRef.current=cur.callId;checkInterruptedPeer();
+            }
+            return;
+          }
           if(type==='call:restart_request'){if(cur.direction==='outgoing')restartCallRef.current(true);return;}
           try{
             const sdp=msg.sdp as RTCSessionDescriptionInit;
@@ -2173,7 +2222,7 @@ export function usePaksapEngine() {
         await deleteLocalMessage(row.id);
       }
       const restored: DecryptedMessage[] = rows
-        .filter((row) => row.payload && !row.payload.burned && typeof row.payload.plaintext === 'string' && ((row.payload.voiceRecallState==='withdrawn'&&isP2PEnvelope({...row.payload.envelope,ciphertext:'withdrawn'}))||isP2PEnvelope(row.payload.envelope)))
+        .filter((row) => row.payload && !row.payload.burned && typeof row.payload.plaintext === 'string' && ((row.payload.voiceRecallState&&isP2PEnvelope({...row.payload.envelope,ciphertext:'withdrawn'}))||isP2PEnvelope(row.payload.envelope)))
         .filter((row) => !['group_update','profile_media','message_control'].includes(row.payload.envelope.msgType)&&(!row.payload.envelope.expiresAtMs || row.payload.envelope.expiresAtMs > now))
         .map((row) => ({
           id: row.payload.envelope.id, senderUid: row.payload.envelope.senderUid,
@@ -2445,7 +2494,7 @@ export function usePaksapEngine() {
     if(msgType==='profile_media'&&(!parseProfileMedia(trimmed)||contact.contactUid===ECHO_BOT_UID))return {ok:false,error:'Invalid profile media update.'};
     if(msgType==='message_control'){const action=parseMessageControl(trimmed);if(!action||contact.contactUid===ECHO_BOT_UID)return {ok:false,error:'Invalid message action.'};if(action.action==='edit'){const decision=evaluateMessageSafety(action.text,!!contact.outboundUnconfirmed);if(decision!=='allow')return {ok:false,error:safetyNotice(decision)};}}
     if (msgType === 'voice_note' && trimmed.length > 500000) {
-      return { ok: false, error: 'This voice note is too large. Please record a shorter note.' };
+      return { ok: false, error: 'This recording needs encrypted file transfer. Try sending it again.' };
     }
 
     const nextCounter = reserveRatchet(contact.contactUid===ECHO_BOT_UID?2:1);
@@ -2749,7 +2798,8 @@ export function usePaksapEngine() {
 
   const sendFile = async (
     file: File,
-    onProgress?: (percent: number) => void
+    onProgress?: (percent: number) => void,
+    voiceNote?:VoiceMeta
   ): Promise<{ ok: boolean; error?: string }> => {
     if (!file || !activeUid || !activeIdentity || !selectedContact || !firebaseUser) {
       return { ok: false, error: 'Select a real contact and sign in before sending a file.' };
@@ -2780,7 +2830,7 @@ export function usePaksapEngine() {
       const manifest = await createEncryptedFileManifest({ file, conversationId, senderUid: firebaseUser.uid, recipientUid: peerUid, compact:file.size>LEGACY_MAX_FILE_BYTES, onProgress:percent=>onProgress?.(Math.floor(percent*0.2)) });
       preparedManifest=manifest;
       const nextCounter = reserveRatchet();
-      const descriptor = `PAKSAP_FILE_V1:${JSON.stringify(manifest)}`;
+      const descriptor = `PAKSAP_FILE_V1:${JSON.stringify(voiceNote?{...manifest,voiceNote}:manifest)}`;
       const createdAtMs=nextMessageTime();
       let policy=disappearingSeconds;
       if(isOwnedUser(firebaseUser)&&peerUid.startsWith('pk_')&&navigator.onLine){
@@ -2811,7 +2861,7 @@ export function usePaksapEngine() {
       const localId = `${firebaseUser.uid}:${envelope.id}`;
       await saveLocalMessage({
         id: localId, conversationId, createdAt: createdAtMs, ownerId: firebaseUser.uid,
-        payload: { envelope, plaintext: descriptor, verifiedSignature: true, fileTransferComplete: false, pendingDelivery: true } satisfies PaksapLocalMessage,
+        payload: { envelope, plaintext: descriptor, verifiedSignature: true, fileTransferComplete: false, pendingDelivery: true, ...(voiceNote?{deliveryAttempted:false}:{}) } satisfies PaksapLocalMessage,
       });
       persisted=true;
       if (activeUidRef.current !== activeUid) return { ok: true };
@@ -2918,10 +2968,12 @@ export function usePaksapEngine() {
               if(!manifest||!isValidFileManifest(manifest)||manifest.storagePath!==`conversations/${conversationId}/files/${owner}/${peer}/${manifest.fileId}`)continue;
             }
             const socket=getSocket();
-            const relay=!!socket&&(canRelayDeviceMessage(envelope)||(!ownedUserRef.current?.sessionSnapshot().certificate&&canRelayEnvelope(envelope)&&(!manifest||manifest.chunkCount<=LIVE_MAX_FILE_CHUNKS)))&&
+            const reaction=fitsReactionEnvelope(envelope)?parseMessageControl(plaintext):null;
+            const emojiFallback=reaction?.action==='react'&&(reaction.emoji===''||MESSAGE_REACTIONS.some(emoji=>emoji===reaction.emoji));
+            const relay=!!socket&&(canRelayDeviceMessage(envelope)||emojiFallback||(!ownedUserRef.current?.sessionSnapshot().certificate&&canRelayEnvelope(envelope)&&(!manifest||manifest.chunkCount<=LIVE_MAX_FILE_CHUNKS)))&&
               socket.bufferedAmount<LIVE_SOCKET_BUFFER_BYTES;
             if(!direct&&!relay)continue;
-            if(envelope.msgType==='voice_note'||envelope.msgType==='text'){
+            if(envelope.msgType==='voice_note'||envelope.msgType==='text'||(manifest&&voiceFile(plaintext,owner,peer))){
               const claimed=await mutateLocalMessage<PaksapLocalMessage>(current.id,owner,p=>p.pendingDelivery===true&&p.envelope.signature===envelope.signature?{...p,deliveryAttempted:true}:undefined);
               if(!claimed.changed||!valid())continue;
             }
@@ -2958,20 +3010,47 @@ export function usePaksapEngine() {
     };
   }, [activeUid, activeIdentity, authReady]);
 
+  // Retain a content-free marker so retries cannot restore a locally deleted note.
+  const deleteVoiceForMe=async(messageId:string):Promise<{ok:boolean;error?:string}>=>{
+    const owner=activeUidRef.current,peer=activePeerUidRef.current;
+    if(!owner||!peer||sendSessionRef.current.locked)return {ok:false,error:'Open the original conversation.'};
+    let original:PaksapLocalMessage|undefined;
+    try{
+      const result=await mutateLocalMessage<PaksapLocalMessage>(owner+':'+messageId,owner,row=>{
+        const e=row.envelope;
+        if(e.id!==messageId||row.burned||!row.verifiedSignature||
+           !((e.senderUid===owner&&e.recipientUid===peer)||(e.recipientUid===owner&&e.senderUid===peer))||
+           !(storedVoice(row)||(e.msgType==='file'&&row.voiceRecallState)))return;
+        original=row;
+        const marker=burnedMessage(row,e.recipientUid===owner&&e.retention==='seen'&&!!row.seenSession);
+        return row.voiceRecallState==='requested'?{...marker,voiceRecallRequest:row.voiceRecallRequest,voiceRecallState:'requested'}:marker;
+      });
+      if(!result.changed||!original)return {ok:false,error:'Recording unavailable.'};
+      if(activeUidRef.current===owner&&activePeerUidRef.current===peer)setMessages(prev=>prev.filter(m=>m.id!==messageId));
+      await purgeBurnedAttachment(original);
+      return {ok:true};
+    }catch{return {ok:false,error:'Could not finish removing the recording on this device.'};}
+  };
+
   const withdrawVoiceNote=async(messageId:string):Promise<{ok:boolean;error?:string}>=>{
     const owner=activeUidRef.current,peer=activePeerUidRef.current,identity=activeIdentityRef.current;
     if(!owner||!peer||!identity||peer===ECHO_BOT_UID)return {ok:false,error:'Select the original conversation.'};
     try{
       const rowId=owner+':'+messageId;
       const row=(await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(owner,peer),owner)).find(r=>r.id===rowId);
-      if(!row||row.payload.burned||row.payload.envelope.retention||row.payload.envelope.msgType!=='voice_note'||row.payload.envelope.senderUid!==owner||row.payload.envelope.recipientUid!==peer)return {ok:false,error:'Recording is not available.'};
-      const eligible=(p:PaksapLocalMessage)=>p.envelope.senderUid===owner&&p.envelope.recipientUid===peer&&p.envelope.msgType==='voice_note'&&p.envelope.status!=='read'&&!p.voiceRecallState;
+      if(!row||row.payload.burned||row.payload.envelope.retention||!storedVoice(row.payload)||row.payload.envelope.senderUid!==owner||row.payload.envelope.recipientUid!==peer)return {ok:false,error:'Recording is not available.'};
+      const eligible=(p:PaksapLocalMessage)=>p.envelope.senderUid===owner&&p.envelope.recipientUid===peer&&!p.burned&&storedVoice(p)&&p.envelope.signature===row.payload.envelope.signature&&p.envelope.status!=='read'&&!p.voiceRecallState;
       const removed=await mutateLocalMessage<PaksapLocalMessage>(rowId,owner,p=>eligible(p)&&p.pendingDelivery===true&&p.deliveryAttempted===false?null:undefined);
-      if(removed.changed){if(activeUidRef.current===owner)setMessages(prev=>prev.filter(m=>m.id!==messageId));return {ok:true};}
+      if(removed.changed){
+        if(activeUidRef.current===owner&&activePeerUidRef.current===peer)setMessages(prev=>prev.filter(m=>m.id!==messageId));
+        await purgeBurnedAttachment(row.payload);
+        return {ok:true};
+      }
       const request=await signVoiceRecall({kind:'paksap:voice-recall:v1',senderUid:owner,recipientUid:peer,messageId,originalSignature:row.payload.envelope.signature},identity.identitySignPrivJwk);
-      const saved=await mutateLocalMessage<PaksapLocalMessage>(rowId,owner,p=>eligible(p)?{...p,pendingDelivery:false,voiceRecallState:'requested',voiceRecallRequest:request}:undefined);
+      const saved=await mutateLocalMessage<PaksapLocalMessage>(rowId,owner,p=>eligible(p)?{...p,pendingDelivery:false,plaintext:'',envelope:{...p.envelope,ciphertext:''},voiceRecallState:'requested',voiceRecallRequest:request}:undefined);
       if(!saved.changed)return {ok:false,error:'This voice note was read, withdrawn, or is no longer available.'};
-      if(activeUidRef.current===owner)setMessages(prev=>prev.map(m=>m.id===messageId?{...m,voiceRecallState:'requested'}:m));
+      if(activeUidRef.current===owner&&activePeerUidRef.current===peer)setMessages(prev=>prev.map(m=>m.id===messageId?{...m,plaintext:'',voiceRecallState:'requested'}:m));
+      await purgeBurnedAttachment(row.payload);
       flushOutboxRef.current();
       return {ok:true};
     }catch(error){return {ok:false,error:error instanceof Error?error.message:'Could not withdraw recording.'};}
@@ -3085,8 +3164,12 @@ export function usePaksapEngine() {
   restartCallRef.current=(force=false)=>{
     const call=activeCallRef.current,pc=pcRef.current;
     if(!call||!callCanRecover(call.status)||call.isLoopbackEcho||roomPeerIdRef.current||!pc||!pc.remoteDescription||processingAnswerRef.current===pc||(!peerCallControlRef.current?.ready&&!authenticatedSocket(wsRef.current,registeredWsRef.current))||restartBusy.current)return;
-    if(!force&&!callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))return;
-    if(Date.now()-lastRestart.current<10000)return;
+    const elapsed=Date.now()-lastRestart.current;
+    const stalledRestart=call.startedAtMs&&lastRestart.current&&elapsed>=12000&&
+      (pc.iceConnectionState==='checking'||pc.signalingState==='have-local-offer')&&
+      !callMediaConnected(pc.connectionState,pc.iceConnectionState);
+    if(!force&&!stalledRestart&&!callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))return;
+    if(elapsed<(force?3000:6500))return;
     lastRestart.current=Date.now();
     if(call.direction==='incoming'){sendCallControl({type:'call:restart_request',targetUid:call.peerUid,callId:call.callId});return;}
     restartBusy.current=true;
@@ -3103,11 +3186,18 @@ export function usePaksapEngine() {
   };
   useEffect(()=>{
     if(!activeCall||!callCanRecover(activeCall.status)||activeCall.isLoopbackEcho||roomPeerIdRef.current)return;
-    const timer=window.setInterval(()=>restartCallRef.current(),6000);
+    const timer=window.setInterval(()=>{
+      checkInterruptedPeer();
+      restartCallRef.current();
+    },2500);
     const wake=()=>restartCallRef.current();
-    window.addEventListener('online',wake);document.addEventListener('visibilitychange',wake);
+    const online=()=>{
+      const pc=pcRef.current;
+      if(pc&&callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);
+    };
+    window.addEventListener('online',online);document.addEventListener('visibilitychange',wake);
     window.addEventListener('pageshow',wake);window.addEventListener('focus',wake);
-    return()=>{clearInterval(timer);window.removeEventListener('online',wake);document.removeEventListener('visibilitychange',wake);window.removeEventListener('pageshow',wake);window.removeEventListener('focus',wake);};
+    return()=>{clearInterval(timer);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',wake);window.removeEventListener('pageshow',wake);window.removeEventListener('focus',wake);};
   },[activeCall?.callId,activeCall?.status,callConnectionEpoch]);
 
   // Avoid leaving users on Connecting indefinitely. Restarting a negotiation
@@ -4192,13 +4282,13 @@ export function usePaksapEngine() {
     addContactByCode,
     sendMessage,sendSocial,subscribeSocial,registerIncomingStatusFile,transmitStatusFile,statusConnectionEpoch,statusDiscovery,discoverPublicStatuses,announcePublicStatus,reelDiscovery,discoverReels,checkReels,stopReels,announceReel,reelAuthorReady,registerIncomingReelFile,reactToMessage,editTextMessage,
     sendFile,
-    resumeFileTransfer,withdrawVoiceNote,retryMessage,
+    resumeFileTransfer,deleteVoiceForMe,withdrawVoiceNote,retryMessage,
     downloadFile,
     sendTyping,
     startCall,
     acceptIncomingCall,
     declineIncomingCall,
-    hangupCall,callReconnectNotice,rejoinCall,dismissRejoin,rejoinCandidate:rejoinCandidate&&activeUid&&validCallRejoin(rejoinCandidate,activeUid)&&!blockedUidSetRef.current.has(rejoinCandidate.peerUid)&&!deletedPeerRef.current.has(rejoinCandidate.peerUid)?rejoinCandidate:null,
+    hangupCall,callReconnectNotice,rejoinCall,dismissRejoin,canRejoin:!!authenticatedSocket(wsRef.current,registeredWsRef.current),rejoinCandidate:rejoinCandidate&&activeUid&&validCallRejoin(rejoinCandidate,activeUid)&&!blockedUidSetRef.current.has(rejoinCandidate.peerUid)&&!deletedPeerRef.current.has(rejoinCandidate.peerUid)?rejoinCandidate:null,
     startDirectRoom,subscribeGroupEvents,sendGroupSignal,groupIceServers,refreshCallIce,signGroupTicket,sendManagedGroupUpdate,
     toggleMic,
     toggleCamera,

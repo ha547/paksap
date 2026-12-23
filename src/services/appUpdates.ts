@@ -4,12 +4,24 @@ let holds=0,lastTransferActivity=0;
 export const OFFICIAL_ORIGIN='https://paksap.com';
 const AUTO_KEY='paksap-auto-web-updates-v1';
 export function isInstalledApp():boolean {
-  return /PAKSAP(Android|Desktop)\//.test(navigator.userAgent)||
+  return /PAKSAP(Android|Desktop|iOS|Mac)\//.test(navigator.userAgent)||
     window.matchMedia('(display-mode: standalone)').matches||
     (navigator as Navigator&{standalone?:boolean}).standalone===true;
 }
 const releaseId=/^[a-f0-9]{24}$/;
 const CONTROLLER_RETRY_MS=5000;
+const CHECK_INTERVAL=15*60_000;
+const RETRY_INTERVAL=60_000;
+// Only the public 24-byte release ID is polled. The browser can still discover
+// a replacement worker independently during a normal navigation.
+async function siteRelease():Promise<string|null>{
+  try{
+    const response=await fetch('/shell-version.txt',{cache:'no-cache',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!response.ok)return null;
+    const id=(await response.text()).trim();
+    return releaseId.test(id)?id:null;
+  }catch{return null;}
+}
 let stagedRelease:string|null=null;
 let requestCheck:(()=>Promise<boolean>)|undefined;
 const listeners=new Set<()=>void>();
@@ -70,7 +82,7 @@ export function installAutomaticWebUpdates(
   loaded=document.querySelector<HTMLMetaElement>('meta[name="paksap-shell-release"]')?.content??'',
 ):()=>void {
   const workers=navigator.serviceWorker;
-  let stopped=false,reloading=false,lastCheck=-Infinity,idleSince=Date.now();
+  let stopped=false,reloading=false,nextCheck=0,idleSince=Date.now();
   let checking:Promise<boolean>|undefined, revision=0;
   let observed:ServiceWorker|null=null, verified:ServiceWorker|null=null, probing:ServiceWorker|null=null;
   let lastProbe=-Infinity;
@@ -96,15 +108,33 @@ export function installAutomaticWebUpdates(
     }
   };
   const check=(manual=false):Promise<boolean>=>{
-    if(!navigator.onLine||(!manual&&!webUpdatesEnabled()))return Promise.resolve(false);
+    if(stopped||!navigator.onLine||(!manual&&(!webUpdatesEnabled()||document.visibilityState!=='visible')))return Promise.resolve(false);
     if(checking)return checking;
-    if(!manual&&Date.now()-lastCheck<60000)return Promise.resolve(false);
-    lastCheck=Date.now();
-    checking=registration.update().then(()=>true,()=>false).finally(()=>{checking=undefined;});
+    if(!manual&&Date.now()<nextCheck)return Promise.resolve(false);
+    nextCheck=Date.now()+RETRY_INTERVAL;
+    checking=(async()=>{
+      if(!manual){
+        const id=await siteRelease();
+        if(!id||stopped||!webUpdatesEnabled()||!navigator.onLine)return false;
+        if(id===loaded||id===stagedRelease){
+          nextCheck=Date.now()+CHECK_INTERVAL;
+          return true;
+        }
+      }
+      try{
+        await registration.update();
+        // Installation may still be downloading. If it fails, retry instead
+        // of recording the advertised version as already installed.
+        return true;
+      }catch{return false;}
+    })().finally(()=>{checking=undefined;});
     return checking;
   };
   const manual=()=>check(true);
-  const wake=()=>{idleSince=Date.now();void changed();void check();};
+  const wake=(event:Event)=>{
+    if(event.type==='online')nextCheck=0;
+    idleSince=Date.now();void changed();void check();
+  };
   const activity=()=>{idleSince=Date.now();};
   const tick=()=>{
     void changed();
@@ -139,10 +169,15 @@ export function nativeReleaseCode(userAgent:string):number|null {
   const code=Number(value);
   return Number.isSafeInteger(code)&&code>0?code:null;
 }
-export function nativePackageName(userAgent:string):'com.paksap.app'|'com.paksap.messenger' {
+export function usesBundledShellOnly(userAgent:string,origin:string):boolean {
+  return /PAKSAPAndroid\//.test(userAgent)&&(origin!==OFFICIAL_ORIGIN||nativePackageName(userAgent)!=='com.paksap.mobile');
+}
+type AndroidPackage='com.paksap.app'|'com.paksap.messenger'|'com.paksap.mobile';
+export function nativePackageName(userAgent:string):AndroidPackage {
+  if(/\bPAKSAPNativePackage\/com\.paksap\.mobile(?:\s|$)/.test(userAgent))return 'com.paksap.mobile';
   return /\bPAKSAPNativePackage\/com\.paksap\.app(?:\s|$)/.test(userAgent)?'com.paksap.app':'com.paksap.messenger';
 }
-export function availableNativeUpdate(installed:number|null,release:unknown,packageName:'com.paksap.app'|'com.paksap.messenger'='com.paksap.messenger'):number|null {
+export function availableNativeUpdate(installed:number|null,release:unknown,packageName:AndroidPackage='com.paksap.messenger'):number|null {
   if(installed===null||!release||typeof release!=='object')return null;
   const r=release as Record<string,unknown>;
   return r.packageName===packageName&&Number.isSafeInteger(r.versionCode)&&Number(r.versionCode)>installed&&Number(r.versionCode)<=2100000000&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256)?Number(r.versionCode):null;
@@ -179,12 +214,13 @@ export function installNativeReleaseChecks():void {
   const check=(manual=false)=>{
     if(!navigator.onLine||(!manual&&document.visibilityState!=='visible'))return Promise.resolve(false);
     if(inflight)return inflight;
-    if(!manual&&Date.now()-last<60000)return Promise.resolve(false);
+    if(!manual&&Date.now()-last<CHECK_INTERVAL)return Promise.resolve(false);
     last=Date.now();
     inflight=(async()=>{
       let offer:number|null=null, ok=false;
       try{
-        const response=await fetch('/api/downloads/'+(android?'android':'windows')+'-release',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
+        const platform=android?(nativePackageName(userAgent)==='com.paksap.mobile'?'mobile':'android'):'windows';
+        const response=await fetch('/api/downloads/'+platform+'-release',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
         if(response.ok){
           const release=await response.json();
           offer=android?availableNativeUpdate(installed,release,nativePackageName(userAgent)):availableDesktopUpdate(installed,release);
@@ -199,7 +235,7 @@ export function installNativeReleaseChecks():void {
   };
   requestNativeCheck=()=>check(true);
   const wake=()=>void check();
-  window.addEventListener('online',wake);
+  window.addEventListener('online',()=>{last=-Infinity;wake();});
   window.addEventListener('focus',wake);
   document.addEventListener('visibilitychange',wake);
   window.setInterval(wake,60000);

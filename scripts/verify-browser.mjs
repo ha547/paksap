@@ -184,6 +184,13 @@ try {
     navigator.storage.persist=async()=>{checks.storage++;stored=true;return true};
   })()`});
   await send('Page.navigate',{url:origin+'/'});
+  await waitUntil(()=>evaluate("document.querySelector('.site-login') && document.querySelector('.site-city-art img')?.naturalWidth===1881"),'Homepage city photograph and login');
+  if(await evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"))throw Error('Setup obscures the public site');
+  await evaluate("document.querySelector('.site-menu').click()");
+  if(!await evaluate("document.querySelector('#site-nav').getBoundingClientRect().width>0 && [...document.querySelectorAll('#site-nav a')].every(a=>document.getElementById(a.hash.slice(1)))"))throw Error('Mobile navigation or section link failed');
+  await evaluate("document.querySelector('#site-nav a').click();document.querySelectorAll('.site-reactions button')[1].click()");
+  if(!await evaluate("document.querySelector('.site-message span').textContent==='😂' && document.querySelector('.site-menu').getAttribute('aria-expanded')==='false'"))throw Error('Mobile menu or reaction preview failed');
+  await evaluate("document.querySelector('.site-login').click()");
   await waitUntil(()=>evaluate("!!document.querySelector('.paksap-startup-permissions[open]')"),'Startup permission dialog before sign-in');
   const startupLayout=await evaluate(`(()=>{const dialog=document.querySelector('.paksap-startup-permissions'),r=dialog.getBoundingClientRect(),probe=window.startupPermissionProbe;if(!(dialog.querySelector('.paksap-permission-continue').compareDocumentPosition(dialog.querySelector('.paksap-permission-list'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Optional permission skip should come before requests');return {fits:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&dialog.scrollWidth<=dialog.clientWidth+1,requested:probe.media.length+probe.storage+probe.notifications,actions:dialog.querySelectorAll('button[aria-label^="Allow "]').length}})()`);
   if(!startupLayout.fits||startupLayout.requested!==0||startupLayout.actions!==4)throw Error('Startup permission setup regression: '+JSON.stringify(startupLayout));
@@ -213,7 +220,7 @@ try {
   await waitUntil(()=>evaluate("!!document.getElementById('account-confirmPassword')"),'registration fields');
   await evaluate("document.querySelector('#paksap-account-form button[type=submit]').click()");
   await waitUntil(()=>evaluate("document.querySelectorAll('#paksap-account-form [aria-invalid=true]').length===4&&document.querySelectorAll('#paksap-account-form [role=alert]').length===4"),'red validation feedback');
-  const authUi=await evaluate(`(()=>{const f=document.querySelector('#paksap-account-form');if(!(f.compareDocumentPosition(document.querySelector('[aria-label="Download PAKSAP for all devices"]'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Account form must precede downloads');return {example:f.textContent.includes('amina.khan'),fits:document.documentElement.scrollWidth<=innerWidth+1&&f.getBoundingClientRect().right<=innerWidth+1,icons:Array.from(f.querySelectorAll('[role=alert]')).every(p=>!!p.querySelector('svg'))}})()`);
+  const authUi=await evaluate(`(()=>{const f=document.querySelector('#paksap-account-form');if(!(f.compareDocumentPosition(document.querySelector('[aria-label="Install PAKSAP on any device"]'))&Node.DOCUMENT_POSITION_FOLLOWING))throw Error('Account form must precede downloads');return {example:f.textContent.includes('amina.khan'),fits:document.documentElement.scrollWidth<=innerWidth+1&&f.getBoundingClientRect().right<=innerWidth+1,icons:Array.from(f.querySelectorAll('[role=alert]')).every(p=>!!p.querySelector('svg'))}})()`);
   if(!authUi?.example||!authUi.fits||!authUi.icons)throw new Error('Sign-up guidance or layout regression');
   await evaluate("Array.from(document.querySelectorAll('#paksap-account-form button')).find(b=>b.textContent==='Suggest a strong passphrase').click()");
   await waitUntil(()=>evaluate("document.getElementById('account-password').value.length===24&&document.getElementById('account-password').value===document.getElementById('account-confirmPassword').value"),'local password suggestion');
@@ -232,6 +239,7 @@ try {
   })()`});
   await reload();
   await waitUntil(()=>evaluate(`!!document.querySelector('#paksap-account-form')&&!document.querySelector('#paksap-account-form button[type=submit]')?.disabled`),'Local sign-in form available without account-server startup');
+  await evaluate("document.querySelector('.site-login').click()");
   await dismissStartupPermissionSetup();
   await waitUntil(()=>evaluate(`(()=>{const b=Array.from(document.querySelectorAll('#paksap-account-form button')).find(b=>b.textContent.trim()==='Create account');if(!b||b.disabled)return false;b.click();return true;})()`),'Create account action');
   await waitUntil(()=>evaluate(`!!document.getElementById('account-confirmPassword')`),'QA registration form');
@@ -262,6 +270,12 @@ try {
   await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:slowAuth.identifier});
   await reload();
   await requireWorkspace('Newly registered account survives reload');
+  await dismissStartupPermissionSetup();
+  await send('Page.navigate',{url:origin+'/welcome'});
+  await waitUntil(()=>evaluate("location.pathname==='/welcome' && !!document.querySelector('.site-city')"),'Public page opens during an active session');
+  if(await evaluate("!!document.querySelector('.paksap-workspace, .paksap-startup-permissions, #paksap-account-form')"))throw Error('Public page unexpectedly opened an account');
+  await evaluate("document.querySelector('.site-open').click()");
+  await requireWorkspace('Website returns to existing session');
   await dismissStartupPermissionSetup();
   await qaLogout();
   await setAccountFields({username:'ui_release_fixture',password:'Wrong fixture passphrase 2026'});
@@ -304,8 +318,9 @@ try {
   // Verify the website installation path without downloading or launching an APK.
   await send('Page.navigate',{url:origin+'/downloads.html#android'});
   await waitUntil(()=>evaluate("document.readyState==='complete' && !!document.getElementById('install-web-app')"),'Android installation page');
-  const installLayout=await evaluate(`(()=>{const apk=document.getElementById('download-android-apk');return {sameOfficialApk:apk.href===new URL('/downloads/files/paksap-android.apk',location.origin).href&&![...document.querySelectorAll('a[href]')].some(a=>new URL(a.href).hostname==='github.com'),fits:document.documentElement.scrollWidth<=innerWidth+1,button:!!document.getElementById('install-web-app'),fallbackHidden:document.getElementById('install-web-fallback').hidden}})()`);
-  if(!installLayout.sameOfficialApk||!installLayout.fits||!installLayout.button||!installLayout.fallbackHidden)throw new Error('Installation screen regression: '+JSON.stringify(installLayout));
+  const installLayout=await evaluate(`(()=>({noPackage:!document.querySelector('a[href*=".apk"]')&&!document.body.innerText.includes('APK'),fits:document.documentElement.scrollWidth<=innerWidth+1,button:!!document.getElementById('install-web-app'),fallbackHidden:document.getElementById('install-web-fallback').hidden}))()`);
+  if(!installLayout.noPackage||!installLayout.fits||!installLayout.button||!installLayout.fallbackHidden)throw new Error('Installation screen regression: '+JSON.stringify(installLayout));
+  await evaluate("Object.defineProperty(navigator,'install',{configurable:true,value:undefined})");
   await evaluate("document.getElementById('install-web-app').click()");
   await waitUntil(()=>evaluate("!document.getElementById('install-web-fallback').hidden && document.getElementById('install-web-status').textContent.includes('browser')"),'browser install fallback');
   // Dispatch and click synchronously in the same browser task, so a real
@@ -330,7 +345,7 @@ try {
   for(const [width,height] of [[280,620],[320,640],[360,740],[390,844],[430,932],[768,1024],[960,720],[1440,900]]){
     await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
     await sleep(150);
-    const header=await evaluate(`(()=>{const h=document.querySelector('.paksap-workspace-header'),logo=h?.querySelector('.paksap-workspace-logo'),title=h?.querySelector('h1 span'),download=h?.querySelector('a[aria-label="Download PAKSAP apps"]');if(!h||!logo||!title||!download)return null;const bounds=h.getBoundingClientRect(),actions=[...h.querySelectorAll('.paksap-header-actions>a,.paksap-header-actions>button')];return {noToolbar:!document.querySelector('.paksap-mobile-backbar,[aria-label="Navigate back"],button[aria-label="Exit PAKSAP"]'),brand:logo.complete&&logo.naturalWidth>0&&title.textContent==='Paksap'&&title.scrollWidth<=title.clientWidth+1,download:new URL(download.href).pathname==='/downloads.html',fits:h.scrollWidth<=h.clientWidth+1&&actions.every(a=>{const r=a.getBoundingClientRect();return r.width>=36&&r.left>=bounds.left&&r.right<=bounds.right+1;}),downloadLabel:getComputedStyle(download.querySelector('span')).display!=='none'};})()`);
+    const header=await evaluate(`(()=>{const h=document.querySelector('.paksap-workspace-header'),logo=h?.querySelector('.paksap-workspace-logo'),title=h?.querySelector('h1 span'),download=h?.querySelector('a[aria-label="Install PAKSAP"]');if(!h||!logo||!title||!download)return null;const bounds=h.getBoundingClientRect(),actions=[...h.querySelectorAll('.paksap-header-actions>a,.paksap-header-actions>button')];return {noToolbar:!document.querySelector('.paksap-mobile-backbar,[aria-label="Navigate back"],button[aria-label="Exit PAKSAP"]'),brand:logo.complete&&logo.naturalWidth>0&&title.textContent==='Paksap'&&title.scrollWidth<=title.clientWidth+1,download:new URL(download.href).pathname==='/downloads.html',fits:h.scrollWidth<=h.clientWidth+1&&actions.every(a=>{const r=a.getBoundingClientRect();return r.width>=36&&r.left>=bounds.left&&r.right<=bounds.right+1;}),downloadLabel:getComputedStyle(download.querySelector('span')).display!=='none'};})()`);
     if(!header||!header.noToolbar||!header.brand||!header.download||!header.fits||(width>=360&&width<960&&!header.downloadLabel))throw Error('Branded header regression at '+width+': '+JSON.stringify(header));
     const dock=await evaluate(`(()=>{const items=[...document.querySelectorAll('[data-nav]')].filter(e=>e.getClientRects().length);return items.length===6&&items.every(e=>{const r=e.getBoundingClientRect();return r.right<=innerWidth+1&&r.left>=0&&r.height>=44;})&&items.some(e=>e.dataset.nav==='public-reels'&&e.textContent.trim()==='Reels');})()`);
     if(!dock)throw Error('Navigation geometry at '+width);
@@ -596,9 +611,23 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:360,height:740,deviceScaleFactor:1,mobile:false});
   await evaluate(`document.querySelector('[aria-label="Start encrypted video call"]').click()`);
   await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=remote] .paksap-call-video');return v&&v.videoWidth>0&&!!document.querySelector('[aria-label="Chat during call"]')})()`),'Echo video is connected and chat button is visible',45000);
+  // Full-frame is the default: retain the decoded stream and fill the viewport
+  // without cropping when a phone rotates or a desktop window is resized.
+  if(!await evaluate(`Boolean(window.fixtureFramingVideo=document.querySelector('[data-video-tile=remote] .paksap-call-video'))`))throw Error('Connected remote video missing before viewport checks');
+  for(const [width,height] of [[390,844],[412,915],[844,390],[1440,900],[360,740]]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+    await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=remote] .paksap-call-video'),r=v?.getBoundingClientRect();return innerWidth===${width}&&innerHeight===${height}&&v===window.fixtureFramingVideo&&v.videoWidth>0&&v.closest('[data-video-tile]').dataset.fit==='contain'&&getComputedStyle(v).objectFit==='contain'&&Math.abs(r.left)<=1&&Math.abs(r.top)<=1&&Math.abs(r.right-innerWidth)<=1&&Math.abs(r.bottom-innerHeight)<=1})()`),'Uncropped full viewport '+width+'x'+height);
+  }
+  await evaluate('delete window.fixtureFramingVideo');
+  console.log('Full-frame video by default across phone portrait/landscape and desktop viewports: PASS');
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=local]').hidden&&document.querySelector('.paksap-call-overlay').dataset.controlsVisible==='false'`),'Self view and controls are hidden by default');
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
   await waitUntil(()=>evaluate(`!document.querySelector('[data-video-tile=local]').hidden&&document.querySelector('[data-video-tile=local] video')?.videoWidth>0`),'Tap remote video reveals the self preview');
+  await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=local] .paksap-call-video');return v?.closest('[data-video-tile]').dataset.fit==='contain'&&getComputedStyle(v).objectFit==='contain'})()`),'Self preview preserves the entire camera frame');
+  await evaluate(`document.querySelector('[aria-label="Fill screen"]').click()`);
+  await waitUntil(()=>evaluate(`getComputedStyle(document.querySelector('[data-video-tile=remote] .paksap-call-video')).objectFit==='cover'`),'Optional fill mode remains available');
+  await evaluate(`document.querySelector('[aria-label="Show full frame"]').click()`);
+  await waitUntil(()=>evaluate(`getComputedStyle(document.querySelector('[data-video-tile=remote] .paksap-call-video')).objectFit==='contain'`),'Full frame can be restored without reconnecting');
   const selfStart=await evaluate(`(()=>{const r=document.querySelector('[data-video-tile=local]').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2,left:r.left,top:r.top}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selfStart.x,y:selfStart.y});
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selfStart.x-44,y:selfStart.y-48});
@@ -638,8 +667,31 @@ try {
   await waitUntil(()=>evaluate(`!document.querySelector('[data-video-tile=local]').hidden`),'Tap reveals self preview without swapping');
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=local]').hidden`),'Tap again hides self preview');
+  await evaluate(`document.querySelector('.paksap-call-overlay .ps-call-close').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('dialog.ps-call-exit[open] .ps-keep-call')`),'Close offers an explicit choice before leaving a call');
+  await evaluate(`document.querySelector('.ps-call-exit button:last-child').click()`);
+  await waitUntil(()=>evaluate(`!document.querySelector('.ps-call-exit') && document.querySelector('[data-video-tile=remote] video')?.videoWidth>0`),'Cancel keeps live video in place');
+  await evaluate(`(()=>{
+    window.fixturePiPDescriptor=Object.getOwnPropertyDescriptor(document,'pictureInPictureEnabled');
+    Object.defineProperty(document,'pictureInPictureEnabled',{configurable:true,value:false});
+    window.dispatchEvent(new Event('paksap:navigate-back'));
+  })()`);
+  // Back keeps the call alive automatically. Only explicit close asks.
+  await waitUntil(()=>evaluate(`document.querySelector('.paksap-call-mini-video video')?.videoWidth>0`),'Denied system PiP preserves ongoing video in-app');
+  await evaluate(`(()=>{
+    if(window.fixturePiPDescriptor)Object.defineProperty(document,'pictureInPictureEnabled',window.fixturePiPDescriptor);
+    else delete document.pictureInPictureEnabled;
+    const mini=document.querySelector('.paksap-call-mini'), preview=mini.querySelector('.paksap-call-mini-video');
+    for(const node of [mini,preview]) if(getComputedStyle(node).backgroundColor!=='rgba(0, 0, 0, 0)')throw Error('Opaque call preview');
+    if(!mini.querySelector('[aria-label="Picture in picture"]')||mini.querySelectorAll('.ps-mini-actions button').length!==5)throw Error('Missing mini call controls');
+    const video=preview.querySelector('video'),rect=video.getBoundingClientRect();
+    if(Math.abs(rect.width*video.videoHeight/video.videoWidth-rect.height)>2)throw Error('Unexpected letterboxing');
+    if(window.dispatchEvent(new Event('beforeunload',{cancelable:true})))throw Error('Missing active call unload warning');
+    mini.querySelector('.ps-call-close').click();
+  })()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('.ps-call-exit[open]')`),'Mini close asks before ending');
   await evaluate(`window.dispatchEvent(new Event('paksap:navigate-back'))`);
-  await waitUntil(()=>evaluate(`document.querySelector('.paksap-call-mini-video video')?.videoWidth>0`),'Back preserves ongoing video call');
+  await waitUntil(()=>evaluate(`!document.querySelector('.ps-call-exit')`),'Back dismisses warning safely');
   const dragStart=await evaluate(`(()=>{const r=document.querySelector('.paksap-call-mini-video').getBoundingClientRect(),p=document.querySelector('.paksap-call-mini').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2,left:p.left,top:p.top}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:dragStart.x,y:dragStart.y});
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:dragStart.x-52,y:dragStart.y+40});
@@ -651,8 +703,10 @@ try {
   await evaluate(`document.querySelector('[aria-label="Return to full video call"]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=remote] .paksap-call-video')?.videoWidth>0`),'Tap restores same video call');
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
-  await evaluate(`document.querySelector('[aria-label="End call"]').click()`);
-  await waitUntil(()=>evaluate(`!document.querySelector('.paksap-call-overlay')&&!document.querySelector('.paksap-call-mini')`),'Call ended');
+  await evaluate(`document.querySelector('.paksap-call-overlay .ps-call-close').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('dialog[open] .ps-end-call')`),'Full call close also asks for confirmation');
+  await evaluate(`document.querySelector('.ps-end-call').click()`);
+  await waitUntil(()=>evaluate(`!document.querySelector('.paksap-call-overlay')&&!document.querySelector('.paksap-call-mini')&&!document.querySelector('.ps-call-exit')&&window.dispatchEvent(new Event('beforeunload',{cancelable:true}))`),'Call ended and close guard removed');
   console.log('Connected call: explicit unsupported sharing feedback, synthetic screen track actually sent, camera restored, live floating video and chat composer: PASS');
 
   await evaluate(`document.querySelector('[aria-label="Back to chats"]').click()`);

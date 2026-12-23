@@ -1,4 +1,4 @@
-import {GROUP_CALL_MAX_PARTICIPANTS,GROUP_ROOM_ID,GROUP_RING_TTL,GROUP_RING_ID,validGroupSignal,type GroupRing} from '../services/groupCallProtocol.ts';
+import {GROUP_CALL_CONNECTION_BUDGET,GROUP_RING_BATCH_SIZE,GROUP_ROOM_ID,GROUP_RING_TTL,GROUP_RING_ID,validGroupSignal,type GroupRing} from '../services/groupCallProtocol.ts';
 type Ring<S>={packet:GroupRing;caller:S;targets:Map<string,'pending'|'ringing'>;notify:(uid:string,payload:unknown)=>boolean};
 type Member<S>={uid:string;name:string;socket:S};
 /** Memory-only authenticated invite rooms. Empty rooms are discarded. */
@@ -8,24 +8,27 @@ export class GroupCallRooms<S>{
   private accounts=new Map<string,S>();
   private rings=new Map<string,Ring<S>>();
   private lastRing=new Map<string,number>();
+  private guestAdmission=new Map<string,Map<string,number>>();
+  canJoinAsGuest(id:string,uid:string){return this.rooms.has(id)&&(this.guestAdmission.get(id)?.get(uid)||0)>Date.now();}
   private cancel(r:Ring<S>){
-    this.rings.delete(r.packet.roomId);
+    this.rings.delete(r.packet.ringId);
     for(const uid of r.targets.keys())r.notify(uid,{type:'group:ring-ended',ringId:r.packet.ringId});
   }
   private prune(){
     const now=Date.now();
     for(const r of this.rings.values())if(r.packet.expiresAt<=now)this.cancel(r);
-    for(const [uid,at] of this.lastRing)if(now-at>GROUP_RING_TTL)this.lastRing.delete(uid);
+    for(const [uid,at] of this.lastRing)if(now-at>2000)this.lastRing.delete(uid);
   }
   ring(socket:S,uid:string,id:unknown,targets:unknown,notify:(uid:string,payload:unknown)=>boolean,wake?:(uid:string,ringId:string)=>void){
     this.prune();
-    if(typeof id!=='string'||!id.startsWith('gpm_')||this.membership.get(socket)!==id||this.rooms.get(id)?.get(uid)?.socket!==socket||!Array.isArray(targets)||targets.length>256||this.rings.has(id)||this.lastRing.has(uid)||this.lastRing.size>=5000)return false;
-    const room=this.rooms.get(id)!;if(room.size>=GROUP_CALL_MAX_PARTICIPANTS)return false;
-    const peers=[...new Set(targets.filter((v):v is string=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v)&&v!==uid&&!room.has(v)&&!this.blocked(uid,v)))];
+    if(typeof id!=='string'||this.membership.get(socket)!==id||this.rooms.get(id)?.get(uid)?.socket!==socket||!Array.isArray(targets)||targets.length>GROUP_RING_BATCH_SIZE||this.rings.size>=5000||this.lastRing.has(uid)||this.lastRing.size>=5000)return false;
+    const room=this.rooms.get(id)!;
+    const pending=new Set<string>();for(const r of this.rings.values())if(r.packet.roomId===id)for(const peer of r.targets.keys())pending.add(peer);
+    const peers=[...new Set(targets.filter((v):v is string=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v)&&v!==uid&&!room.has(v)&&!pending.has(v)&&!this.blocked(uid,v)))];
     if(!peers.length)return false;
     const packet:GroupRing={type:'group:ring',roomId:id,ringId:'call_'+crypto.randomUUID(),fromUid:uid,expiresAt:Date.now()+GROUP_RING_TTL};
     const ring:Ring<S>={packet,caller:socket,targets:new Map(peers.map(p=>[p,'pending'])),notify};
-    this.rings.set(id,ring);this.lastRing.set(uid,Date.now());
+    this.rings.set(packet.ringId,ring);this.lastRing.set(uid,Date.now());
     this.send(socket,{type:'group:ring-started',roomId:id,ringId:packet.ringId,targets:peers.length,expiresAt:packet.expiresAt});
     for(const peer of peers){if(!notify(peer,packet))wake?.(peer,packet.ringId);}
     return true;
@@ -37,23 +40,31 @@ export class GroupCallRooms<S>{
   reply(uid:string,id:unknown,ringId:unknown,response:unknown){
     this.prune();
     if(typeof id!=='string'||typeof ringId!=='string'||!GROUP_RING_ID.test(ringId)||!['ringing','accepted','declined','busy'].includes(String(response)))return;
-    const r=this.rings.get(id);if(!r||r.packet.ringId!==ringId||!r.targets.has(uid)||this.blocked(uid,r.packet.fromUid))return;
+    const r=this.rings.get(ringId);if(!r||r.packet.roomId!==id||!r.targets.has(uid)||this.blocked(uid,r.packet.fromUid))return;
     if(response==='ringing'){
       if(r.targets.get(uid)==='ringing')return;r.targets.set(uid,'ringing');
-    }else{r.targets.delete(uid);r.notify(uid,{type:'group:ring-ended',ringId});}
+    }else{
+      if(response==='accepted'&&this.rooms.has(id)){
+        const guests=this.guestAdmission.get(id)||new Map<string,number>();
+        for(const [guest,expiry] of guests)if(expiry<=Date.now())guests.delete(guest);
+        if(guests.size<1024||guests.has(uid))guests.set(uid,Date.now()+2*60*60_000);this.guestAdmission.set(id,guests);
+      }
+      r.targets.delete(uid);r.notify(uid,{type:'group:ring-ended',ringId});
+      if(!r.targets.size)this.rings.delete(ringId);
+    }
     this.send(r.caller,{type:'group:ring-status',roomId:id,ringId,uid,response});
   }
 
   constructor(private send:(socket:S,payload:unknown)=>void,private blocked:(left:string,right:string)=>boolean,private maxRooms=500){}
   leave(socket:S){
     const id=this.membership.get(socket);if(!id)return;
-    const ring=this.rings.get(id);if(ring?.caller===socket)this.cancel(ring);
+    for(const ring of this.rings.values())if(ring.caller===socket)this.cancel(ring);
     this.membership.delete(socket);
     const room=this.rooms.get(id);if(!room)return;
     const member=[...room.values()].find(m=>m.socket===socket);if(!member)return;
     room.delete(member.uid);if(this.accounts.get(member.uid)===socket)this.accounts.delete(member.uid);
     for(const peer of room.values())this.send(peer.socket,{type:'group:left',roomId:id,uid:member.uid});
-    if(!room.size)this.rooms.delete(id);
+    if(!room.size){this.rooms.delete(id);this.guestAdmission.delete(id);}
   }
   join(socket:S,uid:string,name:string,id:unknown){
     const error=(reason:string)=>this.send(socket,{type:'group:error',reason});
@@ -62,14 +73,17 @@ export class GroupCallRooms<S>{
     if(existing&&existing!==socket){error('This account is already in a group call on another device.');return false;}
     let room=this.rooms.get(id);
     if(room&&[...room.values()].some(m=>m.uid!==uid&&this.blocked(uid,m.uid))){error('This group call is unavailable due to member privacy settings.');return false;}
-    if(room&&room.size>=GROUP_CALL_MAX_PARTICIPANTS&&!room.has(uid)){error('This direct group call is full.');return false;}
+    if(!room?.has(uid)){
+      const connections=[...this.rooms.values()].reduce((sum,members)=>sum+members.size*(members.size-1)/2,0);
+      if(connections+(room?.size||0)>GROUP_CALL_CONNECTION_BUDGET){error('Call capacity is temporarily reached. Try again later.');return false;}
+    }
     if(!room&&this.rooms.size>=this.maxRooms){error('Group call capacity reached. Try again shortly.');return false;}
     if(this.membership.get(socket)===id&&room?.has(uid)){this.send(socket,{type:'group:joined',roomId:id,peers:[...room.values()].filter(m=>m.uid!==uid).map(({uid,name})=>({uid,name}))});return true;}
     this.leave(socket);room=this.rooms.get(id)||new Map();this.rooms.set(id,room);
     const peers=[...room.values()].map(({uid,name})=>({uid,name}));
     room.set(uid,{uid,name:name.slice(0,64),socket});this.membership.set(socket,id);this.accounts.set(uid,socket);
     this.send(socket,{type:'group:joined',roomId:id,peers});
-    const ring=this.rings.get(id);if(ring?.targets.has(uid))this.reply(uid,id,ring.packet.ringId,'accepted');
+    for(const ring of this.rings.values())if(ring.packet.roomId===id&&ring.targets.has(uid))this.reply(uid,id,ring.packet.ringId,'accepted');
     for(const peer of room.values())if(peer.socket!==socket)this.send(peer.socket,{type:'group:peer',roomId:id,peer:{uid,name:name.slice(0,64)}});
     return true;
   }

@@ -1,6 +1,6 @@
 // Camera capture and WebRTC transport statistics. All samples stay on-device.
 import {applyMediaTier,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,clampTier} from './adaptiveMedia.js';
-export {deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,groupMediaTier,MEDIA_TIERS,shouldRetuneCapture} from './adaptiveMedia.js';
+export {deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,needsMediaUpdate,groupMediaTier,MEDIA_TIERS,shouldRetuneCapture} from './adaptiveMedia.js';
 export const adaptiveCameraConstraints=()=>tierConstraints(deviceMediaPolicy().startTier) as MediaTrackConstraints;
 export const acquireCallMedia=(video:boolean)=>captureAdaptiveMedia(navigator.mediaDevices,video);
 export const HD_CAMERA: MediaTrackConstraints = {
@@ -12,6 +12,7 @@ export type CallStats = {
   rttMs: number | null; bitrateKbps: number | null; resolution: string | null;
   receiveKbps: number | null; availableKbps: number | null; lossPercent: number | null;
   remoteResolution: string | null;
+  prioritizingAudio?: boolean;
   quality: 'measuring' | 'good' | 'weak';
 };
 export const EMPTY_CALL_STATS: CallStats = {
@@ -22,14 +23,14 @@ export const EMPTY_CALL_STATS: CallStats = {
 // Keep the current tier across camera changes and upgrades. All operations
 // share the sender serializer in adaptiveMedia; old WebViews retain native
 // congestion control if optional encoder controls are unsupported.
-const mediaTierByPc=new WeakMap<RTCPeerConnection,number>();
-export async function configureAdaptiveMediaQuality(pc:RTCPeerConnection,tier:number,screenSharing=false,capture=true):Promise<void>{
+const mediaTierByPc=new WeakMap<RTCPeerConnection,{tier:number;mode:string}>();
+export async function configureAdaptiveMediaQuality(pc:RTCPeerConnection,tier:number,screenSharing=false,capture=true,mode='normal'):Promise<void>{
   const bounded=Math.min(deviceMediaPolicy().maxTier,clampTier(tier));
-  mediaTierByPc.set(pc,bounded);await applyMediaTier(pc,bounded,{screenSharing,capture});
+  mediaTierByPc.set(pc,{tier:bounded,mode});await applyMediaTier(pc,bounded,{screenSharing,capture,mode});
 }
 export async function configureVideoQuality(pc:RTCPeerConnection,preferResolution=true,screenSharing=false):Promise<void>{
-  const policy=deviceMediaPolicy(),previous=mediaTierByPc.get(pc)??policy.startTier;
-  await configureAdaptiveMediaQuality(pc,preferResolution?previous:Math.min(previous,1),screenSharing);
+  const previous=mediaTierByPc.get(pc)??{tier:deviceMediaPolicy().startTier,mode:'normal'};
+  await configureAdaptiveMediaQuality(pc,preferResolution?previous.tier:Math.min(previous.tier,1),screenSharing,true,previous.mode);
 }
 
 type Sample = { bytes: number; received: number; lost: number; time: number };

@@ -18,6 +18,7 @@ test('encrypted negotiation is readable only by intended device; modifications f
  const packet=await seal(A,p,raw);assert.ok(await verifySignal(packet));assert.doesNotMatch(JSON.stringify(packet),/private ICE/);
  assert.equal(await openSignal(packet,B,BX),raw);
  await assert.rejects(openSignal(packet,C,await makeExchange()));await assert.rejects(openSignal(packet,B,await makeExchange()));
+ assert.ok('cipher' in packet && typeof packet.cipher==='string');
  await assert.rejects(openSignal({...packet,cipher:packet.cipher.slice(0,-2)+'AA'},B,BX));
  assert.equal(await verifySignal(packet,packet.expires+1),false);
 });

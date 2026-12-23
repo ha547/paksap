@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {GroupCallRooms} from '../src/server/groupCallRooms.ts';
-import {GROUP_CALL_MAX_PARTICIPANTS,parseGroupInvite} from '../src/services/groupCallProtocol.ts';
+import {parseGroupInvite} from '../src/services/groupCallProtocol.ts';
 const id='grp_'+'a'.repeat(32),other='grp_'+'b'.repeat(32);
 test('group invite validation accepts only random format or an invite link',()=>{
   assert.equal(parseGroupInvite(id),id);
   assert.equal(parseGroupInvite('https://paksap.example/#group='+id),id);
   assert.equal(parseGroupInvite('room'),null);
 });
-test('multi-user group membership, bounded capacity, private signalling and reusable invite',()=>{
+test('multi-user group membership beyond six, bounded room capacity, private signalling and reusable invite',()=>{
   const events:{socket:string;message:any}[]=[];
   const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,1);
-  for(let i=0;i<GROUP_CALL_MAX_PARTICIPANTS;i++)assert.equal(registry.join('s'+i,'u'+i,'Member '+i,id),true);
+  for(let i=0;i<12;i++)assert.equal(registry.join('s'+i,'u'+i,'Member '+i,id),true);
   assert.equal(events.find(e=>e.socket==='s2'&&e.message.type==='group:joined')?.message.peers.length,2);
-  assert.equal(registry.join('overflow','new','New',id),false);
+  assert.equal(registry.join('overflow','new','New',id),true);
+  registry.leave('overflow');
   assert.equal(registry.join('other','other','Other',other),false);
   assert.equal(registry.join('clone','u0','Impersonator',id),false);
   const signal={kind:'offer',sdp:{type:'offer',sdp:'fixture'},fromUid:'forged'};
@@ -25,9 +26,9 @@ test('multi-user group membership, bounded capacity, private signalling and reus
   registry.signal('s0','u0',id,'u1',signal);
   assert.deepEqual(events.at(-1),{socket:'s1',message:{type:'group:signal',roomId:id,fromUid:'u0',signal:{kind:'offer',sdp:{type:'offer',sdp:'fixture'}}}});
   registry.leave('s1');
-  assert.equal(events.filter(e=>e.message.type==='group:left'&&e.message.uid==='u1').length,GROUP_CALL_MAX_PARTICIPANTS-1);
+  assert.equal(events.filter(e=>e.message.type==='group:left'&&e.message.uid==='u1').length,11);
   assert.equal(registry.join('new','new','New',id),true);
-  for(let i=0;i<GROUP_CALL_MAX_PARTICIPANTS;i++)registry.leave('s'+i);
+  for(let i=0;i<12;i++)registry.leave('s'+i);
   registry.leave('new');
   assert.equal(registry.join('other','other','Other',other),true);
   registry.leave('other');
@@ -89,4 +90,33 @@ test('joining via a missed ringing invitation clears the invitation across recip
   registry.join('b','bob','Bob',room);
   assert.equal(events.find(e=>e.message.type==='group:ring-status')?.message.response,'accepted');
   assert.equal(notifications.at(-1).message.type,'group:ring-ended');
+});
+
+test('contact ringing works in ad-hoc rooms and managed guests require consent',()=>{
+  const events:any[]=[],notifications:any[]=[];
+  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false);
+  const notify=(uid:string,message:unknown)=>{notifications.push({uid,message});return true;};
+  r.join('a','alice','Alice',id);
+  assert.equal(r.ring('a','alice',id,['bob','carol'],notify),true);
+  const ring=notifications[0].message;
+  assert.equal(r.canJoinAsGuest(id,'bob'),false);
+  r.reply('intruder',id,ring.ringId,'accepted');
+  assert.equal(r.canJoinAsGuest(id,'intruder'),false);
+  r.reply('bob',id,ring.ringId,'accepted');
+  assert.equal(r.canJoinAsGuest(id,'bob'),true);
+  r.reply('carol',id,ring.ringId,'declined');
+  assert.equal(r.canJoinAsGuest(id,'carol'),false);
+  r.leave('a');assert.equal(r.canJoinAsGuest(id,'bob'),false);
+});
+test('different participants can ring contacts concurrently without cross-talk',()=>{
+  const events:any[]=[],notifications:any[]=[];
+  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false);
+  const notify=(uid:string,message:unknown)=>{notifications.push({uid,message});return true;};
+  r.join('a','alice','Alice',id);r.join('b','bob','Bob',id);
+  assert.equal(r.ring('a','alice',id,['carol'],notify),true);
+  assert.equal(r.ring('b','bob',id,['dave','carol'],notify),true);
+  assert.equal(notifications.filter(n=>n.uid==='carol').length,1);
+  const dave=notifications.find(n=>n.uid==='dave').message;
+  r.reply('dave',id,dave.ringId,'ringing');
+  assert.equal(events.at(-1).socket,'b');
 });

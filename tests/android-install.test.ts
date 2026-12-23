@@ -7,29 +7,31 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const read=(p:string)=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
-test('direct APK and browser-managed installation are separate choices; no silent installation',()=>{
+test('Android exposes only verified native releases and an explicit web installation',()=>{
   const page=read('public/downloads.html');
   const script=read('public/install-app.js');
   const manifest=read('android/app/src/main/AndroidManifest.xml');
-  assert.match(page,/id="download-android-apk" href="\/downloads\/files\/paksap-android\.apk"/);
+  assert.match(page,/id="download-android" data-native hidden/);
+  assert.doesNotMatch(page,/href="[^"]*\.apk/i);
   assert.doesNotMatch(page,/github\.com/i);
   assert.match(page,/id="install-web-app" type="button"/);
   assert.match(script,/document\.addEventListener\('click'/);
   assert.match(script,/await prompt\.prompt\(\)/);
   assert.match(script,/appinstalled/);
   assert.doesNotMatch(manifest,/REQUEST_INSTALL_PACKAGES|MANAGE_EXTERNAL_STORAGE|READ_CONTACTS|READ_SMS|ACCESS_BACKGROUND_LOCATION/);
-  assert.match(page,/Do not turn off device security/);
+  assert.match(script,/await navigator\.install\(\)/);
 });
 
 test('production release is gated on the verified persistent signing certificate',()=>{
   const ci=read('.github/workflows/ci.yml');
   assert.match(ci,/ANDROID_PUBLIC_READY: \x24\{\{ needs\.verify\.outputs\.android_release_ready \}\}/);
   assert.match(ci,/if \[\[ "\$ANDROID_PUBLIC_READY" == true \]\]; then\s+cp android-download\/paksap-android\.apk release-files\//);
-  assert.match(ci,/else[\s\S]*?PREVIEW="paksap-android-preview-/);
+  assert.doesNotMatch(ci,/PREVIEW="paksap-android-preview-/);
+  assert.match(ci,/mv release-files\/paksap-\{android,mobile\}\.apk/);
   assert.match(ci,/needs\.windows-desktop\.result == 'success'/);
   assert.match(ci,/\[\[ "\$CERT" == "\$PAKSAP_ANDROID_EXPECTED_CERT" \]\]/);
-  assert.match(ci,/github\.ref == 'refs\/heads\/free' && secrets\.PAKSAP_ANDROID_KEYSTORE_BASE64/);
-  assert.match(ci,/git\/ref\/heads\/free/);
+  assert.match(ci,/github\.ref == 'refs\/heads\/main' && secrets\.PAKSAP_ANDROID_KEYSTORE_BASE64/);
+  assert.match(ci,/git\/ref\/heads\/main/);
   assert.match(ci,/assembleRelease bundleRelease/);
   assert.match(ci,/public_ready=false/);
 });
@@ -79,7 +81,7 @@ test('owner signing setup requires recoverable backup, rejects pin mismatch and 
   assert.doesNotMatch(script,/-genkeypair/);
   assert.match(script,/base64 < "\$keyfile" \| tr -d .* \| gh secret set PAKSAP_ANDROID_KEYSTORE_BASE64/);
   assert.match(script,/printf '%s' "\$STORE_PASSWORD" \| gh secret set PAKSAP_ANDROID_KEYSTORE_PASSWORD/);
-  assert.match(script,/gh workflow run ci\.yml --repo "\$repo" --ref free/);
+  assert.match(script,/gh workflow run ci\.yml --repo "\$repo" --ref main/);
 });
 
 test('native permission handling is explicit, scoped to the trusted app and least privilege',()=>{
@@ -148,7 +150,7 @@ test('downloads are available on installed sign-in, signed-in workspace and sett
   assert.match(auth,/id="paksap-downloads-link" href="\/downloads.html"/);
   assert.match(auth,/<AppDownloads\/>/);
   assert.doesNotMatch(auth,/!installed&&<AppDownloads/);
-  assert.match(workspace,/href="\/downloads.html" aria-label="Download PAKSAP apps"/);
+  assert.match(workspace,/href="\/downloads.html" data-paksap-install aria-label="Install PAKSAP"/);
   assert.match(settings,/<AppDownloads\/>/);
   for(const id of ['android','ios','windows','macos','linux','chromeos','web']){
     assert.ok(panel.includes("id:'"+id+"'"),'Missing platform '+id);
@@ -215,62 +217,62 @@ test('official public origin is the default across device releases; legacy stora
 test('download center presents platform-specific update, repair and backup controls',()=>{
   const page=read('public/downloads.html'),script=read('public/install-app.js'),panel=read('src/components/AppDownloads.tsx');
   assert.doesNotMatch(page,/id="check-releases"/);
-  for(const id of ['recommended-device','release-check-status','android-release-status','windows-release-status','repair','download-android-preview','download-windows'])assert.ok(page.includes('id="'+id+'"'),id);
-  assert.match(page,/Install once, then update your existing app/);
+  for(const id of ['install-web-app','install-web-status','windows-release-status','repair','download-windows'])assert.ok(page.includes('id="'+id+'"'),id);
+  assert.match(page,/Install PAKSAP/);
   assert.match(page,/Never uninstall, clear app data/);
   assert.match(panel,/downloads\.html#repair/);
-  assert.match(script,/api\/downloads\/android-release/);
-  assert.match(script,/api\/downloads\/windows-release/);
-  assert.match(script,/api\/downloads\/availability/);
+  assert.doesNotMatch(script,/paksap-android-preview|paksap-android\.apk/);
+  assert.match(script,/api\/downloads\/catalog/);
+  assert.match(script,/release\.packageName===format\.id/);
   assert.match(script,/credentials:'omit'/);
   assert.doesNotMatch(script,/registration\.update\(\)/);
   assert.match(read('src/services/appUpdates.ts'),/registration\.update\(\)/);
-  assert.match(script,/Different installation identity/);
+  assert.match(read('index.html'),/install-app\.js/);
   assert.match(script,/openOfficialUpdate\(\)/);
   assert.doesNotMatch(script,/deleteDatabase|localStorage\.clear|caches\.delete|ACTION_DELETE|uninstallPackage/);
 });
 
-test('release center only advertises native in-place updates for a matching, newer release',async()=>{
-  class ElementFixture {
-    textContent=''; href=''; disabled=false; hidden=false; dataset:Record<string,string>={};
-    attributes=new Map<string,string>(); classList={add:()=>{}};
-    children=new Map<string,ElementFixture>();
-    id:string; constructor(id=''){this.id=id;}
-    querySelector(tag:string){if(!this.children.has(tag))this.children.set(tag,new ElementFixture());return this.children.get(tag)!;}
-    getAttribute(key:string){return this.attributes.get(key)??null;}
-    setAttribute(key:string,value:string){this.attributes.set(key,value);}
-    removeAttribute(key:string){this.attributes.delete(key);}
-    closest(selector:string){return selector.split(',').includes('#'+this.id)?this:null;}
+test('the same Install action works on phones and desktops and never prompts automatically',async()=>{
+  class Button {
+    hidden=true;disabled=false;textContent='';id='install-web-app';
+    platform='';
+    hasAttribute(name:string){return name==='data-download-platform'&&!!this.platform;}
+    getAttribute(){return this.platform;}
+    focus(){} scrollIntoView(){} close(){}
+    closest(selector:string){return selector.includes('#install-web-app')?this:null;}
   }
-  async function fixture(pkg:string,version:number,available:boolean,known=true){
-    const elements=new Map<string,ElementFixture>();
-    const element=(id:string)=>{if(!elements.has(id))elements.set(id,new ElementFixture(id));return elements.get(id)!;};
-    let opened=0,click:(event:{target:ElementFixture;preventDefault:()=>void})=>Promise<void>=async()=>{};
-    const window={matchMedia:()=>({matches:false}),addEventListener:()=>{},PaksapNavigation:{openOfficialUpdate:()=>{opened++;}}};
-    const document={readyState:'complete',documentElement:{dataset:{}},getElementById:element,addEventListener:(event:string,fn:typeof click)=>{if(event==='click')click=fn;}};
-    runInNewContext(read('public/install-app.js'),{
-      window,document,Element:ElementFixture,location:{protocol:'https:'},localStorage:{getItem:()=>null},
-      navigator:{userAgent:'Android PAKSAPAndroid/5 PAKSAPNative/15 PAKSAPNativePackage/com.paksap.app',onLine:true},
-      AbortController,setTimeout,clearTimeout,
-      fetch:async(url:string)=>url.endsWith('availability')?
-        {ok:true,status:200,json:async()=>({'paksap-android.apk':available,'paksap-windows.zip':true,'paksap-android-preview.apk':false})}:
-        url.includes('android')?(known?{ok:true,status:200,json:async()=>({packageName:pkg,versionCode:version,sha256:'a'.repeat(64)})}:{ok:false,status:404}):
-        {ok:true,status:200,json:async()=>({packageName:'com.paksap.desktop',versionCode:22,sha256:'b'.repeat(64)})}
-    });
-    await new Promise<void>(resolve=>setImmediate(resolve));
-    return {element,clickPackage:async()=>{let prevented=false;await click({target:element('download-android-apk'),preventDefault:()=>{prevented=true;}});return {prevented,opened};}};
+  async function run(ua:string,native=false){
+    const elements=new Map<string,Button>();
+    const element=(id:string)=>{if(!elements.has(id))elements.set(id,new Button());return elements.get(id)!;};
+    const handlers:Record<string,(event?:any)=>any>={};
+    const addEventListener=(name:string,fn:(e?:any)=>any)=>{handlers[name]=fn;};
+    let prompts=0;
+    const window={matchMedia:()=>({matches:false}),addEventListener};
+    const document={readyState:'complete',documentElement:{dataset:{},toggleAttribute:()=>{}},getElementById:(id:string)=>id==='download-windows'?null:element(id),addEventListener};
+    runInNewContext(read('public/install-app.js'),{window,document,Element:Button,location:{protocol:'https:'},localStorage:{getItem:()=>null},
+      navigator:{userAgent:ua,install:native?async()=>{prompts++;}:undefined}});
+    const click=()=>handlers.click({target:element('install-web-app'),preventDefault(){}});
+    assert.equal(prompts,0);
+    await click();
+    if(native){assert.equal(prompts,1);return;}
+    const guide=element('install-web-fallback');
+    assert.equal(guide.hidden,false);
+    assert.match(guide.textContent,ua.includes('iPhone')?/Share, then Add to Home Screen/:ua.includes('Android')?/Chrome.*Add to Home screen/:/address bar/);
+    handlers.beforeinstallprompt({preventDefault(){},prompt:async()=>{prompts++;},userChoice:Promise.resolve({outcome:'dismissed'})});
+    assert.equal(prompts,0);
+    const tile=new Button();
+    tile.platform=ua.includes('Android')?'ios':'android';
+    await handlers.click({target:tile,preventDefault(){assert.fail('other devices should open the downloads page');}});
+    assert.equal(prompts,0);
+    tile.platform=ua==='iPhone'?'ios':ua.toLowerCase()==='cros'?'chromeos':ua.toLowerCase();
+    await handlers.click({target:tile,preventDefault(){}});
+    assert.equal(prompts,0);
+    await click();
+    if(ua==='iPhone'){assert.equal(prompts,0);assert.match(guide.textContent,/Share/);return;}
+    assert.equal(prompts,1);assert.match(element('install-web-status').textContent,/cancelled/);
+    await click();assert.equal(prompts,1);
+    handlers.appinstalled();assert.equal(element('install-web-app').disabled,true);
   }
-  const update=await fixture('com.paksap.app',16,true);
-  assert.equal(update.element('android-release-status').querySelector('strong').textContent,'Update available');
-  assert.equal(update.element('download-android-apk').textContent,'Download update');
-  assert.deepEqual(await update.clickPackage(),{prevented:true,opened:1});
-  const upToDate=await fixture('com.paksap.app',15,true);
-  assert.equal(upToDate.element('android-release-status').querySelector('strong').textContent,'No newer verified build');
-  const mismatched=await fixture('com.paksap.messenger',99,true);
-  assert.equal(mismatched.element('android-release-status').querySelector('strong').textContent,'Different installation identity');
-  const legacy=await fixture('com.paksap.app',99,true,false);
-  assert.equal(legacy.element('android-release-status').querySelector('strong').textContent,'No verified newer release announced');
-  const missing=await fixture('com.paksap.app',16,false);
-  assert.equal(missing.element('download-android-apk').getAttribute('aria-disabled'),'true');
-  assert.deepEqual(await missing.clickPackage(),{prevented:true,opened:0});
+  for(const ua of ['iPhone','Android','Windows','Linux','CrOS'])await run(ua);
+  await run('Chrome',true);
 });

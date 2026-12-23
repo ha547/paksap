@@ -1,4 +1,5 @@
-import { memo, useRef, useState, type PointerEvent } from 'react';
+import {createPortal} from 'react-dom';
+import { useLayoutEffect, memo, useRef, useState, type PointerEvent } from 'react';
 import { ImagePlus, Pencil, Undo2, X } from 'lucide-react';
 import { MESSAGE_REACTIONS } from '../services/messageActions';
 import { encodeReactionImage, isCustomReaction, MAX_REACTION_EDGE, prepareReactionImage } from '../services/customReactions';
@@ -161,4 +162,47 @@ export function ReactionPicker({ busy, onSelect }: { busy: boolean; onSelect: (v
       <button type="button" disabled={disabled} className={control+' mt-1 flex items-center gap-1 text-[var(--ps-secondary)]'} onClick={() => void onSelect('')}><X size={14}/> Remove reaction</button>
     </div>
   );
+}
+
+
+export function QuickReactions({point,busy,current,onSelect,more,actions,dismiss}:{
+  point:{x:number;y:number};busy:boolean;current?:string;onSelect:(value:string)=>void;
+  more:()=>void;actions:()=>void;dismiss:()=>void;
+}){
+  const ref=useRef<HTMLDivElement>(null);
+  const close=useRef(dismiss);
+  close.current=dismiss;
+  useLayoutEffect(()=>{
+    const bar=ref.current!;
+    const fit=()=>{
+      const v=window.visualViewport,w=v?.width??innerWidth,h=v?.height??innerHeight;
+      const left=v?.offsetLeft??0,top=v?.offsetTop??0;
+      bar.style.maxWidth=Math.max(1,w-16)+'px';
+      const {width,height}=bar.getBoundingClientRect();
+      const y=point.y-height-20<top+6?point.y+20:point.y-height-20;
+      bar.style.left=Math.max(left+8,Math.min(left+w-width-8,point.x-width/2))+'px';
+      bar.style.top=Math.max(top+6,Math.min(top+h-height-6,y))+'px';
+    };
+    const away=(e:Event)=>{if(!bar.contains(e.target as Node))close.current();};
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();close.current();}};
+    fit();
+    document.addEventListener('pointerdown',away,true);
+    document.addEventListener('scroll',away,true);
+    document.addEventListener('keydown',escape,true);
+    window.addEventListener('resize',fit);
+    window.visualViewport?.addEventListener('resize',fit);
+    return ()=>{
+      document.removeEventListener('pointerdown',away,true);
+      document.removeEventListener('scroll',away,true);
+      document.removeEventListener('keydown',escape,true);
+      window.removeEventListener('resize',fit);window.visualViewport?.removeEventListener('resize',fit);
+    };
+  },[point]);
+  return createPortal(<div className="ps-reaction-strip" ref={ref} role="group" aria-label="Quick reactions">
+    {MESSAGE_REACTIONS.slice(0,6).map(emoji=><button key={emoji} type="button" disabled={busy}
+      aria-pressed={current===emoji} aria-label={current===emoji?'Remove reaction '+emoji:'React '+emoji}
+      onClick={()=>onSelect(current===emoji?'':emoji)}>{emoji}</button>)}
+    <button type="button" aria-label="More reactions" onClick={more}>+</button>
+    <button type="button" aria-label="More message actions" onClick={actions}>•••</button>
+  </div>,document.body);
 }

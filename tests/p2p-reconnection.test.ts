@@ -96,3 +96,13 @@ test('new peer negotiation waits for authenticated signaling; established direct
   online=true;await transport.connect('peer');const pc=FakePC.instances[0];pc.state('connected');pc.channel!.open();online=false;
   await transport.connect('peer');transport.send('peer',{kind:'receipt'});assert.equal(pc.channel!.sent.length,1);transport.closeAll();
 });
+
+test('duplicate answers during or after WebRTC negotiation cannot retire the working channel',async()=>{
+ const {transport,signals}=fixture();await transport.connect('peer');const pc=FakePC.instances[0];
+ const answer={type:'rtc:answer' as const,fromUid:'peer',sessionId:signals[0].sessionId,sdp:'answer'};
+ let writes=0;
+ pc.setRemoteDescription=async desc=>{writes++;await Promise.resolve();pc.remoteDescription=desc;pc.signalingState='stable';};
+ await Promise.all([transport.handleSignal(answer),transport.handleSignal(answer)]);
+ pc.state('connected');pc.channel!.open();await transport.handleSignal(answer);
+ assert.equal(writes,1);assert.equal(transport.isConnected('peer'),true);transport.closeAll();
+});

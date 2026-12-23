@@ -29,6 +29,14 @@ export function callIceNeedsRecovery(connectionState:string,iceConnectionState:s
   return connectionState==='failed'||connectionState==='disconnected'||iceConnectionState==='failed'||iceConnectionState==='disconnected';
 }
 
+// A data channel can still report "open" while ICE cannot deliver its
+// packets. Send recovery SDP and candidates via the existing authenticated
+// signaling socket when the path being repaired is unusable.
+export function preferCallSocket(type:unknown,pc:Pick<RTCPeerConnection,'connectionState'|'iceConnectionState'>):boolean {
+  return type==='call:restart_request'||type==='call:restart_offer'||type==='call:restart_answer'||
+    (type==='call:ice'&&!callMediaConnected(pc.connectionState,pc.iceConnectionState));
+}
+
 // An answered call may recover before its first media connection succeeds.
 // Ringing/calling sessions cannot renegotiate: the recipient has not accepted.
 export function callCanRecover(status:string|undefined):boolean {

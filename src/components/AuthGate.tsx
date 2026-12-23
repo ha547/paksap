@@ -1,3 +1,5 @@
+import {PublicHeader,PublicStories,PublicResources,PublicFooter} from './PublicLanding';
+import {useBeginSetup} from './StartupPermissions';
 import {DomainRecovery} from './DomainRecovery';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -78,11 +80,34 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [confirmPrimaryRecovery,setConfirmPrimaryRecovery]=useState(false);
   const [recoveryPassword,setRecoveryPassword]=useState('');
   const [showBackup,setShowBackup]=useState<'backup'|'restore'|null>(null);
-  const embedded=/PAKSAPAndroid\/|PAKSAPDesktop\//.test(navigator.userAgent);
+  const embedded=/PAKSAPAndroid\/|PAKSAPDesktop\/|PAKSAPiOS\//.test(navigator.userAgent);
   const installed=embedded||window.matchMedia('(display-mode: standalone)').matches||(navigator as Navigator&{standalone?:boolean}).standalone===true;
   const [showCompanion,setShowCompanion]=useState(!!initialRoomCode);
   const companionVisible=showCompanion&&!accountUser&&!openingPhase&&!signingIn;
   const publicLanding=!installed&&!accountUser&&!recoveryOwnerId;
+  // Installed clients open the same sign-in and support UI first. Account
+  // recovery and direct invites keep their dedicated, compact flows.
+  const installedLanding=installed&&!accountUser&&!recoveryOwnerId&&!initialRoomCode&&!/(?:^#|&)(?:connect|group)=/.test(location.hash);
+  const useHero=publicLanding||installedLanding;
+  const beginSetup=useBeginSetup();
+  const onLogin=useCallback(()=>{
+    beginSetup();
+    const panel=document.getElementById('login-actions');
+    panel?.focus({preventScroll:true});
+    panel?.scrollIntoView({block:'start'});
+  },[beginSetup]);
+  const showSite=installedLanding||publicLanding&&!initialRoomCode&&!/(?:^#|&)(?:connect|group)=/.test(location.hash);
+  useEffect(()=>{
+    if(!useHero)return;
+    if(!showSite){beginSetup();return;}
+    const target=location.hash.slice(1);
+    if(target==='login'||target==='paksap-account-form')onLogin();
+    else if(target==='backup-guide'){
+      const guide=document.getElementById(target);
+      if(guide instanceof HTMLDetailsElement){guide.open=true;guide.scrollIntoView();}
+    } else if(['features','calls','groups','privacy','crypto','status','business','apps','blog','help'].includes(target))
+      document.getElementById(target)?.scrollIntoView();
+  },[showSite,useHero,beginSetup,onLogin]);
   const [rightTab, setRightTab] = useState<'qr' | 'room'>(initialRoomCode ? 'room' : 'qr');
   useAppBackLayer(true,20,()=>{
     if(showPrimaryRecovery){if(!signingIn){setShowPrimaryRecovery(false);setConfirmPrimaryRecovery(false);setRecoveryPassword('');}return true;}
@@ -386,8 +411,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     .padStart(2, '0')}:${(secondsLeft % 60).toString().padStart(2, '0')}`;
 
   return (
-    <div className="min-h-dvh bg-[#0B141A] text-[#E9EDEF] flex flex-col" data-installed-shell={installed?"true":"false"}>
-      {/* Top Bar Contract: 3 zones */}
+    <div id="top" className={showSite?"site-home":"min-h-dvh bg-[#0B141A] text-[#E9EDEF] flex flex-col"} data-installed-shell={installed?"true":"false"}>
+      {showSite?<PublicHeader onLogin={onLogin}/>:
       <header className="flex flex-wrap items-center justify-between gap-3 px-4 lg:px-10 py-4 border-b border-[#2A3942] bg-[#111B21]">
         <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
           <img src="/paksap-icon-192.png" alt="PAKSAP logo" className="w-12 h-12 object-contain shrink-0 paksap-brand-mark" />
@@ -408,22 +433,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </a>
         </nav>}
 
-        <div className="flex flex-wrap items-center gap-2"><a id="paksap-downloads-link" href="/downloads.html" className="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl text-sm font-semibold text-[var(--ps-on-primary)] bg-[var(--ps-primary)] hover:bg-[var(--ps-primary-hover)]"><CloudDownload size={18}/> Downloads</a><button type="button" id="paksap-restore-backup" onClick={()=>setShowBackup('restore')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-[#42dbc0] border border-[#34505b]"><CloudDownload size={16}/> Restore backup</button><button
+        <div className="flex flex-wrap items-center gap-2"><a id="paksap-downloads-link" href="/downloads.html" data-paksap-install className="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl text-sm font-semibold text-[var(--ps-on-primary)] bg-[var(--ps-primary)] hover:bg-[var(--ps-primary-hover)]"><CloudDownload size={18}/> Install PAKSAP</a><button type="button" id="paksap-restore-backup" onClick={()=>setShowBackup('restore')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-[#42dbc0] border border-[#34505b]"><CloudDownload size={16}/> Restore backup</button><button
           onClick={() => accountUser?document.getElementById('account-logins')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'}): document.getElementById('paksap-account-form')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})}
           disabled={signingIn}
           className="px-4 py-2 bg-[#00A884] text-[#0B141A] text-xs font-semibold rounded-lg hover:bg-[#06CF9C] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
         >
           {accountUser?'Manage logins':signingIn ? 'Connecting...' : 'Sign In'}
         </button></div>
-      </header>
+      </header>}
       {showBackup&&<BackupPanel ownerId={accountUser?.uid||recoveryOwnerId} initialMode={showBackup} onClose={()=>setShowBackup(null)}/>}
 
-      <main className={`flex-1 min-w-0 w-full mx-auto px-3 sm:px-6 py-8 grid grid-cols-1 gap-8 items-start ${installed?(companionVisible?"max-w-5xl lg:grid-cols-12":"max-w-lg"):(companionVisible?"max-w-6xl lg:py-10 lg:grid-cols-12":"max-w-6xl lg:py-12")}`}>
+      <main>
+      {showSite&&!installed&&<PublicStories onLogin={onLogin}/>}
+      <div id="login" className={`flex-1 min-w-0 w-full mx-auto px-3 sm:px-6 py-8 grid grid-cols-1 gap-8 items-start ${installed&&!installedLanding?(companionVisible?"max-w-5xl lg:grid-cols-12":"max-w-lg"):(companionVisible?"max-w-6xl lg:py-10 lg:grid-cols-12":"max-w-6xl lg:py-12")}`}>
         {/* Left Hero Column */}
         <div className={`min-w-0 flex flex-col justify-between space-y-8 ${companionVisible?"lg:col-span-7":""}`}>
-          <div className={`grid min-w-0 gap-5 sm:gap-8 ${!installed&&!companionVisible?"lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start":""} ${publicLanding?"paksap-public-hero":""}`} data-compact={companionVisible?"true":"false"}>
-          <div className={`min-w-0 space-y-3 lg:space-y-4 ${publicLanding?"paksap-public-hero-copy":""}`}>
-            {publicLanding&&<div className="paksap-public-hero-photo" aria-hidden="true"><img src="/src/assets/images/paksap-friends-laughing.webp" alt="" width={1200} height={800} decoding="async" fetchPriority="high"/></div>}
+          <div className={`grid min-w-0 gap-5 sm:gap-8 ${(!installed||installedLanding)&&!companionVisible?"lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start":""} ${useHero?"paksap-public-hero":""}`} data-compact={companionVisible?"true":"false"}>
+          <div className={`min-w-0 space-y-3 lg:space-y-4 ${useHero?"paksap-public-hero-copy":""}`}>
+            {useHero&&<div className="paksap-public-hero-photo" aria-hidden="true"><img src="/src/assets/images/paksap-friends-laughing.webp" alt="" width={1200} height={800} decoding="async" loading={showSite&&!installed?"lazy":"eager"}/></div>}
             {!installed&&<div className="flex flex-wrap items-center gap-2 text-xs text-[#00A884] font-medium">
               <Lock className="w-3.5 h-3.5" />
               <span>Private messages</span>
@@ -432,16 +459,16 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
             </div>}
 
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#E9EDEF] leading-tight text-balance">
+            {showSite&&!installed?<h2>Welcome to Paksap</h2>:<h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#E9EDEF] leading-tight text-balance">
               {installed?"Welcome to PAKSAP":"Stay connected. Keep your conversations private."}
-            </h1>
+            </h1>}
 
             <p className="text-base text-[#8696A0] max-w-xl leading-relaxed">
               Private messaging, voice and video calls, with your chat history and encryption keys kept on your device.
             </p>
             {!installed&&<p className="text-sm text-[var(--ps-muted)] leading-relaxed">Already using PAKSAP elsewhere? Link this device with a QR code or restore an encrypted backup.</p>}
           </div>
-          <div className={`min-w-0 space-y-3 ${publicLanding?"paksap-public-hero-actions":""}`}>
+          <div id="login-actions" tabIndex={-1} onFocusCapture={beginSetup} className={`min-w-0 space-y-3 ${useHero?"paksap-public-hero-actions":""}`}>
 
             {openingPhase&&<AuthConnectionStatus key={openingPhase} phase={openingPhase} onRetry={()=>window.location.reload()}/>}
             {authError&&<div role="alert" className="flex gap-2 p-3 rounded-lg border border-[#ff8181]/50 bg-[#3A2024] text-[#ffb8b8] text-sm break-words"><XCircle size={19} className="shrink-0 mt-0.5"/><div className="min-w-0"><p className="font-semibold">{accountUser?"Account signed in":"Unable to continue"}</p><p>{authError}</p>{recoveryOwnerId&&<div className="mt-3 flex flex-wrap gap-2"><button className="px-3 py-2 rounded bg-[#00A884] text-[#0B141A] font-semibold" onClick={()=>setShowBackup('backup')}>Back up local data</button><button className="px-3 py-2 rounded border border-[#ff8181]/50" onClick={()=>setShowBackup('restore')}>Restore chat history</button></div>}<button className="mt-2 mr-3 underline" onClick={()=>window.location.reload()}>Retry connection</button>{onRecoverySignOut&&<button className="mt-2 underline" onClick={()=>void onRecoverySignOut()}>Sign out without deleting device data</button>}</div></div>}
@@ -461,10 +488,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             {!accountUser&&onSignInOwned&&<button type="button" id="paksap-restore-file" onClick={()=>setShowBackup('restore')} className="paksap-premium-control w-full max-w-lg min-h-12 flex items-center justify-center gap-2 rounded-xl border border-[var(--ps-line)] px-4 py-3 font-semibold"><CloudDownload size={19}/> Transfer account or restore backup</button>}
           </div>
           </div>
-          <AppDownloads/><DomainRecovery/><HelpSupport/>
+          {!showSite&&<><AppDownloads/><DomainRecovery/><HelpSupport/></>}
 
           {/* Feature Architecture Strip */}
-          {!installed&&<div id="crypto" className="grid sm:grid-cols-3 gap-6 pt-6 border-t border-[#2A3942]">
+          {!installed&&!showSite&&<div id="crypto" className="grid sm:grid-cols-3 gap-6 pt-6 border-t border-[#2A3942]">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#E9EDEF]">
                 <ShieldCheck className="w-4 h-4 text-[#00A884]" />
@@ -696,8 +723,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
           )}
         </div>}
+      </div>
+      {installedLanding&&<PublicStories onLogin={onLogin} signedOutApp/>}
+      {showSite&&<PublicResources/>}
       </main>
-      <footer className="flex flex-wrap justify-center items-center gap-x-5 gap-y-2 px-4 py-5 border-t border-[var(--ps-line)] text-sm text-[var(--ps-muted)]"><a className="underline underline-offset-4" href="/downloads.html">Installation help</a><a className="underline underline-offset-4" href="mailto:infopaksap@gmail.com">Support: infopaksap@gmail.com</a></footer>
+      {showSite?<PublicFooter onLogin={onLogin} onRestore={()=>setShowBackup('restore')}/>:<footer className="flex flex-wrap justify-center items-center gap-x-5 gap-y-2 px-4 py-5 border-t border-[var(--ps-line)] text-sm text-[var(--ps-muted)]"><a className="underline underline-offset-4" href="/downloads.html">Installation help</a><a className="underline underline-offset-4" href="mailto:infopaksap@gmail.com">Support: infopaksap@gmail.com</a></footer>}
     </div>
   );
 };

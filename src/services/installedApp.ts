@@ -39,7 +39,7 @@ export function currentInstalledApp(): InstalledAppKind | null {
 export function uninstallInstructions(kind: InstalledAppKind): string {
   switch (kind) {
     case 'android-native': return 'Open Android Settings → Apps → PAKSAP → Uninstall and confirm.';
-    case 'windows-native': return 'PAKSAP is distributed as a portable ZIP. Close PAKSAP, then delete the extracted PAKSAP application files in File Explorer.';
+    case 'windows-native': return 'Use Settings → Apps → Installed apps → PAKSAP → Uninstall. For a portable ZIP, close PAKSAP and remove only the extracted program files. Keep the data folder.';
     case 'ios': return 'Return to the Home Screen, touch and hold PAKSAP, choose Remove App or Delete Bookmark, then confirm removal.';
     case 'android-web': return 'Touch and hold the PAKSAP icon on your home screen or app list, choose Uninstall or Remove, then confirm.';
     case 'mac-web': return 'For Safari apps, quit PAKSAP and move it from your Applications folder to the Trash. For Chrome or Edge apps, open the app menu and choose Uninstall.';

@@ -20,6 +20,8 @@ const version=hash(worker+JSON.stringify(fingerprint())).slice(0,24);
 writeFileSync(indexPath,index.replace(markerTag,`<meta name="paksap-shell-release" content="${version}"`));
 // Validate the exact HTML sent to devices, now including its release ID.
 const assets=fingerprint();
+// Outside the precache so a running app can see a newer site version.
+writeFileSync(join(dist,'shell-version.txt'),version);
 const marker='/*__PAKSAP_OFFLINE_MANIFEST__*/';
 if(!worker.includes(marker))throw Error('Offline worker manifest marker missing');
 writeFileSync(join(dist,'sw.js'),worker.replace(marker, 'const RELEASE='+JSON.stringify({version,assets})+';'));

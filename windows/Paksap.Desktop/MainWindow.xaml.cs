@@ -25,8 +25,8 @@ public partial class MainWindow : Window
         string.IsNullOrEmpty(uri.UserInfo) && uri.GetLeftPart(UriPartial.Authority) == activeOrigin;
     private static string ReleaseCode => typeof(MainWindow).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(x => x.Key == "PaksapReleaseCode")?.Value ?? "1";
-    private string? ongoingCall;
-    private bool ongoingVideo, compactCall;
+    private string? ongoingCall, exitAfterCallId;
+    private bool compactCall;
     private Rect previousBounds;
     private WindowState previousState;
     private Window? reelsWindow;
@@ -34,7 +34,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Loaded += MainWindow_Loaded;
-        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && ongoingCall != null && ongoingVideo && !compactCall) Dispatcher.BeginInvoke(new Action(EnterCompactCall)); };
+        StateChanged += (_, _) => { if (WindowState == WindowState.Minimized && ongoingCall != null && !compactCall) Dispatcher.BeginInvoke(new Action(EnterCompactCall)); };
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -73,16 +73,24 @@ public partial class MainWindow : Window
                         var id = message.GetProperty("id").GetString();
                         if (string.IsNullOrEmpty(id) || id.Length > 128) return;
                         if (message.GetProperty("active").GetBoolean()) {
-                            ongoingCall = id; ongoingVideo = message.TryGetProperty("video", out var video) && video.ValueKind == JsonValueKind.True;
-                        } else if (ongoingCall == id) { ongoingCall = null; ongoingVideo = false; if (compactCall) RestoreCallWindow(); }
+                            if (ongoingCall != id) exitAfterCallId = null;
+                            ongoingCall = id;
+                        } else if (ongoingCall == id) {
+                            bool exit = exitAfterCallId == id;
+                            ongoingCall = null; exitAfterCallId = null;
+                            if (compactCall) RestoreCallWindow();
+                            if (exit) Dispatcher.BeginInvoke(new Action(() => { if (ongoingCall == null) Close(); }));
+                        }
                     }
+                    else if (type == "paksap:exit-after-call" && ongoingCall != null && message.GetProperty("id").GetString() == ongoingCall)
+                        exitAfterCallId = ongoingCall;
                     else if (type == "paksap:uninstall") OpenPortableRemoval();
                     else if (type == "paksap:official-update") OpenOfficialDownloads();
                     else if (type == "paksap:official-origin") SwitchOfficialOrigin();
                     else if (type == "paksap:recover-origin") RecoverPreviousData();
                     else if (type == "paksap:reels") _ = OpenReelsAsync();
                     else if (type == "paksap:reels-discover") _ = OpenReelsAsync(true, message.TryGetProperty("theme", out var theme) && theme.GetString() == "light");
-                    else if (type == "paksap:background-call" && ongoingCall != null) { if (ongoingVideo) EnterCompactCall(); else WindowState = WindowState.Minimized; }
+                    else if (type == "paksap:background-call" && ongoingCall != null) { KeepCallInBackground(); }
                     else if (type == "paksap:float-call" && ongoingCall != null) ToggleCompactCall();
                 }
                 catch { /* Ignore other or invalid web messages. */ }
@@ -225,6 +233,12 @@ public partial class MainWindow : Window
     private void OpenPortableRemoval()
     {
         if (ongoingCall != null) { MessageBox.Show(this, "End your active call before removing PAKSAP."); return; }
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "unins000.exe")))
+        {
+            try { Process.Start(new ProcessStartInfo("ms-settings:appsfeatures") { UseShellExecute = true }); }
+            catch { MessageBox.Show(this, "Open Windows Settings, then Apps, then Installed apps. Find PAKSAP and choose Uninstall."); }
+            return;
+        }
         if (MessageBox.Show(this, "PAKSAP is distributed as a portable ZIP. Close it and remove the extracted application files in File Explorer. Local data may be lost. Other devices and your account are unaffected. Open the application location and close PAKSAP?", "Uninstall from this device", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable)) return;
@@ -281,6 +295,11 @@ public partial class MainWindow : Window
         File.WriteAllText(settingsPath, JsonSerializer.Serialize(new DesktopSettings(serverUrl,hasLegacyStorage)));
     }
 
+    private void KeepCallInBackground()
+    {
+        if (!compactCall) EnterCompactCall();
+        else { WindowState = WindowState.Normal; Topmost = true; }
+    }
     private void ToggleCompactCall()
     {
         if (compactCall) { RestoreCallWindow(); return; }
@@ -292,8 +311,8 @@ public partial class MainWindow : Window
         previousState = WindowState;
         previousBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
         compactCall = true;
-        WindowState = WindowState.Normal; MinWidth = 300; MinHeight = 300;
-        Width = 360; Height = 500;
+        WindowState = WindowState.Normal; MinWidth = 300; MinHeight = 245;
+        Width = 396; Height = 296;
         var work = SystemParameters.WorkArea;
         Left = Math.Max(work.Left, work.Right - Width - 12); Top = Math.Max(work.Top, work.Bottom - Height - 12);
         RestoreCallButton.Visibility = Visibility.Visible; Topmost = true;
@@ -317,12 +336,41 @@ public partial class MainWindow : Window
             (compact ? "true" : "false") + "';window.dispatchEvent(new Event('paksap:pip-change'));");
     }
     private void RestoreCall_Click(object sender, RoutedEventArgs e) => RestoreCallWindow();
+    private async Task AskToCloseCallAsync(string id)
+    {
+        // Wait until this Closing event is cancelled before touching the window.
+        await Task.Yield();
+        if (ongoingCall != id) return;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        KeepCallInBackground();
+        Activate();
+        var core = Browser.CoreWebView2;
+        if (core == null || !Uri.TryCreate(core.Source, UriKind.Absolute, out var origin) || !IsActiveOrigin(origin)) return;
+        try {
+            var handled = await core.ExecuteScriptAsync(
+                "!window.dispatchEvent(new CustomEvent('paksap:request-call-exit',{cancelable:true,detail:" +
+                JsonSerializer.Serialize(id) + "}))");
+            if (handled == "true" || ongoingCall != id) return;
+        } catch { if (ongoingCall != id) return; }
+        // Older cached web clients have no custom exit dialog.
+        var choice = MessageBox.Show(this,
+            "A call is in progress. Keep it in the background?\n\nYes — Keep the call running\nNo — End the call and exit\nCancel — Stay here",
+            "PAKSAP", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (ongoingCall != id) return;
+        if (choice == MessageBoxResult.Yes) {
+            KeepCallInBackground();
+        } else if (choice == MessageBoxResult.No) {
+            exitAfterCallId = id;
+            try { await core.ExecuteScriptAsync("window.dispatchEvent(new Event('paksap:call-end'))"); }
+            catch { exitAfterCallId = null; }
+        }
+    }
+
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (ongoingCall != null) {
             e.Cancel = true;
-            if (ongoingVideo && !compactCall) ToggleCompactCall();
-            else WindowState = WindowState.Minimized;
+            _ = AskToCloseCallAsync(ongoingCall);
             return;
         }
         SaveSettings(activeOrigin);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {canRelayDeviceMessage} from '../src/services/liveDelivery.ts';
+import {canRelayDeviceMessage,fitsReactionEnvelope} from '../src/services/liveDelivery.ts';
 const hook=readFileSync(new URL('../src/hooks/usePaksapEngine.ts',import.meta.url),'utf8');
 const server=readFileSync(new URL('../server.ts',import.meta.url),'utf8');
 test('device-only text and voice can use an authenticated online fallback while files remain direct',()=>{
@@ -17,4 +17,12 @@ test('outbox still prefers direct delivery and removes pending state only upon r
   assert.match(hook,/pendingDelivery: true/);
   assert.match(server,/isBlockedEitherWay\(senderUid, targetUid\)/);
   assert.match(server,/sendToUser\(targetUid,\{type:'chat:live-envelope',fromUid:senderUid,envelope\}\)/);
+});
+test('online emoji fallback is bounded and validates the action at both endpoints',()=>{
+  assert.equal(fitsReactionEnvelope({msgType:'message_control',ciphertext:'X'.repeat(2048)}),true);
+  for (const ciphertext of [undefined,'','X'.repeat(2049)]) assert.equal(fitsReactionEnvelope({msgType:'message_control',ciphertext}),false);
+  for (const msgType of ['file','text','social_update','voice_note'])assert.equal(fitsReactionEnvelope({msgType,ciphertext:'abc'}),false);
+  assert.match(server,/!fitsReactionEnvelope\(e\)/);
+  assert.match(hook,/action.action!=='react'.*MESSAGE_REACTIONS.some/);
+  assert.match(hook,/reaction\?\.action==='react'.*MESSAGE_REACTIONS.some/);
 });

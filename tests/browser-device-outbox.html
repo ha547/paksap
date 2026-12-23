@@ -1,10 +1,10 @@
-<!doctype html><html><head><meta charset="utf-8"><title>PAKSAP device outbox browser verification</title></head><body>
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>PAKSAP device outbox browser verification</title></head><body>
 <pre id="result">Ready</pre>
 <script type="module">
 import React from 'react';
 import '../src/index.css';
-import {applyMediaTier,deviceMediaPolicy} from '../src/services/adaptiveMedia.js';
-import {EMPTY_CALL_STATS,configureVideoQuality,summarizeCallStats} from '../src/services/callQuality.ts';
+import {advanceMediaAdaptation,applyMediaTier,deviceMediaPolicy,newMediaAdaptation} from '../src/services/adaptiveMedia.js';
+import {EMPTY_CALL_STATS,summarizeCallStats} from '../src/services/callQuality.ts';
 import {setupRelayFixture,relayCallTest,closeRelayFixture} from './browser-relay-call.mjs';
 Object.assign(window,{setupRelayFixture,relayCallTest,closeRelayFixture});
 import {createRoot} from 'react-dom/client';
@@ -87,7 +87,12 @@ window.blockedStorageUpgradeTest=async()=>{
     const db=await requestResult(indexedDB.open(name));
     try{
       check(db.version===expected,'An abandoned upgrade unexpectedly changed the database version');
-      check(await requestResult(db.transaction('keys','readonly').objectStore('keys').get('upgrade-fixture'))==='upgrade-fixture-sentinel','Upgrade damaged the original data');
+      // A successful read fires before the transaction drains. Wait for
+      // completion so this verification connection cannot block our retry.
+      const tx=db.transaction('keys','readonly');
+      const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+      const [value]=await Promise.all([requestResult(tx.objectStore('keys').get('upgrade-fixture')),done]);
+      check(value==='upgrade-fixture-sentinel','Upgrade damaged the original data');
     }finally{db.close();}
   };
   await confirm(1);
@@ -394,11 +399,11 @@ window.groupCallTest=async()=>{
       [...client.host.querySelectorAll('button')].find(b=>b.textContent==='Join call').click();
       await wait(()=>client.host.textContent.includes('participants'),'Group join failed');
     }
-    await wait(()=>clients.every(c=>c.host.textContent.includes('3 / 6 participants')&&[...c.host.querySelectorAll('.paksap-group-feed')].length===3&&c.host.textContent.split('Connected').length===3),'Three-member WebRTC connections did not establish');
+    await wait(()=>clients.every(c=>c.host.textContent.includes('3 participants')&&[...c.host.querySelectorAll('.paksap-group-feed')].length===3&&c.host.textContent.split('Connected').length===3),'Three-member WebRTC connections did not establish');
     registry.leave(clients[2]);clients[2].listener({type:'group:disconnected'});
-    await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 / 6 participants')),'Group disconnection did not update member count');
+    await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 participants')),'Group disconnection did not update member count');
     clients[2].listener({type:'group:reconnected'});
-    await wait(()=>clients.every(c=>c.host.textContent.includes('3 / 6 participants')&&c.host.textContent.split('Connected').length===3),'Automatic group rejoin after signaling loss failed');
+    await wait(()=>clients.every(c=>c.host.textContent.includes('3 participants')&&c.host.textContent.split('Connected').length===3),'Automatic group rejoin after signaling loss failed');
     clients[0].host.querySelector('[aria-label="Turn camera on"]').click();
     await wait(()=>clients.slice(1).every(c=>[...c.host.querySelectorAll('.paksap-group-remote video')].some(v=>v.muted&&v.videoWidth>0&&v.readyState>=2)),'Group remote video did not render');
     await wait(()=>clients.every(c=>{
@@ -411,7 +416,7 @@ window.groupCallTest=async()=>{
     document.dispatchEvent(new Event('resume'));
     await wait(()=>!speaker.paused&&speaker.srcObject===existing,'Group speaker did not resume on the existing stream');
     [...clients[2].host.querySelectorAll('button')].find(b=>b.textContent.includes('Leave')).click();
-    await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 / 6 participants')),'Group leave did not update member count');
+    await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 participants')),'Group leave did not update member count');
     return 'Three real WebRTC group participants, remote video, leave and membership updates: PASS';
   }finally{for(const c of clients){c.root.unmount();registry.leave(c);c.host.remove();await clearLocalHistory('local-groups:'+c.uid,c.uid);}}
 };
@@ -448,7 +453,59 @@ window.dualCameraTest=async()=>{
     return 'Both camera views decoded in a single WebRTC stream; original camera restored: PASS';
   }finally{dual?.close();front.close();rear.close();left.close();right.close();video.remove();}
 };
+// Inject only the measured budget. Both WebRTC peers, encoders, RTP counters
+// and received frames are real. This is not a physical network speed test.
+window.bandwidthRecoveryTest=async()=>{
+  const sender=new RTCPeerConnection({iceServers:[]}),receiver=new RTCPeerConnection({iceServers:[]});
+  const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
+  const ctx=canvas.getContext('2d');let n=0;
+  const timer=setInterval(()=>{
+    ctx.fillStyle='#168f70';ctx.fillRect(0,0,640,360);
+    ctx.fillStyle='white';ctx.fillRect(n++*7%640,40,32,90);
+  },32);
+  const camera=canvas.captureStream(30).getVideoTracks()[0];
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const stats=async()=>{
+    const rows=[...(await receiver.getStats()).values()].filter(r=>r.type==='inbound-rtp');
+    return {frames:rows.find(r=>r.kind==='video')?.framesDecoded||0,audio:rows.find(r=>r.kind==='audio')?.packetsReceived||0,time:performance.now()};
+  };
+  const connect=async(from,to,description)=>{
+    await from.setLocalDescription(description);
+    for(let i=0;i<30&&from.iceGatheringState!=='complete';i++)await wait(100);
+    await to.setRemoteDescription(from.localDescription);
+  };
+  let mic;
+  try{
+    mic=await navigator.mediaDevices.getUserMedia({audio:true});
+    const video=sender.addTrack(camera),audio=sender.addTrack(mic.getAudioTracks()[0]);
+    await connect(sender,receiver,await sender.createOffer());
+    await connect(receiver,sender,await receiver.createAnswer());
+    const policy=deviceMediaPolicy({deviceMemory:4,hardwareConcurrency:4});
+    let state=newMediaAdaptation(policy);
+    const sample=async availableKbps=>{
+      state=advanceMediaAdaptation(state,{availableKbps,measured:true},policy);
+      await applyMediaTier(sender,state.tier,{capture:false,mode:state.mode});
+    };
+    await sample(2400);
+    for(let i=0;i<80&&(await stats()).frames<5;i++)await wait(125);
+    const start=await stats();check(start.frames>=5,'No initial camera frames');
+    for(const value of [8,0,8,16]){
+      await sample(value);await wait(350);
+      check(video.getParameters().encodings[0].active===false&&audio.getParameters().encodings[0].active,'Only video should pause');
+    }
+    const paused=await stats();
+    check(paused.audio>start.audio&&sender.connectionState==='connected','RTP audio should continue on the available test path');
+    for(const value of [110,650,900])await sample(value);
+    for(let i=0;i<60&&(await stats()).frames<=paused.frames+5;i++)await wait(125);
+    const before=await stats();await wait(3000);const after=await stats();
+    const fps=(after.frames-before.frames)*1000/(after.time-before.time);
+    check(video.track===camera&&camera.readyState==='live'&&video.getParameters().encodings[0].active&&fps>0&&after.audio>before.audio,'Media did not resume on the original call');
+    check(video.getParameters().encodings[0].maxFramerate===30&&audio.getParameters().encodings[0].maxBitrate!==10000,'Temporary limits did not clear');
+    return 'WebRTC 8/0/8/16 kbps simulated estimates: audio active, same track resumed, '+fps.toFixed(1)+' decoded fps after recovery: PASS';
+  }finally{clearInterval(timer);camera.stop();mic?.getTracks().forEach(t=>t.stop());sender.close();receiver.close();}
+};
 window.videoCallTest=async()=>{
+  const recovery=innerWidth<=360?await window.bandwidthRecoveryTest()+' · ':'';
   const left=new RTCPeerConnection({iceServers:[]}),right=new RTCPeerConnection({iceServers:[]});
   const canvas=document.createElement('canvas');canvas.width=720;canvas.height=1280;
   const ctx=canvas.getContext('2d');let counter=0;
@@ -471,7 +528,18 @@ window.videoCallTest=async()=>{
     for(const c of rightPending.splice(0))await right.addIceCandidate(c);
     await right.setLocalDescription(await right.createAnswer());await left.setRemoteDescription(right.localDescription);
     for(const c of leftPending.splice(0))await left.addIceCandidate(c);
-    await configureVideoQuality(left);
+    // This is a 720p portrait decode and layout test. A CI host's adaptive
+    // startup budget may deliberately cap live calls to 180p or 360p.
+    // Request the 720p tier for this synthetic sender and keep the real
+    // bitrate, decode, resolution and remote track assertions below.
+    await applyMediaTier(left,4,{capture:false});
+    // The 10 fps test canvas alternates full frames. Ask Chromium to preserve
+    // resolution instead of downscaling to protect a nonexistent 30 fps camera.
+    const sender=left.getSenders().find(sender=>sender.track?.kind==="video");
+    const encoding=sender.getParameters();
+    encoding.degradationPreference="maintain-resolution";
+    for(const params of encoding.encodings){params.maxFramerate=10;params.scaleResolutionDownBy=1;}
+    await sender.setParameters(encoding);
     for(let j=0;j<150;j++){
       const video=host.querySelector('[data-video-tile=remote] .paksap-call-video');
       if(remote.getVideoTracks().length&&video&&video.srcObject?.getVideoTracks().some(t=>t.id===remote.getVideoTracks()[0].id)&&video.videoWidth>0&&video.readyState>=2&&video.currentTime>0){
@@ -500,16 +568,39 @@ window.videoCallTest=async()=>{
         const localVideo=localTile.querySelector('.paksap-call-video');
         const bounds=remoteTile.getBoundingClientRect(),overlay=host.querySelector('.paksap-call-overlay').getBoundingClientRect();
         check(Math.abs(bounds.top-overlay.top)<2&&Math.abs(bounds.left-overlay.left)<2&&Math.abs(bounds.height-overlay.height)<2&&Math.abs(bounds.width-overlay.width)<2,'Remote video is not edge-to-edge');
+        const picture=video.getBoundingClientRect();
+        check(Math.abs(picture.top)<1&&Math.abs(picture.left)<1&&Math.abs(picture.width-innerWidth)<2&&Math.abs(picture.height-innerHeight)<2&&getComputedStyle(video).objectFit==='contain','Camera element must fill the actual viewport and preserve the full source frame without stretching');
         check(getComputedStyle(remoteTile).borderTopWidth==='0px'&&getComputedStyle(localTile).borderTopWidth==='0px','Visible borders on call tiles');
         const overlayElement=host.querySelector('.paksap-call-overlay'),footer=overlayElement.querySelector('footer');
         check(stage.dataset.layout==='remote-only'&&localTile.hidden&&overlayElement.dataset.controlsVisible==='false','Default remote-only privacy layout failed');
         check(getComputedStyle(localTile).display==='none'&&getComputedStyle(footer).visibility==='hidden','Self preview or controls visible before tapping');
         remoteTile.click();await wait();
         check(!localTile.hidden&&stage.dataset.selfVisible==='true'&&overlayElement.dataset.controlsVisible==='true','Tap did not reveal self preview and controls');
-        check(footer.getBoundingClientRect().top<innerHeight/2,'Call controls are not over the upper video stage');
+        check(getComputedStyle(localVideo).objectFit==='contain','Self preview must show the entire source');
+        host.querySelector('[aria-label="Fill screen"]').click();await wait();
+        check(getComputedStyle(video).objectFit==='cover'&&remoteTile.querySelector('video')===video,'Optional fill must crop without restarting the video');
+        host.querySelector('[aria-label="Show full frame"]').click();await wait();
+        check(getComputedStyle(video).objectFit==='contain'&&remoteTile.querySelector('video')===video,'Full frame must restore the entire source without restarting the video');
+        const dock=footer.querySelector('.ps-call-dock').getBoundingClientRect();
+        check(dock.top>innerHeight/2&&dock.bottom<=innerHeight+1&&dock.left>=0&&dock.right<=innerWidth+1,'Bottom call controls must stay on screen');
+        check([...footer.querySelectorAll('button')].every(button=>{
+          const r=button.getBoundingClientRect();
+          return r.width>=44&&r.height>=44&&button.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        }),'Call actions must stay touchable');
         check(remoteTile.querySelector('.paksap-call-video')===video&&localTile.querySelector('.paksap-call-video')===localVideo,'Showing self remounted video elements');
         for(let attempt=0;attempt<40&&(!localVideo.srcObject||!localVideo.videoWidth);attempt++)await wait();
         check(localVideo.srcObject?.getVideoTracks()[0]===local.getVideoTracks()[0]&&localVideo.videoWidth>0,'Revealed self preview is not decoding the live local camera');
+        const mirrored=el=>{
+          const style=getComputedStyle(el);
+          return Number.parseFloat(style.scale)<0||new DOMMatrixReadOnly(style.transform==='none'?undefined:style.transform).a<0;
+        };
+        const mirror=host.querySelector('[aria-label="Mirror my preview"]');
+        const original=localVideo.srcObject.getVideoTracks()[0],initial=mirrored(localVideo);
+        check(!!mirror&&!mirrored(video)&&initial===(mirror.getAttribute('aria-pressed')==='true'),'Front preview must be independent from the remote video');
+        mirror.click();await wait();
+        check(mirrored(localVideo)!==initial&&!mirrored(video)&&localVideo.srcObject.getVideoTracks()[0]===original,'Mirror must change only the local view');
+        mirror.click();await wait();
+        check(mirrored(localVideo)===initial,'Mirror toggle must restore the original view');
         const beforeMove=localTile.getBoundingClientRect();
         localTile.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));await wait();
         const moved=localTile.getBoundingClientRect(),r=remoteTile.getBoundingClientRect();
@@ -524,7 +615,7 @@ window.videoCallTest=async()=>{
         check(host.querySelector('.paksap-call-network-details').textContent.includes('3.0 Mbps'),'Upload capacity not displayed');
         quality={...quality,quality:'weak',rttMs:600};render();await wait();
         check(host.querySelector('.paksap-call-network').dataset.quality==='weak','Weak connection indicator did not update');
-        return 'Real WebRTC remote video '+decodedResolution+', remote-only layout, movable self preview and live connection-quality indicator: PASS';
+        return recovery+'Real WebRTC remote video '+decodedResolution+', remote-only layout, movable self preview and live connection-quality indicator: PASS';
       }
       await new Promise(r=>setTimeout(r,100));
     }

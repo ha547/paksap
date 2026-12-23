@@ -18,7 +18,7 @@ import { DeviceTransferRooms } from './src/server/deviceTransferRooms.ts';
 import { GroupCallRooms } from './src/server/groupCallRooms.ts';
 import {createCallAdmission} from './src/server/callAdmission.ts';
 import { isVoiceRecallPacket } from './src/services/voiceRecall.ts';
-import { canRelayDeviceMessage, canRelayEnvelope, isLiveFilePacket, LIVE_MAX_FRAME_BYTES, LIVE_SOCKET_BUFFER_BYTES } from './src/services/liveDelivery.ts';
+import { fitsReactionEnvelope, canRelayDeviceMessage, canRelayEnvelope, isLiveFilePacket, LIVE_MAX_FRAME_BYTES, LIVE_SOCKET_BUFFER_BYTES } from './src/services/liveDelivery.ts';
 import { type OwnedAccountStore } from './src/server/ownedAccountStore.ts';
 import { DeviceOnlyAccountStore } from './src/server/deviceOnlyAccountStore.ts';
 import { createChatgptConnector } from './src/server/chatgptConnector.ts';
@@ -821,15 +821,21 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         if(typeof msg.roomId==='string'&&MANAGED_ROOM_ID.test(msg.roomId)){
           const adminUid=msg.roomId.slice(37);
           const adminKey=accountStore?.profiles.own(adminUid)?.identityKeyPub||users.get(adminUid)?.identityKeyPub;
-          if(typeof msg.ticket!=='string'||msg.ticket.length>256||!adminKey||
-             !await verifyCallPayload(groupTicketPayload(msg.roomId,adminUid,senderUid),msg.ticket,adminKey)){
+          if(!groupCalls.canJoinAsGuest(msg.roomId,senderUid)&&(typeof msg.ticket!=='string'||msg.ticket.length>256||!adminKey||
+             !await verifyCallPayload(groupTicketPayload(msg.roomId,adminUid,senderUid),msg.ticket,adminKey))){
             safeSend(ws,{type:'group:error',reason:'A valid membership invitation is required. Ask the group admin to sync your membership.'});return;
           }
         }
         groupCalls.join(ws,senderUid,sender.displayName,msg.roomId);return;
       }
       if(type==='group:ring'){
-        groupCalls.ring(ws,senderUid,msg.roomId,msg.targets,sendToUser,(uid,callId)=>{callPush?.wake(senderUid,uid,callId);});return;
+        const targets=Array.isArray(msg.targets)?msg.targets.filter((uid:unknown)=>{
+          if(typeof uid!=='string')return false;const target=users.get(uid);
+          return !target||target.privacy.privacyCalls==='everyone'||target.contacts.has(senderUid);
+        }):msg.targets;
+        if(!groupCalls.ring(ws,senderUid,msg.roomId,targets,sendToUser,(uid,callId)=>{callPush?.wake(senderUid,uid,callId);}))
+          safeSend(ws,{type:'group:ring-failed',roomId:msg.roomId});
+        return;
       }
       if(type==='group:ring-sync'){groupCalls.attach(ws,senderUid);return;}
       if(type==='group:ring-reply'){groupCalls.reply(senderUid,msg.roomId,msg.ringId,msg.response);return;}
@@ -866,7 +872,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
       // plaintext accepted. Sender keeps its local outbox until a peer receipt.
       if(type==='chat:live-envelope'){
         const e=msg.envelope as Record<string,unknown>|undefined;
-        if(deviceOnly&&e?.msgType!=='status_update'&&e?.msgType!=='social_update'&&(!e||!canRelayDeviceMessage(e)))return;
+        if(deviceOnly&&e?.msgType!=='status_update'&&e?.msgType!=='social_update'&&(!e||(!canRelayDeviceMessage(e)&&!fitsReactionEnvelope(e))))return;
         if(!e||typeof e!=='object'||e.senderUid!==senderUid||e.recipientUid!==targetUid||
             !canRelayEnvelope(e)||e.status!=='sent'||typeof e.id!=='string'||!ID_REGEX.test(e.id)||
             !['iv','ephemeralPub','signature'].every(k=>typeof e[k]==='string'&&(e[k] as string).length>0&&(e[k] as string).length<=512)||

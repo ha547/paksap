@@ -47,8 +47,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Standalone PAKSAP activity with a bundled application shell. The HTTPS origin
- * is retained for the authenticated API and local encrypted storage; HTML, CSS,
- * JavaScript and static artwork are served from the signed APK, not a website. */
+ * is retained for the authenticated API and local encrypted storage. Signed
+ * assets provide the first and offline launch. The mobile edition also uses
+ * the official release worker for verified web content on this same origin. */
 public class MainActivity extends Activity {
     private static final String HOST = "paksap.com";
     // The previous storage origin is retained solely for explicit recovery of
@@ -59,7 +60,7 @@ public class MainActivity extends Activity {
     private String activeAppUrl(){return "https://"+activeHost+"/";}
     private void initializeStorageOrigin(){
         android.content.SharedPreferences prefs=getSharedPreferences("paksap-origin",MODE_PRIVATE);
-        if(prefs.getBoolean("official",false))return;
+        if("com.paksap.mobile".equals(getPackageName())||prefs.getBoolean("official",false))return;
         try{
             android.content.pm.PackageInfo info=getPackageManager().getPackageInfo(getPackageName(),0);
             if(info.firstInstallTime<info.lastUpdateTime){activeHost=LEGACY_STORAGE_HOST;prefs.edit().putBoolean("hasLegacyStorage",true).apply();return;}
@@ -82,7 +83,7 @@ public class MainActivity extends Activity {
     private String locationOrigin="";
     private volatile String pendingScreenCapture="";
     private volatile boolean screenCapturePage=false;
-    private String activeNativeCall="",callActionToken="";
+    private String activeNativeCall="",callActionToken="",exitAfterCallId="";
     private boolean videoCall=false,callMic=false,serviceCamera=false;
     private static final String CALL_CHAT="com.paksap.call.CHAT",CALL_END="com.paksap.call.END";
     private final android.os.Handler callHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -127,7 +128,7 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         String nativeRelease="";
-        if("com.paksap.messenger".equals(getPackageName())||"com.paksap.app".equals(getPackageName())){
+        if("com.paksap.mobile".equals(getPackageName())||"com.paksap.messenger".equals(getPackageName())||"com.paksap.app".equals(getPackageName())){
             try { nativeRelease=" PAKSAPNative/"+getPackageManager().getPackageInfo(getPackageName(),0).versionCode+" PAKSAPNativePackage/"+getPackageName(); }
             catch(Exception ignored) {}
         }
@@ -471,10 +472,11 @@ public class MainActivity extends Activity {
         return PendingIntent.getActivity(this,request,launch,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
     private boolean canUseCallPip(){
-        return Build.VERSION.SDK_INT>=26&&trustedPage&&!activeNativeCall.isEmpty()&&videoCall&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+        return Build.VERSION.SDK_INT>=26&&trustedPage&&!activeNativeCall.isEmpty()&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
     private PictureInPictureParams callPipParams(boolean enabled){
-        PictureInPictureParams.Builder params=new PictureInPictureParams.Builder().setAspectRatio(new Rational(16,9));
+        boolean portrait=videoCall&&getResources().getConfiguration().orientation==Configuration.ORIENTATION_PORTRAIT;
+        PictureInPictureParams.Builder params=new PictureInPictureParams.Builder().setAspectRatio(portrait?new Rational(9,16):new Rational(16,9));
         if(enabled)params.setActions(java.util.Arrays.asList(
             new RemoteAction(Icon.createWithResource(this,android.R.drawable.ic_menu_send),"Chat","Open chat during call",callAction(CALL_CHAT,1871)),
             new RemoteAction(Icon.createWithResource(this,android.R.drawable.ic_menu_close_clear_cancel),"End call","End call",callAction(CALL_END,1872))));
@@ -492,6 +494,10 @@ public class MainActivity extends Activity {
         try{return enterPictureInPictureMode(callPipParams(true));}catch(Exception ignored){return false;}
     }
     @Override protected void onUserLeaveHint(){super.onUserLeaveHint();if(Build.VERSION.SDK_INT<31&&!isFinishing())enterCallPip();}
+    @Override public void onConfigurationChanged(Configuration config){
+        super.onConfigurationChanged(config);
+        if(videoCall&&!isInPictureInPictureMode())updateCallPip();
+    }
     @Override public void onPictureInPictureModeChanged(boolean pip,Configuration config){
         super.onPictureInPictureModeChanged(pip,config);
         if(web!=null&&trustedPage)web.evaluateJavascript("document.documentElement.dataset.paksapNativePip='"+(pip?"true":"false")+"';window.dispatchEvent(new Event('paksap:pip-change'))",null);
@@ -510,7 +516,7 @@ public class MainActivity extends Activity {
         }
     }
     private void stopNativeCall(){
-        activeNativeCall="";callActionToken="";videoCall=false;callMic=false;serviceCamera=false;
+        exitAfterCallId="";activeNativeCall="";callActionToken="";videoCall=false;callMic=false;serviceCamera=false;
         updateCallPip();
         stopService(new Intent(this,OngoingCallService.class));
     }
@@ -530,9 +536,23 @@ public class MainActivity extends Activity {
                 }catch(Exception ignored){}
             });
         }
-        @JavascriptInterface public void stop(String id){runOnUiThread(()->{if(id!=null&&id.equals(activeNativeCall))stopNativeCall();});}
+        @JavascriptInterface public void exitAfterCall(String id){runOnUiThread(()->{
+            if(trustedPage&&screenCapturePage&&foreground&&!activeNativeCall.isEmpty()&&activeNativeCall.equals(id))exitAfterCallId=id;
+        });}
+        @JavascriptInterface public void stop(String id){runOnUiThread(()->{
+            if(activeNativeCall.isEmpty()||!activeNativeCall.equals(id))return;
+            boolean exit=id.equals(exitAfterCallId);
+            stopNativeCall();
+            if(exit)exitToHome();
+            else if(isInPictureInPictureMode())moveTaskToBack(true);
+        });}
         @JavascriptInterface public boolean supported(){return Build.VERSION.SDK_INT>=26&&getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);}
-        @JavascriptInterface public void background(){runOnUiThread(()->{if(!activeNativeCall.isEmpty()&&trustedPage&&!enterCallPip())moveTaskToBack(true);});}
+        @JavascriptInterface public void background(){runOnUiThread(()->{
+            if(!trustedPage||!screenCapturePage||activeNativeCall.isEmpty())return;
+            if(enterCallPip())return;
+            if(videoCall)Toast.makeText(MainActivity.this,"Floating video unavailable. The call will continue in the background.",Toast.LENGTH_LONG).show();
+            moveTaskToBack(true);
+        });}
         @JavascriptInterface public void pictureInPicture(){runOnUiThread(()->{if(trustedPage)enterCallPip();});}
     }
     private void stopAllScreenCapture(){
@@ -614,7 +634,7 @@ public class MainActivity extends Activity {
         if(!trusted(current))return;
         String path=current.getPath();
         if(path==null||path.isEmpty()||"/".equals(path)||"/index.html".equals(path)){
-            if(canUseCallPip()&&enterCallPip())return;
+            // Let the foreground call resolve Back before entering PiP.
             web.evaluateJavascript("window.dispatchEvent(new Event('paksap:navigate-back'))",null);
         }else if(web.canGoBack())web.goBack();
         else web.loadUrl(activeAppUrl());
@@ -622,6 +642,10 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){navigateBack();}
     /** Return to the Android launcher, remove only this app task, preserve storage. */
     private void exitToHome(){
+        if(!activeNativeCall.isEmpty()){
+            if(web!=null&&trustedPage)web.evaluateJavascript("window.dispatchEvent(new Event('paksap:background-call'))",null);
+            return;
+        }
         Intent home = new Intent(Intent.ACTION_MAIN);
         home.addCategory(Intent.CATEGORY_HOME);
         home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -834,6 +858,10 @@ public class MainActivity extends Activity {
         });}
         @JavascriptInterface public void exitApp(){runOnUiThread(()->{
             if(!foreground||!trustedPage||web==null||!trusted(Uri.parse(web.getUrl()==null?"":web.getUrl())))return;
+            if(!activeNativeCall.isEmpty()){
+                web.evaluateJavascript("window.dispatchEvent(new Event('paksap:background-call'))",null);
+                return;
+            }
             new AlertDialog.Builder(MainActivity.this).setTitle("Exit PAKSAP?")
                 .setMessage("Your encrypted data stays on this device. Active calls and transfers may be interrupted.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Exit",(dialog,which)->exitToHome()).show();
