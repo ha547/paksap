@@ -1,3 +1,5 @@
+import {CameraFraming} from './CameraFraming';
+import {useCameraFit, type Framing} from '../hooks/useCameraFit';
 import {FlipHorizontal2} from 'lucide-react';
 import {useCameraPreview} from '../hooks/useCameraPreview';
 import {useCallWindow} from './CallWindow';
@@ -19,7 +21,6 @@ import {
   Lock,
   ShieldCheck,
   Maximize2,
-  Minimize2,
   LayoutGrid,
   Signal,
   MessageSquare, SwitchCamera,
@@ -110,17 +111,19 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [audioLevels, setAudioLevels] = useState<number[]>([12, 16, 22, 14, 24, 18, 12]);
   const [showSasInfo, setShowSasInfo] = useState(false);
   const [showSelf,setShowSelf]=useState(false);
-  const [fitFrame,setFitFrame]=useState(false);
+  const [framing,setFraming]=useState<Framing>('auto');
   const preview=useCameraPreview(localStream,cameraFacing,dualCamera||!!call?.isScreenSharing);
   // Echo returns our own camera. Real participants and presentations always
   // keep their transmitted orientation, including in the floating window.
   const echoPreview=call?.isLoopbackEcho?preview.className:'';
   const sharedContent=call?.isLoopbackEcho?call.isScreenSharing||dualCamera:!!call?.remoteFullFrame;
-  useEffect(()=>{setFitFrame(false);},[call?.callId]);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const [showNetworkDetails, setShowNetworkDetails] = useState(false);
   const [screenShareNotice,setScreenShareNotice]=useState('');
   const videoStage=Boolean(call?.mediaType==='video'||call?.isScreenSharing||remoteStream?.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted));
+  const fullVideo = call && call.status !== 'idle' && !(call.status === 'ringing' && call.direction === 'incoming')
+    && videoStage && !minimized;
+  const remoteFit = useCameraFit(remoteVideoRef, fullVideo && !sharedContent ? framing : 'contain');
   const callWindow=useCallWindow({
     id:call&&call.status!=='idle'&&call.status!=='ringing'?call.callId:'',
     video:videoStage, getVideo:()=>remoteVideoRef.current,
@@ -146,7 +149,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     return()=>{remoteStream.removeEventListener('addtrack',sync);remoteStream.removeEventListener('removetrack',sync);for(const track of tracks){track.removeEventListener('mute',update);track.removeEventListener('unmute',update);track.removeEventListener('ended',update);}};
   },[remoteStream]);
   useEffect(()=>{
-    setShowSelf(false);selfPreview.reset();setMinimized(false);setMiniPosition(null);
+    setFraming('auto');setShowSelf(false);selfPreview.reset();setMinimized(false);setMiniPosition(null);
     setShowSasInfo(false);setShowNetworkDetails(false);setScreenShareNotice('');
   },[call?.callId]);
   const connectionQuality=callStats.quality;
@@ -498,7 +501,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       <div className="paksap-call-main-stage relative flex-1 min-h-0 flex items-center justify-center overflow-hidden">
         {videoStage ? (
           <div className="paksap-video-stage" data-layout="remote-only" data-self-visible={showSelf}>
-            <button type="button" className="paksap-video-tile" data-video-tile="remote" data-fit={fitFrame||sharedContent?'contain':'cover'}
+            <button type="button" className="paksap-video-tile" data-video-tile="remote" data-fit={remoteFit}
               aria-label={showSelf?'Hide your camera preview and call controls':'Show your camera preview and call controls'} aria-pressed={showSelf} onClick={()=>setShowSelf(v=>!v)}>
               {/* Keep the decoder attached across transient RTP mute/unmute events. */}
               <video ref={remoteVideoRef} autoPlay playsInline muted className={`paksap-call-video ${echoPreview}`} />
@@ -511,7 +514,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
             </button>
             <div ref={selfPreview.ref} data-video-tile="local" className="paksap-video-tile paksap-self-preview"
-              data-fit={dualCamera||call.isScreenSharing?"contain":"cover"} hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
+              data-fit="contain" hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
               style={selfPreview.position?{left:selfPreview.position.left,top:selfPreview.position.top,right:'auto',bottom:'auto'}:undefined}
               {...selfPreview.handlers}>
               {hasLocalVideoTrack?<video ref={localVideoRef} autoPlay playsInline muted
@@ -578,11 +581,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         {(screenShareFeedback||screenShareNotice)&&<p role="status" className="max-w-sm text-center text-xs text-[#E9EDEF] rounded-xl bg-[#202C33] px-3 py-2">{screenShareFeedback||screenShareNotice} {!screenCaptureAvailable&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]"> Installation options</a>}</p>}
         <div className="ps-call-dock flex flex-wrap justify-center max-w-full items-center gap-1 sm:gap-4 bg-[#111B21]/95 border border-[#2A3942] rounded-2xl px-2 sm:px-4 py-3">
           <div className="ps-call-extras">
-            {videoStage&&!sharedContent&&<button type="button" onClick={()=>setFitFrame(v=>!v)}
-              className="ps-video-fit rounded-xl" title={fitFrame?'Fill screen':'Show full frame'} aria-label={fitFrame?'Fill screen':'Show full frame'}>
-              {fitFrame?<Maximize2 size={18}/>:<Minimize2 size={18}/>}
-              <span>{fitFrame?'Fill screen':'Full frame'}</span>
-            </button>}
+            {videoStage&&!sharedContent&&<CameraFraming value={framing} onChange={setFraming}/>}
             {isVideo&&preview.available&&!call.isCameraOff&&<button type="button" title="Mirror your preview only"
               aria-label="Mirror my preview" aria-pressed={preview.mirrored} onClick={preview.toggle}>
               <FlipHorizontal2 size={20}/><span>Mirror</span>

@@ -1,3 +1,5 @@
+import {CameraFraming} from './CameraFraming';
+import {useCameraFit, type Framing} from '../hooks/useCameraFit';
 import {FlipHorizontal2} from 'lucide-react';
 import {useCameraPreview} from '../hooks/useCameraPreview';
 import {useCallWindow} from './CallWindow';
@@ -8,7 +10,7 @@ import {MonogramAvatar} from './MonogramAvatar';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
 import {useEffect,useRef,useState} from 'react';
-import {Copy,Maximize2,Minimize2,Mic,MicOff,PhoneOff,Plus,Pencil,Share2,Users,Video,VideoOff,SwitchCamera,LayoutGrid,MonitorUp,X,Trash2,Check} from './PaksapIcons';
+import {Copy,Mic,MicOff,PhoneOff,Plus,Pencil,Share2,Users,Video,VideoOff,SwitchCamera,LayoutGrid,MonitorUp,X,Trash2,Check} from './PaksapIcons';
 import {GROUP_CALL_MAX_PARTICIPANTS,parseGroupInvite,validGroupSignal,type GroupPeer,type GroupSignal} from '../services/groupCallProtocol';
 import {deleteLocalMessage} from '../services/localEncryptedHistory';
 import {copyChatText} from '../services/chatExport';
@@ -27,12 +29,13 @@ interface Props{
   iceServers:()=>RTCIceServer[];
   refreshIceServers?:()=>Promise<RTCIceServer[]>;
 }
-function MediaTile({stream,name,status,local=false,previewClass=''}:{previewClass?:string;stream:MediaStream|null;name:string;status:string;local?:boolean}){
+function MediaTile({stream,name,status,local=false,previewClass='',framing='contain'}:{framing?:Framing;previewClass?:string;stream:MediaStream|null;name:string;status:string;local?:boolean}){
   const ref=useRef<HTMLVideoElement>(null);
+  const fit=useCameraFit(ref,framing);
   useEffect(()=>{const el=ref.current;if(el){el.srcObject=stream;if(stream)void el.play().catch(()=>{});}},[stream]);
   return <div className="paksap-group-tile min-w-0 relative aspect-video bg-[#132529] overflow-hidden">
     <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 flex items-center justify-center text-2xl">{<MonogramAvatar name={name}/>}</div>
-    <video ref={ref} autoPlay playsInline muted={local} className={`paksap-group-feed absolute inset-0 w-full h-full object-contain ${previewClass}`}/>
+    <video ref={ref} data-fit={fit} autoPlay playsInline muted={local} className={`paksap-group-feed absolute inset-0 w-full h-full object-contain ${previewClass}`}/>
     <div className="absolute bottom-0 inset-x-0 bg-black/60 py-2 px-3 flex items-center justify-between gap-1 text-xs"><span className="truncate">{name}</span><span className="shrink-0 text-[#C2D6D2]">{status}</span></div>
   </div>;
 }
@@ -48,7 +51,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   const [room,setRoom]=useState<Group|null>(null);
   const [minimized,setMinimized]=useState(false);
   const [showSelf,setShowSelf]=useState(false);
-  const [fitFrame,setFitFrame]=useState(false);
+  const [framing,setFraming]=useState<Framing>('auto');
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const groupStage=useRef<HTMLDivElement>(null);
   useEffect(()=>{const onPip=()=>{if(document.documentElement.dataset.paksapNativePip==='true')setShowSelf(false);};window.addEventListener('paksap:pip-change',onPip);return()=>window.removeEventListener('paksap:pip-change',onPip);},[]);
@@ -155,7 +158,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     for(const {pc} of pcs.current.values()){pc.ontrack=null;pc.onconnectionstatechange=null;pc.close();}
     pcs.current.clear();pending.current.clear();
     localRef.current?.getTracks().forEach(t=>t.stop());localRef.current=null;
-    if(!dead.current){setLocal(null);setPeers([]);setFitFrame(false);setRoom(null);setStatus('idle');setCamera(false);setSharing(false);setSharePending(false);setScreenNotice('');setFacing('user');cameraBusyRef.current=false;setMic(true);setBusy(false);}
+    if(!dead.current){setLocal(null);setPeers([]);setFraming('auto');setRoom(null);setStatus('idle');setCamera(false);setSharing(false);setSharePending(false);setScreenNotice('');setFacing('user');cameraBusyRef.current=false;setMic(true);setBusy(false);}
   };
   useEffect(()=>{
     dead.current=false;
@@ -466,11 +469,11 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     return()=>{window.removeEventListener('focus',keep);document.removeEventListener('visibilitychange',keep);window.removeEventListener('paksap:call-end',end);window.removeEventListener('paksap:call-chat',chat);};
   },[nativeGroupId,camera,sharing,status,hasPeerVideo]);
   useEffect(()=>{if(status!=='joined')return;return registerAutomaticVideo(getRemoteVideo);},[status,nativeGroupId]);
-  return <div role="dialog" aria-modal={!minimized} aria-label="Group calls" data-group-call-active={status!=='idle'} data-group-live={status==='joined'&&!minimized} data-fit={fitFrame?'contain':'cover'} className={minimized?"fixed right-2 top-24 z-50 w-52 max-w-[calc(100vw-16px)] shadow-xl":status==='joined'?"fixed inset-0 z-[80] bg-[#101F25] flex items-stretch justify-center":"fixed inset-0 z-[80] bg-black/70 flex items-stretch sm:items-center justify-center sm:p-5"}>
+  return <div role="dialog" aria-modal={!minimized} aria-label="Group calls" data-group-call-active={status!=='idle'} data-group-live={status==='joined'&&!minimized} className={minimized?"fixed right-2 top-24 z-50 w-52 max-w-[calc(100vw-16px)] shadow-xl":status==='joined'?"fixed inset-0 z-[80] bg-[#101F25] flex items-stretch justify-center":"fixed inset-0 z-[80] bg-black/70 flex items-stretch sm:items-center justify-center sm:p-5"}>
     <div className={`bg-[#101F25] border border-[#36515A] w-full flex flex-col min-h-0 max-h-full text-[#E9EDEF] shadow-2xl ${!minimized&&status==='joined'?'h-full':'max-w-3xl sm:rounded-2xl'}`}>
       <header className={minimized?'p-1 flex items-center gap-1':'px-3 py-3 border-b border-[#36515A] flex items-center gap-2'}>
         {!minimized&&<Users className="text-[var(--ps-accent)] shrink-0"/>}<div className="flex-1 min-w-0"><h2 className="font-semibold truncate">{room?.name||'Group calls'}</h2><p className="text-xs text-[#AEBAC1]">{status==='joined'?`${peers.length+1} / ${GROUP_CALL_MAX_PARTICIPANTS} participants`: 'Local groups · voice and video'}</p></div>
-        {status==='joined'&&!minimized&&hasPeerVideo&&<button type="button" className="min-h-10 min-w-10 rounded-lg" aria-label={fitFrame?'Fill screen':'Show full frame'} title={fitFrame?'Fill screen':'Show full frame'} onClick={()=>setFitFrame(v=>!v)}>{fitFrame?<Maximize2 size={20}/>:<Minimize2 size={20}/>}</button>}
+        {status==='joined'&&!minimized&&hasPeerVideo&&<CameraFraming value={framing} onChange={setFraming} compact/>}
         {status==='joined'&&!minimized&&<button type="button" aria-label={showSelf?'Hide your camera preview':'Show your camera preview'} aria-pressed={showSelf} className="min-h-10 min-w-10 rounded-lg" onClick={()=>setShowSelf(v=>!v)}><Video size={20}/></button>}
         {status!=='idle'&&<>{callWindow.floatButton}{callWindow.closeButton}</>}
         {(minimized||status==='idle')&&<button type="button" aria-label={minimized?'Expand group call':status!=='idle'?'Back to workspace':'Close group calls'} onClick={()=>{if(status==='idle')onClose();else{setShowSelf(false);setMinimized(v=>!v);}}} className="p-2 rounded-lg hover:bg-[#253C43]">{minimized?<Video/>:<X/>}</button>}
@@ -482,7 +485,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
         {error&&<div role="alert" className="rounded-lg border border-red-400/40 bg-[#3A2024] px-3 py-2 text-sm text-red-200 flex items-center gap-2"><span className="flex-1">{error}</span><button type="button" aria-label="Dismiss group alert" onClick={()=>setError('')}><X size={18}/></button></div>}
         {room?<><div className="flex items-center gap-2 flex-wrap">{isManagedGroup(room)?<span className="text-sm text-[#AEBAC1]">{room.members.length} group members · {room.adminUid===owner?'You are the admin':'Member'}</span>:<><button className="rounded-lg bg-[#253C43] px-3 py-2 text-sm inline-flex gap-2 items-center" onClick={()=>void copy(room)}><Copy size={16}/>{copied?'Invite copied':'Copy invite link'}</button><button className="rounded-lg bg-[#253C43] px-3 py-2 text-sm inline-flex gap-2 items-center" onClick={()=>void share(room)}><Share2 size={16}/> Share</button><button className="rounded-lg bg-[#253C43] px-3 py-2 text-sm inline-flex gap-2 items-center" onClick={()=>void rename(room)}><Pencil size={16}/> Rename</button></>}</div>
         {status==='joining'?<p className="text-sm text-[#AEBAC1]">Joining group…</p>:<div ref={groupStage} className="paksap-group-stage grid grid-cols-1 min-[440px]:grid-cols-2 md:grid-cols-3 gap-3" data-count={Math.max(1,peers.length)} role="group" aria-label="Group participant videos">
-          {peers.length?peers.map(p=><div key={p.uid} className="paksap-group-remote min-w-0 min-h-0" role="button" tabIndex={0} aria-label={minimized?'Return to group call':showSelf?'Hide your camera preview':'Show your camera preview'} onClick={()=>{if(minimized){setMinimized(false);setShowSelf(false);}else setShowSelf(v=>!v);}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(minimized){setMinimized(false);setShowSelf(false);}else setShowSelf(v=>!v);}}}><MediaTile stream={p.stream} name={p.name} status={p.status}/></div>):<button type="button" className="text-white grid place-items-center" onClick={()=>setShowSelf(v=>!v)}>Waiting for other participants</button>}
+          {peers.length?peers.map(p=><div key={p.uid} className="paksap-group-remote min-w-0 min-h-0" role="button" tabIndex={0} aria-label={minimized?'Return to group call':showSelf?'Hide your camera preview':'Show your camera preview'} onClick={()=>{if(minimized){setMinimized(false);setShowSelf(false);}else setShowSelf(v=>!v);}} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(minimized){setMinimized(false);setShowSelf(false);}else setShowSelf(v=>!v);}}}><MediaTile stream={p.stream} name={p.name} status={p.status} framing={minimized?'contain':framing}/></div>):<button type="button" className="text-white grid place-items-center" onClick={()=>setShowSelf(v=>!v)}>Waiting for other participants</button>}
           <div ref={selfPreview.ref} hidden={!showSelf||minimized} tabIndex={showSelf&&!minimized?0:-1} className="paksap-group-self" aria-label="Your camera preview; drag or use arrow keys to move" style={selfPreview.position?{left:selfPreview.position.left,top:selfPreview.position.top,right:'auto',bottom:'auto'}:undefined} {...selfPreview.handlers}><MediaTile stream={showSelf&&!minimized?local:null} name={dual?'You · both cameras':'You'} status={mic?'Mic on':'Muted'} local previewClass={preview.className}/></div>
         </div>}
         {ringStatus&&<div role="status" className="rounded-xl p-3 bg-[var(--ps-control)] text-sm">Invited {ringStatus.total} {ringStatus.total===1?'member':'members'} · {Object.values(ringStatus.responses).filter(v=>v==='ringing').length} ringing · {Object.values(ringStatus.responses).filter(v=>v==='accepted').length} accepted · {Object.values(ringStatus.responses).filter(v=>v==='declined'||v==='busy').length} declined or busy</div>}

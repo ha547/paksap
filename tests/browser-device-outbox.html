@@ -433,17 +433,37 @@ window.videoCallTest=async()=>{
         const bounds=remoteTile.getBoundingClientRect(),overlay=host.querySelector('.paksap-call-overlay').getBoundingClientRect();
         check(Math.abs(bounds.top-overlay.top)<2&&Math.abs(bounds.left-overlay.left)<2&&Math.abs(bounds.height-overlay.height)<2&&Math.abs(bounds.width-overlay.width)<2,'Remote video is not edge-to-edge');
         const picture=video.getBoundingClientRect();
-        check(Math.abs(picture.top)<1&&Math.abs(picture.left)<1&&Math.abs(picture.width-innerWidth)<2&&Math.abs(picture.height-innerHeight)<2&&getComputedStyle(video).objectFit==='cover','Camera must fill the actual viewport without stretching');
+        check(Math.abs(picture.top)<1&&Math.abs(picture.left)<1&&Math.abs(picture.width-innerWidth)<2&&Math.abs(picture.height-innerHeight)<2,'Camera stage must span the actual viewport');
+        const ratio=(video.videoWidth/video.videoHeight)/(picture.width/picture.height);
+        const expectedFit=Math.min(ratio,1/ratio)>=.90?'cover':'contain';
+        check(getComputedStyle(video).objectFit===expectedFit,'Automatic framing cropped too much of the decoded picture');
         check(getComputedStyle(remoteTile).borderTopWidth==='0px'&&getComputedStyle(localTile).borderTopWidth==='0px','Visible borders on call tiles');
         const overlayElement=host.querySelector('.paksap-call-overlay'),footer=overlayElement.querySelector('footer');
         check(stage.dataset.layout==='remote-only'&&localTile.hidden&&overlayElement.dataset.controlsVisible==='false','Default remote-only privacy layout failed');
         check(getComputedStyle(localTile).display==='none'&&getComputedStyle(footer).visibility==='hidden','Self preview or controls visible before tapping');
         remoteTile.click();await wait();
         check(!localTile.hidden&&stage.dataset.selfVisible==='true'&&overlayElement.dataset.controlsVisible==='true','Tap did not reveal self preview and controls');
-        host.querySelector('[aria-label="Show full frame"]').click();await wait();
+        const framing=host.querySelector('select[aria-label="Video framing"]');
+        check(framing?.value==='auto','New calls must start with Auto fit');
+        const option=framing.getBoundingClientRect();
+        check(option.width>=44&&option.height>=44&&document.elementFromPoint(option.left+option.width/2,option.top+option.height/2)===framing,'Video framing must be reachable');
+        const setFraming=async value=>{framing.value=value;framing.dispatchEvent(new Event('change',{bubbles:true}));await wait()};
+        await setFraming('contain');
         check(getComputedStyle(video).objectFit==='contain','Full frame must show the entire source');
-        host.querySelector('[aria-label="Fill screen"]').click();await wait();
-        check(getComputedStyle(video).objectFit==='cover'&&remoteTile.querySelector('video')===video,'Fill must restore cropping without restarting the video');
+        await setFraming('cover');
+        check(getComputedStyle(video).objectFit==='cover','Fill screen must cover the stage');
+        await setFraming('auto');
+        check(getComputedStyle(video).objectFit===expectedFit&&remoteTile.querySelector('video')===video&&video.srcObject.getVideoTracks()[0]===remote.getVideoTracks()[0],'Returning to Auto fit interrupted the video or lost its framing');
+        // Resize the receiving tile without changing the incoming WebRTC track.
+        const scale=Math.min(innerWidth/video.videoWidth,innerHeight/video.videoHeight)*.8;
+        remoteTile.style.width=video.videoWidth*scale+'px';
+        remoteTile.style.height=video.videoHeight*scale+'px';
+        await wait();
+        check(getComputedStyle(video).objectFit==='cover','Matching camera and tile proportions should fill the tile');
+        remoteTile.style.removeProperty('width');
+        remoteTile.style.removeProperty('height');
+        await wait();
+        check(getComputedStyle(video).objectFit===expectedFit&&remoteTile.querySelector('video')===video,'Resizing the tile lost automatic framing');
         const dock=footer.querySelector('.ps-call-dock').getBoundingClientRect();
         check(dock.top>innerHeight/2&&dock.bottom<=innerHeight+1&&dock.left>=0&&dock.right<=innerWidth+1,'Bottom call controls must stay on screen');
         check([...footer.querySelectorAll('button')].every(button=>{
@@ -453,6 +473,7 @@ window.videoCallTest=async()=>{
         check(remoteTile.querySelector('.paksap-call-video')===video&&localTile.querySelector('.paksap-call-video')===localVideo,'Showing self remounted video elements');
         for(let attempt=0;attempt<40&&(!localVideo.srcObject||!localVideo.videoWidth);attempt++)await wait();
         check(localVideo.srcObject?.getVideoTracks()[0]===local.getVideoTracks()[0]&&localVideo.videoWidth>0,'Revealed self preview is not decoding the live local camera');
+        check(getComputedStyle(localVideo).objectFit==='contain','Self preview must show the full camera frame');
         const mirrored=el=>{
           const style=getComputedStyle(el);
           return Number.parseFloat(style.scale)<0||new DOMMatrixReadOnly(style.transform==='none'?undefined:style.transform).a<0;
