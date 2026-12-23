@@ -189,11 +189,17 @@ try {
  await until(()=>b.eval(`Boolean(${message})`),'reaction test message delivered',30000);
  const measure=()=>until(()=>b.eval(`(()=>{
    const p=${message};if(!p)return null;
-   const r=p.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   if(p.contains(document.elementFromPoint(x,y)))return {x,y};
-   // A user can scroll back to a message after the location cards or a
-   // prior gesture moved it offscreen. Recheck real hit-testing after scroll.
-   p.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+   const bubble=p.closest('.paksap-message-bubble[data-quick-react=true]');
+   if(!bubble)return null;
+   // Pointer handlers belong to the bubble; buttons and links deliberately
+   // opt out. A real touch can land on either text or bubble padding.
+   for(const r of [p.getBoundingClientRect(),bubble.getBoundingClientRect()]){
+     for(const py of [.25,.5,.75])for(const px of [.25,.5,.75]){
+       const x=r.left+r.width*px,y=r.top+r.height*py,hit=document.elementFromPoint(x,y);
+       if(hit&&bubble.contains(hit)&&!hit.closest('button,input,textarea,a,audio,video,label'))return {x,y};
+     }
+   }
+   bubble.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
    return null;
  })()`),'visible, touchable reaction test message',10000);
  await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
