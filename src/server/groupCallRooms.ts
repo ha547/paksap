@@ -10,6 +10,15 @@ export class GroupCallRooms<S>{
   private lastRing=new Map<string,number>();
   private guestAdmission=new Map<string,Map<string,number>>();
   canJoinAsGuest(id:string,uid:string){return this.rooms.has(id)&&(this.guestAdmission.get(id)?.get(uid)||0)>Date.now();}
+  constructor(
+    private send:(socket:S,payload:unknown)=>void,
+    private blocked:(left:string,right:string)=>boolean,
+    private hasContact:(owner:string,peer:string)=>boolean,
+    private maxRooms=500,
+  ){}
+  private canRing(from:string,to:string){
+    return from!==to&&to!=='echo_vault_bot'&&this.hasContact(from,to)&&!this.blocked(from,to);
+  }
   private cancel(r:Ring<S>){
     this.rings.delete(r.packet.ringId);
     for(const uid of r.targets.keys())r.notify(uid,{type:'group:ring-ended',ringId:r.packet.ringId});
@@ -24,7 +33,7 @@ export class GroupCallRooms<S>{
     if(typeof id!=='string'||this.membership.get(socket)!==id||this.rooms.get(id)?.get(uid)?.socket!==socket||!Array.isArray(targets)||targets.length>GROUP_RING_BATCH_SIZE||this.rings.size>=5000||this.lastRing.has(uid)||this.lastRing.size>=5000)return false;
     const room=this.rooms.get(id)!;
     const pending=new Set<string>();for(const r of this.rings.values())if(r.packet.roomId===id)for(const peer of r.targets.keys())pending.add(peer);
-    const peers=[...new Set(targets.filter((v):v is string=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v)&&v!==uid&&!room.has(v)&&!pending.has(v)&&!this.blocked(uid,v)))];
+    const peers=[...new Set(targets.filter((v):v is string=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v)&&!room.has(v)&&!pending.has(v)&&this.canRing(uid,v)))];
     if(!peers.length)return false;
     const packet:GroupRing={type:'group:ring',roomId:id,ringId:'call_'+crypto.randomUUID(),fromUid:uid,expiresAt:Date.now()+GROUP_RING_TTL};
     const ring:Ring<S>={packet,caller:socket,targets:new Map(peers.map(p=>[p,'pending'])),notify};
@@ -35,12 +44,12 @@ export class GroupCallRooms<S>{
   }
   attach(socket:S,uid:string){
     this.prune();
-    for(const r of this.rings.values())if(r.targets.has(uid)&&!this.blocked(uid,r.packet.fromUid))this.send(socket,r.packet);
+    for(const r of this.rings.values())if(r.targets.has(uid)&&this.canRing(r.packet.fromUid,uid))this.send(socket,r.packet);
   }
   reply(uid:string,id:unknown,ringId:unknown,response:unknown){
     this.prune();
     if(typeof id!=='string'||typeof ringId!=='string'||!GROUP_RING_ID.test(ringId)||!['ringing','accepted','declined','busy'].includes(String(response)))return;
-    const r=this.rings.get(ringId);if(!r||r.packet.roomId!==id||!r.targets.has(uid)||this.blocked(uid,r.packet.fromUid))return;
+    const r=this.rings.get(ringId);if(!r||r.packet.roomId!==id||!r.targets.has(uid)||!this.canRing(r.packet.fromUid,uid))return;
     if(response==='ringing'){
       if(r.targets.get(uid)==='ringing')return;r.targets.set(uid,'ringing');
     }else{
@@ -55,7 +64,6 @@ export class GroupCallRooms<S>{
     this.send(r.caller,{type:'group:ring-status',roomId:id,ringId,uid,response});
   }
 
-  constructor(private send:(socket:S,payload:unknown)=>void,private blocked:(left:string,right:string)=>boolean,private maxRooms=500){}
   leave(socket:S){
     const id=this.membership.get(socket);if(!id)return;
     for(const ring of this.rings.values())if(ring.caller===socket)this.cancel(ring);
@@ -72,6 +80,14 @@ export class GroupCallRooms<S>{
     const existing=this.accounts.get(uid);
     if(existing&&existing!==socket){error('This account is already in a group call on another device.');return false;}
     let room=this.rooms.get(id);
+    // A forwarded link alone cannot add a stranger to an active room. Managed
+    // memberships have their own verified tickets. Already admitted guests
+    // may reconnect even when their original inviter has since disconnected.
+    if(room&&id.startsWith('grp_')&&!room.has(uid)&&!this.canJoinAsGuest(id,uid)&&
+       ![...room.keys()].some(member=>this.canRing(member,uid))){
+      error('Ask someone in the call to save you as a contact and ring you.');
+      return false;
+    }
     if(room&&[...room.values()].some(m=>m.uid!==uid&&this.blocked(uid,m.uid))){error('This group call is unavailable due to member privacy settings.');return false;}
     if(!room?.has(uid)){
       const connections=[...this.rooms.values()].reduce((sum,members)=>sum+members.size*(members.size-1)/2,0);
@@ -96,6 +112,17 @@ export class GroupCallRooms<S>{
     this.send(to.socket,{type:'group:signal',roomId:id,fromUid:uid,signal:clean});
   }
   enforcePrivacy(socket:S,uid:string){
+    // Withdrawing a contact also withdraws any outstanding invitation before
+    // an offline device reconnects or an old notification is accepted.
+    for(const r of this.rings.values()){
+      if(r.caller!==socket&&!r.targets.has(uid))continue;
+      for(const target of r.caller===socket?r.targets.keys():[uid]){
+        if(this.canRing(r.packet.fromUid,target))continue;
+        r.targets.delete(target);
+        r.notify(target,{type:'group:ring-ended',ringId:r.packet.ringId});
+      }
+      if(!r.targets.size)this.rings.delete(r.packet.ringId);
+    }
     const id=this.membership.get(socket),room=id?this.rooms.get(id):undefined;
     if(room&&[...room.values()].some(m=>m.uid!==uid&&this.blocked(uid,m.uid))){
       this.leave(socket);this.send(socket,{type:'group:error',reason:'Group call ended because member privacy settings changed.'});

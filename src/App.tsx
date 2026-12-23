@@ -14,6 +14,7 @@ import {usePromotions} from './hooks/usePromotions';
 import {BusinessProfileSettings,PromotionPrivacySettings,PromotionDirectory} from './components/PromotionPanels';
 import {useGroupCallInvitations} from './hooks/useGroupCallInvitations';
 import {CallContactPicker} from './components/CallContactPicker';
+import {directCallTargets,savedCallContacts} from './services/callContacts';
 import type {SavedGroup} from './services/managedGroups';
 import {useSocialFeatures} from './hooks/useSocialFeatures';
 import {ContactLocationPanel,ChatAttachmentMenu,ChatLocationMessages,LocationSettings,LocationCard,UpdatesView,StatusPrivacySettings} from './components/SocialPanels';
@@ -267,8 +268,10 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const [acceptedGroup,setAcceptedGroup]=useState<SavedGroup>();
   const [addCallContacts,setAddCallContacts]=useState(false);
   const [initialCallTargets,setInitialCallTargets]=useState<string[]>([]);
-  const callContacts=engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}));
-  useEffect(()=>{setAddCallContacts(false);},[engine.activeCall?.callId]);
+  const callContacts=useMemo(()=>savedCallContacts(engine.activeUid||'',engine.contacts,engine.blockedUidSet),
+    [engine.activeUid,engine.contacts,engine.blockedUidSet]);
+  const canAddToCall=!engine.isAppLocked&&callContacts.some(c=>c.uid===engine.activeCall?.peerUid);
+  useEffect(()=>{setAddCallContacts(false);},[engine.activeCall?.callId,canAddToCall]);
   const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,contacts:callContacts,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
   useEffect(()=>{if(!showGroups){setAcceptedGroup(undefined);setInitialCallTargets([]);}},[showGroups]);
 
@@ -1809,14 +1812,16 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           <button type="button" onClick={()=>{const group=groupRinging.accept();if(group){setAcceptedGroup(group);setShowGroups(true);}}} className="flex-1 min-h-12 rounded-xl bg-[var(--ps-primary)] text-[var(--ps-on-primary)] font-semibold flex items-center justify-center gap-2"><PhoneIncoming size={19}/> Accept</button></div>
         </section>
       </div>}
-      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
+      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={callContacts} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
 
-      {addCallContacts&&engine.activeCall?.status==='connected'&&<CallContactPicker transition contacts={callContacts} exclude={[engine.activeUid||'',engine.activeCall.peerUid]} onClose={()=>setAddCallContacts(false)} onInvite={uids=>{
-        const peer=engine.activeCall?.peerUid;if(!peer)return;
-        const targets=[...new Set([peer,...uids])];
-        if(targets.length>256){window.alert('Please select fewer contacts for the initial invitation; more can be invited in the group call.');return;}
+      {addCallContacts&&canAddToCall&&engine.activeCall?.status==='connected'&&<CallContactPicker transition contacts={callContacts} exclude={[engine.activeUid||'',engine.activeCall.peerUid]} onClose={()=>setAddCallContacts(false)} onInvite={uids=>{
+        const peer=engine.activeCall?.peerUid;
+        if(!engine.activeUid||!peer)return;
+        const targets=directCallTargets(callContacts,engine.activeUid,peer,uids);
+        if(!targets.length)return;
+        // A temporary call must not become a reusable, shareable call link.
         const id='grp_'+crypto.randomUUID().replaceAll('-','');
-        setAddCallContacts(false);setInitialCallTargets(targets);setAcceptedGroup({id,name:'Group call'});setShowGroups(true);engine.hangupCall();
+        setAddCallContacts(false);setInitialCallTargets(targets);setAcceptedGroup({id,roomId:id,name:'Group call'});setShowGroups(true);engine.hangupCall();
       }}/>}
       {engine.activeCall && (
           <Suspense fallback={null}>
@@ -1834,7 +1839,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         onToggleSpeaker={engine.toggleSpeaker}
         onToggleScreenShare={() => void engine.toggleScreenShare()} screenSharePending={engine.screenSharePending} screenShareFeedback={engine.screenShareNotice}
         onUpgradeToVideo={() => void engine.upgradeToVideo()}
-        onAddParticipants={callContacts.some(c=>c.uid===engine.activeCall?.peerUid)?()=>setAddCallContacts(true):undefined}
+        onAddParticipants={canAddToCall?()=>setAddCallContacts(true):undefined}
         onOpenChat={engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid)?()=>{
           flushSync(()=>{setNavTab('chats');setMobileShowChat(true);setShowInfoDrawer(false);engine.setActivePeerUid(engine.activeCall!.peerUid);});
           composerInputRef.current?.focus({preventScroll:true});
