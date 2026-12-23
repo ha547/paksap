@@ -9,7 +9,8 @@ import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {useFloatingPreview} from '../hooks/useFloatingPreview';
 import {useEffect,useRef,useState} from 'react';
 import {Copy,Maximize2,Minimize2,Mic,MicOff,PhoneOff,Plus,Pencil,Share2,Users,Video,VideoOff,SwitchCamera,LayoutGrid,MonitorUp,X,Trash2,Check} from './PaksapIcons';
-import {GROUP_CALL_MAX_PARTICIPANTS,parseGroupInvite,validGroupSignal,type GroupPeer,type GroupSignal} from '../services/groupCallProtocol';
+import {GROUP_RING_BATCH_SIZE,parseGroupInvite,validGroupSignal,type GroupPeer,type GroupSignal} from '../services/groupCallProtocol';
+import {CallContactPicker} from './CallContactPicker';
 import {deleteLocalMessage} from '../services/localEncryptedHistory';
 import {copyChatText} from '../services/chatExport';
 import {shareText} from '../services/shareText';
@@ -20,7 +21,7 @@ import {isManagedGroup,newGroupRoomId,groupRoom,saveSavedGroup,loadSavedGroups,M
 type ConnectedPeer={uid:string;name:string;stream:MediaStream|null;status:string};
 type PeerConnection={pc:RTCPeerConnection;video:RTCRtpSender|null;remote:MediaStream;queued:RTCIceCandidateInit[]};
 interface Props{
-  owner:string;ownerName:string;contacts:GroupMember[];initialInvite?:string;acceptedGroup?:ManagedGroup;onClose:()=>void;onCallActiveChange?:(active:boolean)=>void;
+  owner:string;ownerName:string;contacts:GroupMember[];initialInvite?:string;acceptedGroup?:Group;initialTargets?:string[];onClose:()=>void;onCallActiveChange?:(active:boolean)=>void;
   signTicket:(roomId:string,memberUid:string)=>Promise<string>;queueUpdate:(memberUid:string,update:GroupUpdate)=>Promise<{ok:boolean;error?:string}>;
   send:(message:Record<string,unknown>)=>boolean;
   subscribe:(callback:(message:Record<string,unknown>)=>void)=>()=>void;
@@ -36,7 +37,7 @@ function MediaTile({stream,name,status,local=false,previewClass=''}:{previewClas
     <div className="absolute bottom-0 inset-x-0 bg-black/60 py-2 px-3 flex items-center justify-between gap-1 text-xs"><span className="truncate">{name}</span><span className="shrink-0 text-[#C2D6D2]">{status}</span></div>
   </div>;
 }
-export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,acceptedGroup,onClose,onCallActiveChange,send,subscribe,iceServers,signTicket,queueUpdate,refreshIceServers}:Props){
+export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,acceptedGroup,initialTargets,onClose,onCallActiveChange,send,subscribe,iceServers,signTicket,queueUpdate,refreshIceServers}:Props){
   const [groups,setGroups]=useState<Group[]>([]);
   const [groupSelection,setGroupSelection]=useState<string[]>([]);
   const [selectingGroups,setSelectingGroups]=useState(false);
@@ -53,8 +54,16 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   const groupStage=useRef<HTMLDivElement>(null);
   useEffect(()=>{const onPip=()=>{if(document.documentElement.dataset.paksapNativePip==='true')setShowSelf(false);};window.addEventListener('paksap:pip-change',onPip);return()=>window.removeEventListener('paksap:pip-change',onPip);},[]);
   const [peers,setPeers]=useState<ConnectedPeer[]>([]);
-  const [ringStatus,setRingStatus]=useState<{total:number;expiresAt:number;responses:Record<string,string>}>();
-  const ringRequested=useRef(false),acceptedRef=useRef<ManagedGroup|undefined>(undefined);
+  const [ringStatus,setRingStatus]=useState<{ringId:string;total:number;expiresAt:number;responses:Record<string,string>}>();
+  const ringRequested=useRef(false),acceptedRef=useRef<Group|undefined>(undefined);
+  const [pickContacts,setPickContacts]=useState(false);
+  const initialRingTargets=useRef<string[]>(initialTargets||[]);
+  const ringTargets=(targets:string[])=>{
+    const group=roomRef.current;if(!group||!targets.length)return;
+    if(targets.length>GROUP_RING_BATCH_SIZE){setError('Select up to '+GROUP_RING_BATCH_SIZE+' contacts per ring request. You can invite more afterwards.');return;}
+    if(!send({type:'group:ring',roomId:groupRoom(group),targets}))setError('Paksap is reconnecting. Try again.');
+  };
+
   const reconnecting=useRef(false);
   const [local,setLocal]=useState<MediaStream|null>(null);
   const [mic,setMic]=useState(true);
@@ -77,6 +86,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   const [syncNotice,setSyncNotice]=useState('');
   const activeSettings=groups.find(g=>g.id===settingsId);
   useAppBackLayer(!minimized||status==='idle',80,()=>{
+    if(pickContacts){setPickContacts(false);return true;}
     if(settingsId){setSettingsId('');return true;}
     if(selectingGroups){if(!bulkGroupBusy){setSelectingGroups(false);setGroupSelection([]);}return true;}
     if(status!=='idle'){void callWindow.background();return true;}
@@ -146,7 +156,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   };
   useEffect(()=>{if(!error)return;const t=window.setTimeout(()=>setError(''),5000);return()=>clearTimeout(t);},[error]);
   const reset=(notify=true)=>{
-    setMinimized(false);setShowSelf(false);selfPreview.reset();setRingStatus(undefined);ringRequested.current=false;reconnecting.current=false;
+    setPickContacts(false);setMinimized(false);setShowSelf(false);selfPreview.reset();setRingStatus(undefined);ringRequested.current=false;reconnecting.current=false;
     generation.current++;dualRef.current?.close();dualRef.current=null;setDual(false);
     const screen=screenRef.current;screenRef.current=null;stopScreenCapture(screen);screenAbort.current?.abort();screenAbort.current=null;
     if(timeout.current!==undefined)window.clearTimeout(timeout.current);
@@ -257,16 +267,16 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
           if(timeout.current!==undefined)window.clearTimeout(timeout.current);
           setStatus('joined');reconnecting.current=false;setError('');
           const group=roomRef.current;
-          if(ringRequested.current&&isManagedGroup(group)){
-            ringRequested.current=false;
-            const targets=group.members.filter(m=>m.uid!==owner).map(m=>m.uid);
-            if(targets.length)send({type:'group:ring',roomId:groupRoom(group),targets});
+          if(initialRingTargets.current.length){const targets=initialRingTargets.current;initialRingTargets.current=[];ringTargets(targets);}
+          else if(ringRequested.current&&isManagedGroup(group)){
+            ringRequested.current=false;ringTargets(group.members.filter(m=>m.uid!==owner).map(m=>m.uid));
           }
           if(Array.isArray(message.peers))for(const peer of message.peers as GroupPeer[])await addPeer(peer,true);
+        }else if(message.type==='group:ring-failed'){setError('Contacts could not be rung. They may already be invited, unavailable, or you may need to wait a moment.');
         }else if(message.type==='group:ring-started'){
-          setRingStatus({total:Number(message.targets),expiresAt:Number(message.expiresAt),responses:{}});
+          setRingStatus({ringId:String(message.ringId),total:Number(message.targets),expiresAt:Number(message.expiresAt),responses:{}});
         }else if(message.type==='group:ring-status'){
-          setRingStatus(old=>old?{...old,responses:{...old.responses,[String(message.uid)]:String(message.response)}}:old);
+          setRingStatus(old=>old&&old.ringId===message.ringId?{...old,responses:{...old.responses,[String(message.uid)]:String(message.response)}}:old);
         }else if(message.type==='group:peer'){
           const peer=message.peer as GroupPeer;
           if(peer?.uid)await addPeer(peer,false);
@@ -276,7 +286,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
         }else if(message.type==='group:signal'&&validGroupSignal(message.signal)){
           const uid=String(message.fromUid),packet=message.signal,state=pcs.current.get(uid);
           if(!state){
-            if(packet.kind==='ice'&&pending.current.size<GROUP_CALL_MAX_PARTICIPANTS){
+            if(packet.kind==='ice'&&pending.current.size<256){
               const queue=pending.current.get(uid)||[];if(queue.length<64)queue.push(packet.candidate);pending.current.set(uid,queue);
             }
             return;
@@ -311,11 +321,11 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
       localRef.current=stream;setLocal(stream);roomRef.current=group;setRoom(group);setStatus('joining');
       if(!send({type:'group:join',roomId:groupRoom(group),...(isManagedGroup(group)?{ticket:group.ticket}:{})}))throw new Error('Paksap is still connecting. Try again in a moment.');
       timeout.current=window.setTimeout(()=>{if(roomRef.current?.id===group.id){reset();setError('Group join timed out. Rejoin to try again.');}},12000);
-      if(!isManagedGroup(group))void remember(group).catch(()=>setError('Group joined, but it could not be saved on this device.'));
+      if(!isManagedGroup(group)&&!group.roomId)void remember(group).catch(()=>setError('Group joined, but it could not be saved on this device.'));
     }catch(e){if(generation.current===current){reset();setError(e instanceof Error?e.message:'Allow microphone access to join the group.');}}
     finally{if(generation.current===current)setBusy(false);}
   };
-  useEffect(()=>{if(acceptedGroup&&acceptedRef.current!==acceptedGroup){acceptedRef.current=acceptedGroup;void join(acceptedGroup);}},[acceptedGroup]);
+  useEffect(()=>{if(acceptedGroup&&acceptedRef.current!==acceptedGroup){acceptedRef.current=acceptedGroup;initialRingTargets.current=initialTargets||[];void join(acceptedGroup);}},[acceptedGroup]);
   useEffect(()=>{if(!ringStatus)return;const t=window.setTimeout(()=>setRingStatus(undefined),Math.max(0,ringStatus.expiresAt-Date.now()));return()=>clearTimeout(t);},[ringStatus?.expiresAt]);
   const create=async()=>{
     if(!name.trim()||busy)return;
@@ -469,13 +479,15 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   return <div role="dialog" aria-modal={!minimized} aria-label="Group calls" data-group-call-active={status!=='idle'} data-group-live={status==='joined'&&!minimized} data-fit={fitFrame?'contain':'cover'} className={minimized?"fixed right-2 top-24 z-50 w-52 max-w-[calc(100vw-16px)] shadow-xl":status==='joined'?"fixed inset-0 z-[80] bg-[#101F25] flex items-stretch justify-center":"fixed inset-0 z-[80] bg-black/70 flex items-stretch sm:items-center justify-center sm:p-5"}>
     <div className={`bg-[#101F25] border border-[#36515A] w-full flex flex-col min-h-0 max-h-full text-[#E9EDEF] shadow-2xl ${!minimized&&status==='joined'?'h-full':'max-w-3xl sm:rounded-2xl'}`}>
       <header className={minimized?'p-1 flex items-center gap-1':'px-3 py-3 border-b border-[#36515A] flex items-center gap-2'}>
-        {!minimized&&<Users className="text-[var(--ps-accent)] shrink-0"/>}<div className="flex-1 min-w-0"><h2 className="font-semibold truncate">{room?.name||'Group calls'}</h2><p className="text-xs text-[#AEBAC1]">{status==='joined'?`${peers.length+1} / ${GROUP_CALL_MAX_PARTICIPANTS} participants`: 'Local groups · voice and video'}</p></div>
+        {!minimized&&<Users className="text-[var(--ps-accent)] shrink-0"/>}<div className="flex-1 min-w-0"><h2 className="font-semibold truncate">{room?.name||'Group calls'}</h2><p className="text-xs text-[#AEBAC1]">{status==='joined'?`${peers.length+1} participants`: 'Local groups · voice and video'}</p></div>
+        {status==='joined'&&!minimized&&<button type="button" aria-label="Add participants" title="Add participants" className="min-h-10 rounded-lg px-2 flex items-center gap-1 bg-[var(--ps-control)]" onClick={()=>setPickContacts(true)}><Plus size={20}/><span className="text-xs">Add</span></button>}
         {status==='joined'&&!minimized&&hasPeerVideo&&<button type="button" className="min-h-10 min-w-10 rounded-lg" aria-label={fitFrame?'Fill screen':'Show full frame'} title={fitFrame?'Fill screen':'Show full frame'} onClick={()=>setFitFrame(v=>!v)}>{fitFrame?<Maximize2 size={20}/>:<Minimize2 size={20}/>}</button>}
         {status==='joined'&&!minimized&&<button type="button" aria-label={showSelf?'Hide your camera preview':'Show your camera preview'} aria-pressed={showSelf} className="min-h-10 min-w-10 rounded-lg" onClick={()=>setShowSelf(v=>!v)}><Video size={20}/></button>}
         {status!=='idle'&&<>{callWindow.floatButton}{callWindow.closeButton}</>}
         {(minimized||status==='idle')&&<button type="button" aria-label={minimized?'Expand group call':status!=='idle'?'Back to workspace':'Close group calls'} onClick={()=>{if(status==='idle')onClose();else{setShowSelf(false);setMinimized(v=>!v);}}} className="p-2 rounded-lg hover:bg-[#253C43]">{minimized?<Video/>:<X/>}</button>}
       </header>
       {callWindow.dialog}
+      {pickContacts&&!minimized&&status==='joined'&&<CallContactPicker contacts={contacts} exclude={[owner,...peers.map(p=>p.uid)]} onClose={()=>setPickContacts(false)} onInvite={uids=>{setPickContacts(false);ringTargets(uids);}}/>}
       {callWindow.notice&&<p role="status" className="ps-mini-status">{callWindow.notice}</p>}
       <div className={minimized?"paksap-group-content max-h-28 overflow-auto p-2 space-y-2":"paksap-group-content flex-1 min-h-0 overflow-auto p-4 space-y-4"}>
         {shareNotice&&<div role="status" className="rounded-lg bg-[#253C43] p-3 text-sm break-words">{shareNotice}{shareFallback&&<input aria-label="Group invite link" readOnly value={shareFallback} onFocus={e=>e.target.select()} className="mt-2 w-full min-w-0 rounded-md bg-[#202C33] p-2 text-sm"/>}</div>}
@@ -499,7 +511,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
           <div className="rounded-xl bg-[#1D3038] p-4 space-y-3"><label className="text-sm font-medium block" htmlFor="group-invite">Join a group call</label><input id="group-invite" value={invite} onChange={e=>setInvite(e.target.value)} placeholder="Paste invite link or group code" className="w-full bg-[#101F25] rounded-lg border border-[#38525B] p-3 text-base outline-none focus:border-[var(--ps-accent-line)]"/><button disabled={!invite.trim()||busy} onClick={joinInvite} className="w-full bg-[#253C43] border border-[#38525B] rounded-lg py-3 font-semibold disabled:opacity-40">Join call</button></div>
           {groups.some(g=>!g.removed&&!g.left)&&<section><div className="flex gap-2 items-center flex-wrap mb-2"><h3 className="text-sm font-medium flex-1">Saved groups</h3>{selectingGroups?<><span className="text-xs">{groupSelection.length} selected</span><button type="button" className="p-2 text-xs" onClick={()=>setGroupSelection(groups.filter(g=>!g.removed&&!g.left).every(g=>groupSelection.includes(g.id))?[]:groups.filter(g=>!g.removed&&!g.left).map(g=>g.id))}>Select all</button><button type="button" disabled={bulkGroupBusy||busy||!groupSelection.length} onClick={()=>void bulkRemove()} className="p-2 text-red-200" aria-label="Delete selected groups"><Trash2 size={18}/></button><button type="button" onClick={()=>{setGroupSelection([]);setSelectingGroups(false);}} className="p-2" aria-label="Cancel group selection"><X size={18}/></button></>:<button type="button" onClick={()=>setSelectingGroups(true)} className="px-3 py-2 rounded-lg bg-[#253C43] text-xs">Select groups</button>}</div>{groups.filter(g=>!g.removed&&!g.left).map(g=><div key={g.id} className="flex flex-wrap items-center gap-2 border-b border-[#38525B] py-2">{selectingGroups&&<button type="button" aria-label={'Select '+g.name} aria-pressed={groupSelection.includes(g.id)} onClick={()=>setGroupSelection(prev=>prev.includes(g.id)?prev.filter(id=>id!==g.id):[...prev,g.id])} className="w-8 h-8 shrink-0 border border-[#38525B] rounded-lg grid place-items-center">{groupSelection.includes(g.id)&&<Check size={18}/>}</button>}<div className="flex-1 min-w-0"><p className="truncate text-sm">{g.name}</p><p className="text-xs text-[#AEBAC1]">{isManagedGroup(g)?(g.adminUid===owner?'Admin':'Member')+' · '+g.members.length+' members':'Call link'}</p></div>{isManagedGroup(g)?<><button aria-label={'Settings for '+g.name} onClick={()=>openSettings(g)} className="px-2 py-2 text-sm">Settings</button><button type="button" disabled={busy||bulkGroupBusy} onClick={()=>void removeGroup(g)} aria-label={'Remove group '+g.name} className="p-2 text-red-200"><Trash2 size={17}/></button></>:<><button aria-label={'Copy invite for '+g.name} onClick={()=>void copy(g)} className="p-2"><Copy size={18}/></button><button aria-label={'Share invite for '+g.name} onClick={()=>void share(g)} className="p-2"><Share2 size={18}/></button><button aria-label={'Rename '+g.name} onClick={()=>void rename(g)} className="p-2"><Pencil size={16}/></button><button aria-label={'Remove '+g.name} className="p-2" onClick={()=>void deleteLocalMessage(groupConversation+':'+g.id).then(()=>setGroups(prev=>prev.filter(x=>x.id!==g.id))).catch(()=>setError('Could not remove call link.'))}><X size={17}/></button></>}<button disabled={busy} onClick={()=>void join(g,true)} className="rounded-lg bg-[#253C43] px-3 py-2 text-sm">Call</button></div>)}</section>}
           {groups.filter(g=>isManagedGroup(g)&&g.adminUid===owner&&g.removed&&g.removedNotices?.length).map(g=><div key={g.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-[#253C43] p-3"><p className="flex-1 min-w-0 text-sm break-words">{g.name}: {g.removedNotices?.length} pending removal notices</p><button disabled={busy} onClick={()=>{if(isManagedGroup(g))void publish(g);}} className="p-2 text-sm">Retry notices</button></div>)}
-          <p className="text-xs leading-relaxed text-[#AEBAC1]">Direct group calls support up to {GROUP_CALL_MAX_PARTICIPANTS} simultaneous participants. Calls use device-to-device encrypted media, with a relay when configured. Managed group data and pending updates are encrypted on member devices. Delivery requires both devices to be connected. Large live calls need conferencing infrastructure.</p>
+          <p className="text-xs leading-relaxed text-[#AEBAC1]">Group calls have no fixed participant count; actual capacity depends on available device and network resources. Calls use device-to-device encrypted media, with a relay when configured. Managed group data and pending updates are encrypted on member devices. Delivery requires both devices to be connected. Very large calls need dedicated conferencing infrastructure.</p>
         </>}
       </div>
       {room&&<>{screenNotice&&<p role="status" className="px-4 py-2 text-sm text-[var(--ps-muted)]">{screenNotice} {screenCaptureKind()==='unavailable'&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]">Installation options</a>}</p>}<footer className={minimized?"flex flex-wrap justify-center gap-1 border-t border-[#36515A] p-2":"flex flex-wrap items-center justify-center gap-2 sm:gap-3 border-t border-[#36515A] p-4"}><button type="button" onClick={()=>{const next=!mic;localRef.current?.getAudioTracks().forEach(t=>t.enabled=next);setMic(next);}} aria-label={mic?'Mute microphone':'Unmute microphone'} className="rounded-full p-3 bg-[#253C43]">{mic?<Mic/>:<MicOff/>}</button><button type="button" disabled={busy||sharing||sharePending||status!=='joined'} onClick={()=>void toggleCamera()} aria-label={camera?'Turn camera off':'Turn camera on'} className="rounded-full p-3 bg-[#253C43] disabled:opacity-50">{camera?<Video/>:<VideoOff/>}</button><button type="button" disabled={dual||busy||sharing||sharePending||!camera||status!=='joined'} onClick={()=>void switchCamera()} aria-label={facing==='user'?'Switch to back camera':'Switch to front camera'} className="rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><SwitchCamera size={21}/><span className="text-xs font-semibold">{facing==='user'?'Back':'Front'}</span></button>{showSelf&&!minimized&&camera&&preview.available&&<button type="button" className="ps-group-mirror" title="Mirror your preview only" aria-label="Mirror my preview" aria-pressed={preview.mirrored} onClick={preview.toggle}><FlipHorizontal2 size={20}/></button>}<button type="button" onClick={()=>void toggleDual()} disabled={busy||sharing||sharePending||!camera||status!=='joined'} aria-label={dual?'Turn off both cameras':'Use both cameras'} aria-pressed={dual} className="paksap-dual-camera rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><LayoutGrid size={21}/><span className="text-xs font-semibold">{dual?'Both on':'Both cameras'}</span></button><button type="button" disabled={busy||sharePending||status!=='joined'} onClick={()=>void toggleScreenShare()} aria-label={sharing?'Stop group screen sharing':'Share screen with group'} className="rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><MonitorUp size={21}/><span className="text-xs font-semibold">{sharing?'Stop share':sharePending?'Requesting…':'Share screen'}</span></button><button type="button" onClick={()=>reset()} data-paksap-action="end-call" className="rounded-full px-5 py-3 bg-red-600 font-semibold flex gap-2 items-center"><PhoneOff size={20}/> Leave</button></footer></>}
