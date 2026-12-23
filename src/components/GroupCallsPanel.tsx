@@ -48,7 +48,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
   const [room,setRoom]=useState<Group|null>(null);
   const [minimized,setMinimized]=useState(false);
   const [showSelf,setShowSelf]=useState(false);
-  const [fitFrame,setFitFrame]=useState(false);
+  const [fitFrame,setFitFrame]=useState(true);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const groupStage=useRef<HTMLDivElement>(null);
   useEffect(()=>{const onPip=()=>{if(document.documentElement.dataset.paksapNativePip==='true')setShowSelf(false);};window.addEventListener('paksap:pip-change',onPip);return()=>window.removeEventListener('paksap:pip-change',onPip);},[]);
@@ -155,7 +155,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,accepted
     for(const {pc} of pcs.current.values()){pc.ontrack=null;pc.onconnectionstatechange=null;pc.close();}
     pcs.current.clear();pending.current.clear();
     localRef.current?.getTracks().forEach(t=>t.stop());localRef.current=null;
-    if(!dead.current){setLocal(null);setPeers([]);setFitFrame(false);setRoom(null);setStatus('idle');setCamera(false);setSharing(false);setSharePending(false);setScreenNotice('');setFacing('user');cameraBusyRef.current=false;setMic(true);setBusy(false);}
+    if(!dead.current){setLocal(null);setPeers([]);setFitFrame(true);setRoom(null);setStatus('idle');setCamera(false);setSharing(false);setSharePending(false);setScreenNotice('');setFacing('user');cameraBusyRef.current=false;setMic(true);setBusy(false);}
   };
   useEffect(()=>{
     dead.current=false;
