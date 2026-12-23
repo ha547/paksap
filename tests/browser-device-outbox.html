@@ -433,17 +433,18 @@ window.videoCallTest=async()=>{
         const bounds=remoteTile.getBoundingClientRect(),overlay=host.querySelector('.paksap-call-overlay').getBoundingClientRect();
         check(Math.abs(bounds.top-overlay.top)<2&&Math.abs(bounds.left-overlay.left)<2&&Math.abs(bounds.height-overlay.height)<2&&Math.abs(bounds.width-overlay.width)<2,'Remote video is not edge-to-edge');
         const picture=video.getBoundingClientRect();
-        check(Math.abs(picture.top)<1&&Math.abs(picture.left)<1&&Math.abs(picture.width-innerWidth)<2&&Math.abs(picture.height-innerHeight)<2&&getComputedStyle(video).objectFit==='cover','Camera must fill the actual viewport without stretching');
+        check(Math.abs(picture.top)<1&&Math.abs(picture.left)<1&&Math.abs(picture.width-innerWidth)<2&&Math.abs(picture.height-innerHeight)<2&&getComputedStyle(video).objectFit==='contain','Camera element must fill the actual viewport and preserve the full source frame without stretching');
         check(getComputedStyle(remoteTile).borderTopWidth==='0px'&&getComputedStyle(localTile).borderTopWidth==='0px','Visible borders on call tiles');
         const overlayElement=host.querySelector('.paksap-call-overlay'),footer=overlayElement.querySelector('footer');
         check(stage.dataset.layout==='remote-only'&&localTile.hidden&&overlayElement.dataset.controlsVisible==='false','Default remote-only privacy layout failed');
         check(getComputedStyle(localTile).display==='none'&&getComputedStyle(footer).visibility==='hidden','Self preview or controls visible before tapping');
         remoteTile.click();await wait();
         check(!localTile.hidden&&stage.dataset.selfVisible==='true'&&overlayElement.dataset.controlsVisible==='true','Tap did not reveal self preview and controls');
-        host.querySelector('[aria-label="Show full frame"]').click();await wait();
-        check(getComputedStyle(video).objectFit==='contain','Full frame must show the entire source');
+        check(getComputedStyle(localVideo).objectFit==='contain','Self preview must show the entire source');
         host.querySelector('[aria-label="Fill screen"]').click();await wait();
-        check(getComputedStyle(video).objectFit==='cover'&&remoteTile.querySelector('video')===video,'Fill must restore cropping without restarting the video');
+        check(getComputedStyle(video).objectFit==='cover'&&remoteTile.querySelector('video')===video,'Optional fill must crop without restarting the video');
+        host.querySelector('[aria-label="Show full frame"]').click();await wait();
+        check(getComputedStyle(video).objectFit==='contain'&&remoteTile.querySelector('video')===video,'Full frame must restore the entire source without restarting the video');
         const dock=footer.querySelector('.ps-call-dock').getBoundingClientRect();
         check(dock.top>innerHeight/2&&dock.bottom<=innerHeight+1&&dock.left>=0&&dock.right<=innerWidth+1,'Bottom call controls must stay on screen');
         check([...footer.querySelectorAll('button')].every(button=>{
