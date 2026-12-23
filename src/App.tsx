@@ -13,7 +13,8 @@ import {useConnectivity} from './hooks/useConnectivity';
 import {usePromotions} from './hooks/usePromotions';
 import {BusinessProfileSettings,PromotionPrivacySettings,PromotionDirectory} from './components/PromotionPanels';
 import {useGroupCallInvitations} from './hooks/useGroupCallInvitations';
-import type {ManagedGroup} from './services/managedGroups';
+import {CallContactPicker} from './components/CallContactPicker';
+import type {SavedGroup} from './services/managedGroups';
 import {useSocialFeatures} from './hooks/useSocialFeatures';
 import {ContactLocationPanel,ChatAttachmentMenu,ChatLocationMessages,LocationSettings,LocationCard,UpdatesView,StatusPrivacySettings} from './components/SocialPanels';
 import {parseCurrentLocation} from './services/socialProtocol';
@@ -263,9 +264,13 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const [groupInvite]=useState(()=>new URLSearchParams(window.location.hash.replace(/^#/, '')).get('group')||'');
   const [showGroups,setShowGroups]=useState(Boolean(groupInvite));
   const [groupCallActive,setGroupCallActive]=useState(false);
-  const [acceptedGroup,setAcceptedGroup]=useState<ManagedGroup>();
-  const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
-  useEffect(()=>{if(!showGroups)setAcceptedGroup(undefined);},[showGroups]);
+  const [acceptedGroup,setAcceptedGroup]=useState<SavedGroup>();
+  const [addCallContacts,setAddCallContacts]=useState(false);
+  const [initialCallTargets,setInitialCallTargets]=useState<string[]>([]);
+  const callContacts=engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}));
+  useEffect(()=>{setAddCallContacts(false);},[engine.activeCall?.callId]);
+  const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,contacts:callContacts,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
+  useEffect(()=>{if(!showGroups){setAcceptedGroup(undefined);setInitialCallTargets([]);}},[showGroups]);
 
   useEffect(()=>{if(engine.isAppLocked||(!engine.activeUid&&!groupInvite))setShowGroups(false);},[engine.isAppLocked,engine.activeUid,groupInvite]);
   const [showLinkScanner, setShowLinkScanner] = useState(false);
@@ -1804,8 +1809,15 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           <button type="button" onClick={()=>{const group=groupRinging.accept();if(group){setAcceptedGroup(group);setShowGroups(true);}}} className="flex-1 min-h-12 rounded-xl bg-[var(--ps-primary)] text-[var(--ps-on-primary)] font-semibold flex items-center justify-center gap-2"><PhoneIncoming size={19}/> Accept</button></div>
         </section>
       </div>}
-      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
+      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
 
+      {addCallContacts&&engine.activeCall?.status==='connected'&&<CallContactPicker transition contacts={callContacts} exclude={[engine.activeUid||'',engine.activeCall.peerUid]} onClose={()=>setAddCallContacts(false)} onInvite={uids=>{
+        const peer=engine.activeCall?.peerUid;if(!peer)return;
+        const targets=[...new Set([peer,...uids])];
+        if(targets.length>256){window.alert('Please select fewer contacts for the initial invitation; more can be invited in the group call.');return;}
+        const id='grp_'+crypto.randomUUID().replaceAll('-','');
+        setAddCallContacts(false);setInitialCallTargets(targets);setAcceptedGroup({id,name:'Group call'});setShowGroups(true);engine.hangupCall();
+      }}/>}
       {engine.activeCall && (
           <Suspense fallback={null}>
             <CallOverlay
@@ -1822,6 +1834,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         onToggleSpeaker={engine.toggleSpeaker}
         onToggleScreenShare={() => void engine.toggleScreenShare()} screenSharePending={engine.screenSharePending} screenShareFeedback={engine.screenShareNotice}
         onUpgradeToVideo={() => void engine.upgradeToVideo()}
+        onAddParticipants={callContacts.some(c=>c.uid===engine.activeCall?.peerUid)?()=>setAddCallContacts(true):undefined}
         onOpenChat={engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid)?()=>{
           flushSync(()=>{setNavTab('chats');setMobileShowChat(true);setShowInfoDrawer(false);engine.setActivePeerUid(engine.activeCall!.peerUid);});
           composerInputRef.current?.focus({preventScroll:true});
