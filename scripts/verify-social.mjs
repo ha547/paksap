@@ -186,10 +186,15 @@ try {
  // Location cards are also reactable messages. Wait for the new text itself
  // and hit-test it after layout, including after the reaction badge changes.
  const message=`[...document.querySelectorAll('.paksap-message-bubble[data-quick-react=true] p')].find(p=>p.textContent==='Quick reaction test')`;
+ await until(()=>b.eval(`Boolean(${message})`),'reaction test message delivered',30000);
  const measure=()=>until(()=>b.eval(`(()=>{
    const p=${message};if(!p)return null;
    const r=p.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-   return p.contains(document.elementFromPoint(x,y))?{x,y}:null;
+   if(p.contains(document.elementFromPoint(x,y)))return {x,y};
+   // A user can scroll back to a message after the location cards or a
+   // prior gesture moved it offscreen. Recheck real hit-testing after scroll.
+   p.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+   return null;
  })()`),'visible, touchable reaction test message',10000);
  await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
  let point=await measure();
