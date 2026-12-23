@@ -103,6 +103,9 @@ try {
  await reload(b,true);await until(()=>b.eval('!!document.querySelector(".paksap-workspace-header")'),'recipient reload after large file');await click(b,'[data-nav=updates]');await until(()=>has(b,'Original file saved privately in Paksap'),'Status attachment stays cached after reload');console.log('Large attachment persisted offline: PASS');
  }
  await click(a,'[data-nav=settings]');await until(()=>a.eval('!!document.querySelector("[aria-label=\\"Live location privacy\\"] [role=switch]")'),'location settings');
+ // Chromium timestamps the emulated GPS reading when it is installed. The
+ // preceding large transfer can outlast the app's 90-second freshness window.
+ await a.send('Emulation.setGeolocationOverride',{latitude:33.565,longitude:73.01,accuracy:12});
  await textClick(a,'Enable device location');
  await until(()=>has(a,'Device location is ready'),'explicit device location check');
  check(await a.eval(`!document.querySelector('[aria-label="Live location privacy"] [role=switch]').checked`),'Location permission alone never enables profile sharing');
@@ -173,6 +176,8 @@ try {
  await click(a,'button[aria-label="Attach file"]');await click(a,'[aria-label="Request mutual location"]');await until(()=>has(b,'Accept & share'),'mutual request');
  check(await b.eval('!!document.querySelector(".paksap-message-canvas [aria-label=\\"Incoming location request\\"]")&&!document.querySelector(".ps-chat-location-panel")'),'Mutual request is inside the chat canvas, not a separate panel');
  check(!(await has(b,"Alpha Fixture's live chat location")),'No live position before consent');
+ // Provide a current fix on the accepting device without granting consent.
+ await b.send('Emulation.setGeolocationOverride',{latitude:33.577,longitude:73.025,accuracy:12});
  await textClick(b,'Accept & share');await until(()=>has(a,"Beta Fixture's live chat location"),'requester receives peer fix');
  await until(()=>has(b,"Alpha Fixture's live chat location"),'recipient receives peer fix');
  check(await a.eval('!!document.querySelector(".ps-relative-map")'),'Mutual share retains relative distance');
