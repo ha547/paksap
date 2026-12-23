@@ -821,15 +821,21 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         if(typeof msg.roomId==='string'&&MANAGED_ROOM_ID.test(msg.roomId)){
           const adminUid=msg.roomId.slice(37);
           const adminKey=accountStore?.profiles.own(adminUid)?.identityKeyPub||users.get(adminUid)?.identityKeyPub;
-          if(typeof msg.ticket!=='string'||msg.ticket.length>256||!adminKey||
-             !await verifyCallPayload(groupTicketPayload(msg.roomId,adminUid,senderUid),msg.ticket,adminKey)){
+          if(!groupCalls.canJoinAsGuest(msg.roomId,senderUid)&&(typeof msg.ticket!=='string'||msg.ticket.length>256||!adminKey||
+             !await verifyCallPayload(groupTicketPayload(msg.roomId,adminUid,senderUid),msg.ticket,adminKey))){
             safeSend(ws,{type:'group:error',reason:'A valid membership invitation is required. Ask the group admin to sync your membership.'});return;
           }
         }
         groupCalls.join(ws,senderUid,sender.displayName,msg.roomId);return;
       }
       if(type==='group:ring'){
-        groupCalls.ring(ws,senderUid,msg.roomId,msg.targets,sendToUser,(uid,callId)=>{callPush?.wake(senderUid,uid,callId);});return;
+        const targets=Array.isArray(msg.targets)?msg.targets.filter((uid:unknown)=>{
+          if(typeof uid!=='string')return false;const target=users.get(uid);
+          return !target||target.privacy.privacyCalls==='everyone'||target.contacts.has(senderUid);
+        }):msg.targets;
+        if(!groupCalls.ring(ws,senderUid,msg.roomId,targets,sendToUser,(uid,callId)=>{callPush?.wake(senderUid,uid,callId);}))
+          safeSend(ws,{type:'group:ring-failed',roomId:msg.roomId});
+        return;
       }
       if(type==='group:ring-sync'){groupCalls.attach(ws,senderUid);return;}
       if(type==='group:ring-reply'){groupCalls.reply(senderUid,msg.roomId,msg.ringId,msg.response);return;}
