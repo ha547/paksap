@@ -133,7 +133,8 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
   }
 
   const deviceTransfers=new DeviceTransferRooms(safeSend);
-  const groupCalls=new GroupCallRooms<WebSocket>(safeSend,isBlockedEitherWay);
+  const groupCalls=new GroupCallRooms<WebSocket>(safeSend,isBlockedEitherWay,
+    (owner,peer)=>users.get(owner)?.contacts.has(peer)===true);
   const directCalls=new DirectCallRouter<WebSocket>(safeSend,socket=>socket.readyState===WebSocket.OPEN&&socket.bufferedAmount<LIVE_SOCKET_BUFFER_BYTES,Date.now,createCallAdmission());
 
   function canViewPresence(viewerUid: string, target: UserSessionRecord): boolean {
@@ -787,6 +788,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
           ? msg.contacts.filter((c): c is string => typeof c === 'string' && ID_REGEX.test(c))
           : [];
         replaceContactSubscriptions(sender,new Set(contactsArr));
+        for(const socket of sender.sockets)groupCalls.enforcePrivacy(socket,senderUid);
         callPush?.sync(senderUid,sender.contacts,sender.blocked);
         syncContactPresence(ws,sender);
         broadcastPresenceToContacts(senderUid);

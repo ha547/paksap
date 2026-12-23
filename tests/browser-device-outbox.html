@@ -379,7 +379,7 @@ window.callLifecycleTest=async()=>{
 // actual room registry for membership and signalling on this isolated page.
 window.groupCallTest=async()=>{
   const id='grp_'+'e'.repeat(32);
-  const registry=new GroupCallRooms((client,message)=>queueMicrotask(()=>client.listener?.(message)),()=>false);
+  const registry=new GroupCallRooms((client,message)=>queueMicrotask(()=>client.listener?.(message)),()=>false,()=>true);
   const clients=[];
   const wait=async(fn,label,limit=20000)=>{
     const end=Date.now()+limit;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw new Error(label);

@@ -132,6 +132,7 @@ try {
   console.log('Emoji, resized image preview, drawing, undo, clear, replacement and removal: PASS');
   console.log(await evaluate('accountFormRaceTest()'));
   console.log(await evaluate('blockedStorageUpgradeTest()'));
+  console.log(await evaluate("import('/tests/browser-call-contacts.mjs').then(m=>m.testCallContacts())"));
   console.log(await evaluate('queueTest()'));
   console.log(await evaluate('storageKeyFailureTest()'));
   console.log(await evaluate('ownedCreateTest()'));

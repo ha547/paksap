@@ -1,0 +1,39 @@
+/* A modal outside the video stage keeps the controls usable while the call plays. */
+dialog.ps-call-picker {
+  width:min(28rem,calc(100vw - 24px));max-width:100%;max-height:100dvh;
+  margin:auto;padding:0;border:1px solid var(--ps-line);border-radius:24px;
+  color:var(--ps-text);background:var(--ps-surface);box-shadow:0 18px 72px #06142b40;
+  overscroll-behavior:contain;
+}
+.ps-call-picker::backdrop{background:rgb(3 14 33 / 56%)}
+.ps-picker-body{display:flex;flex-direction:column;gap:12px;padding:18px;max-height:min(84dvh,42rem)}
+.ps-picker-body>*{flex-shrink:0}
+.ps-call-picker button,.ps-picker-badge,.ps-picker-check{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.ps-call-picker button{cursor:pointer;min-height:40px;min-width:40px;border-radius:32px;gap:8px}
+.ps-call-picker svg{flex-shrink:0}
+.ps-picker-badge{width:44px;height:44px;border-radius:15px;background:var(--ps-selected);color:var(--ps-accent)}
+.ps-picker-note,.ps-picker-empty{font-size:14px;line-height:1.4;color:var(--ps-muted)}
+.ps-picker-search{display:flex;align-items:center;gap:9px;padding:0 4px 0 14px;background:var(--ps-control);color:var(--ps-muted);border-radius:14px}
+.ps-picker-search input{flex:1;min-width:0;min-height:46px;padding:0;background:transparent;border:none;outline:none;color:var(--ps-text);font-size:16px}
+.ps-picker-search:focus-within,.ps-call-picker button:focus-visible,.ps-picker-list label:has(:focus-visible){outline:2px solid var(--ps-primary);outline-offset:-2px}
+.ps-picker-chips{display:flex;gap:6px;overflow-x:auto;overscroll-behavior:contain}
+.ps-picker-chips button{max-width:78%;padding:0 12px;color:var(--ps-accent);background:var(--ps-selected);font-size:14px;min-height:36px}
+.ps-picker-body .ps-picker-list{flex:1 1 auto;min-height:82px;overflow-y:auto;overscroll-behavior:contain}
+.ps-picker-list label{display:flex;align-items:center;position:relative;gap:12px;padding:9px 10px;border-radius:14px;min-height:62px;cursor:pointer}
+.ps-picker-list input{position:absolute;width:1px;height:1px;opacity:0}
+.ps-picker-list label:hover{background:var(--ps-control)}
+.ps-picker-list label[data-selected=true]{background:var(--ps-selected)}
+.ps-picker-check{width:23px;height:23px;border:1.5px solid var(--ps-muted);border-radius:50%}
+.ps-picker-list label[data-selected=true] .ps-picker-check{color:var(--ps-on-primary);background:var(--ps-primary);border-color:var(--ps-primary)}
+.ps-picker-empty{display:grid;justify-items:center;text-align:center;gap:5px;padding:16px 0}
+.ps-picker-empty strong{color:var(--ps-text)}
+.ps-call-picker .ps-picker-send{background:var(--ps-primary);color:var(--ps-on-primary);font-weight:600;min-height:48px}
+.ps-call-picker button:disabled,.ps-picker-list label:has(:disabled){opacity:.5;cursor:default}
+@media(max-width:560px){
+  dialog.ps-call-picker{width:100%;border-radius:24px 24px 0 0;margin:auto auto 0}
+  .ps-picker-body{max-height:92dvh;padding:16px 14px max(14px,env(safe-area-inset-bottom))}
+}
+@media(max-height:500px){
+  .ps-picker-body{max-height:none;padding-block:10px;gap:7px}
+  .ps-picker-body .ps-picker-list{max-height:35dvh}
+}

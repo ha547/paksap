@@ -1,3 +1,4 @@
+import {callTargets,savedCallContacts} from '../services/callContacts';
 import {voiceFile,type VoiceMeta} from '../services/voiceNote';
 import {holdAppUpdate,noteIncomingTransfer} from '../services/appUpdates';
 import {deviceTextPacketBudget,estimatedTextPacketBytes,textCapacityError,textFitsDevice} from '../services/longMessages';
@@ -250,6 +251,14 @@ export function usePaksapEngine() {
   const sendGroupSignal=useCallback((message:Record<string,unknown>)=>{
     const socket=wsRef.current;
     if(!socket||socket.readyState!==WebSocket.OPEN||registeredWsRef.current!==socket)return false;
+    if(message.type==='group:ring'){
+      if(!Array.isArray(message.targets)||sendSessionRef.current.locked)return false;
+      const owner=activeUidRef.current||'';
+      const saved=savedCallContacts(owner,contactsRef.current,blockedUidSetRef.current);
+      const targets=callTargets(saved,message.targets,deletedPeerRef.current);
+      if(!targets.length)return false;
+      message={...message,targets};
+    }
     socket.send(JSON.stringify(message));return true;
   },[]);
   const groupIceServers=useCallback(()=>directMediaIceServers(iceServersRef.current,DEFAULT_ICE_SERVERS),[]);

@@ -10,7 +10,7 @@ test('group invite validation accepts only random format or an invite link',()=>
 });
 test('multi-user group membership beyond six, bounded room capacity, private signalling and reusable invite',()=>{
   const events:{socket:string;message:any}[]=[];
-  const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,1);
+  const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,()=>true,1);
   for(let i=0;i<12;i++)assert.equal(registry.join('s'+i,'u'+i,'Member '+i,id),true);
   assert.equal(events.find(e=>e.socket==='s2'&&e.message.type==='group:joined')?.message.peers.length,2);
   assert.equal(registry.join('overflow','new','New',id),true);
@@ -36,7 +36,7 @@ test('multi-user group membership beyond six, bounded room capacity, private sig
 });
 test('group calls honor blocking on membership and signalling',()=>{
   let blocked=false;const events:any[]=[];
-  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>blocked);
+  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>blocked,()=>true);
   assert.equal(r.join('a','alice','Alice',id),true);
   blocked=true;
   assert.equal(r.join('b','bob','Bob',id),false);
@@ -53,7 +53,7 @@ test('managed group member rings, recipient reconnect, acknowledgements, decline
   const events:{socket:string;message:any}[]=[],notifications:{uid:string;message:any}[]=[],pushes:string[]=[];
   const room='gpm_'+'c'.repeat(32)+'_alice';
   let blocked=false;
-  const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),(_a,b)=>blocked&&b==='blocked');
+  const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),(_a,b)=>blocked&&b==='blocked',()=>true);
   const notify=(uid:string,message:unknown)=>{notifications.push({uid,message});return uid!=='offline';};
   const wake=(uid:string)=>pushes.push(uid);
   assert.equal(registry.ring('stranger','alice',room,['bob'],notify,wake),false);
@@ -83,7 +83,7 @@ test('managed group member rings, recipient reconnect, acknowledgements, decline
 
 test('joining via a missed ringing invitation clears the invitation across recipient devices',()=>{
   const events:any[]=[],notifications:any[]=[];
-  const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false);
+  const registry=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,()=>true);
   const room='gpm_'+'d'.repeat(32)+'_alice';
   registry.join('a','alice','Alice',room);
   registry.ring('a','alice',room,['bob'],(uid,message)=>{notifications.push({uid,message});return true;});
@@ -94,7 +94,7 @@ test('joining via a missed ringing invitation clears the invitation across recip
 
 test('contact ringing works in ad-hoc rooms and managed guests require consent',()=>{
   const events:any[]=[],notifications:any[]=[];
-  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false);
+  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,()=>true);
   const notify=(uid:string,message:unknown)=>{notifications.push({uid,message});return true;};
   r.join('a','alice','Alice',id);
   assert.equal(r.ring('a','alice',id,['bob','carol'],notify),true);
@@ -110,7 +110,7 @@ test('contact ringing works in ad-hoc rooms and managed guests require consent',
 });
 test('different participants can ring contacts concurrently without cross-talk',()=>{
   const events:any[]=[],notifications:any[]=[];
-  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false);
+  const r=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,()=>true);
   const notify=(uid:string,message:unknown)=>{notifications.push({uid,message});return true;};
   r.join('a','alice','Alice',id);r.join('b','bob','Bob',id);
   assert.equal(r.ring('a','alice',id,['carol'],notify),true);
@@ -119,4 +119,35 @@ test('different participants can ring contacts concurrently without cross-talk',
   const dave=notifications.find(n=>n.uid==='dave').message;
   r.reply('dave',id,dave.ringId,'ringing');
   assert.equal(events.at(-1).socket,'b');
+});
+
+test('contact-only invitations prevent forwarded links, roster-only targets and removed contacts from ringing or joining',()=>{
+  const events:any[]=[],notices:any[]=[],pushes:string[]=[];
+  const saved=new Set(['bob','carol','echo_vault_bot']);
+  const rooms=new GroupCallRooms<string>((socket,message)=>events.push({socket,message}),()=>false,
+    (owner,peer)=>owner==='alice'&&saved.has(peer));
+  const notify=(uid:string,message:unknown)=>{notices.push({uid,message});return false;};
+  const wake=(uid:string)=>pushes.push(uid);
+  rooms.join('a','alice','Alice',id);
+  assert.equal(rooms.join('s','stranger','Stranger',id),false);
+  assert.equal(rooms.ring('a','alice',id,['stranger','echo_vault_bot'],notify,wake),false);
+  assert.equal(rooms.join('b','bob','Bob',id),true);
+  assert.equal(rooms.ring('b','bob',id,['carol'],notify,wake),false);
+  assert.equal(rooms.ring('a','alice',id,['bob','carol','carol','stranger'],notify,wake),true);
+  assert.deepEqual(pushes,['carol']);
+  assert.deepEqual(notices.map(n=>n.uid),['carol']);
+  const invite=notices[0].message;
+  saved.delete('carol');
+  rooms.enforcePrivacy('a','alice');
+  assert.equal(notices.at(-1).message.type,'group:ring-ended');
+  saved.add('carol');
+  const before=events.length;
+  rooms.attach('c','carol');
+  rooms.reply('carol',id,invite.ringId,'accepted');
+  assert.equal(events.length,before);
+  assert.equal(rooms.canJoinAsGuest(id,'carol'),false);
+  const managed='gpm_'+'f'.repeat(32)+'_alice';
+  rooms.join('b','bob','Bob',managed);
+  assert.equal(rooms.ring('b','bob',managed,['carol','stranger'],notify,wake),false);
+  assert.deepEqual(pushes,['carol']);
 });

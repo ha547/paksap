@@ -231,6 +231,18 @@ test('Firebase-free HTTP and WebSocket path: sessions, directory, authenticated 
     // Group signaling is available only after account/device authentication.
     const groupId='grp_'+'d'.repeat(32);
     const joinA=waitMessage(wsA,'group:joined');wsA.send(JSON.stringify({type:'group:join',roomId:groupId}));assert.deepEqual((await joinA).peers,[]);
+    // A forwarded link and an explicit ring both require a saved contact.
+    wsA.send(JSON.stringify({type:'contacts:sync',contacts:[]}));
+    const refused=waitMessage(wsA,'group:ring-failed');
+    wsA.send(JSON.stringify({type:'group:ring',roomId:groupId,targets:[bob.account.uid]}));
+    await refused;
+    const joinDenied=waitMessage(wsB,'group:error');
+    wsB.send(JSON.stringify({type:'group:join',roomId:groupId}));
+    assert.match(String((await joinDenied).reason),/contact/);
+    wsA.send(JSON.stringify({type:'contacts:sync',contacts:[bob.account.uid]}));
+    const ring=waitMessage(wsB,'group:ring');
+    wsA.send(JSON.stringify({type:'group:ring',roomId:groupId,targets:[bob.account.uid]}));
+    assert.equal((await ring).fromUid,alice.account.uid);
     const joinB=waitMessage(wsB,'group:joined'),joinedPeer=waitMessage(wsA,'group:peer');
     wsB.send(JSON.stringify({type:'group:join',roomId:groupId}));
     assert.equal(((await joinB).peers as any[])[0].uid,alice.account.uid);
