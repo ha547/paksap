@@ -334,6 +334,16 @@ export function usePaksapEngine() {
   const [callReconnectNotice,setCallReconnectNotice]=useState('');
   const [callConnectionEpoch,setCallConnectionEpoch]=useState(0);
   const interruptedPeerRef=useRef('');
+  // The signaling socket may close before the peer's direct channel. Retain
+  // that event and recheck it with the existing connection watchdog.
+  const missingSignalRef=useRef('');
+  const checkInterruptedPeer=()=>{
+    const call=activeCallRef.current,pc=pcRef.current;
+    if(!call?.startedAtMs||missingSignalRef.current!==call.callId)return;
+    if(pc&&peerCallControlRef.current?.ready&&callMediaConnected(pc.connectionState,pc.iceConnectionState))return;
+    interruptedPeerRef.current=call.callId;
+    setCallReconnectNotice(call.peerName+' lost connection. Waiting for them to return.');
+  };
   const verifyingIncomingRef=useRef<{callId:string;peerUid:string;candidates:RTCIceCandidateInit[]}|null>(null);
   const [rejoinCandidate,setRejoinCandidate]=useState<CallRejoin|null>(null);
   const rejoinRef=useRef<CallRejoin|null>(null);
@@ -436,7 +446,7 @@ export function usePaksapEngine() {
 
   // Clean up WebRTC connections & media tracks
   const cleanupCallMedia = useCallback((flushPeerHangup=false) => {
-    stopRingtone();resumeCallRef.current=null;interruptedPeerRef.current='';verifyingIncomingRef.current=null;restartBusy.current=false;lastRestart.current=0;setCallReconnectNotice('');
+    stopRingtone();resumeCallRef.current=null;missingSignalRef.current='';interruptedPeerRef.current='';verifyingIncomingRef.current=null;restartBusy.current=false;lastRestart.current=0;setCallReconnectNotice('');
     const directControl=peerCallControlRef.current;peerCallControlRef.current=null;directCallPeerVerifiedRef.current=false;
     directControl?.dispose(!flushPeerHangup);
     if (pcRef.current) {
@@ -1778,14 +1788,23 @@ export function usePaksapEngine() {
 
         if(type==='call:peer_disconnected'){
           const cur=activeCallRef.current;if(!cur?.startedAtMs||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid)return;
-          if(peerCallControlRef.current?.ready&&pcRef.current&&callMediaConnected(pcRef.current.connectionState,pcRef.current.iceConnectionState))return;
-          interruptedPeerRef.current=cur.callId;setCallReconnectNotice(cur.peerName+' lost connection. Waiting for them to return.');return;
+          missingSignalRef.current=cur.callId;
+          checkInterruptedPeer();return;
         }
 
         if(type==='call:resumed'||type==='call:restart_request'||type==='call:restart_offer'||type==='call:restart_answer'){
           const cur=activeCallRef.current,pc=pcRef.current;
           if(!cur||!pc||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid||!callCanRecover(cur.status)||!pc.remoteDescription||processingAnswerRef.current===pc)return;
-          if(type==='call:resumed'){if(msg.peerOnline===true){interruptedPeerRef.current='';if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);else if(callMediaConnected(pc.connectionState,pc.iceConnectionState))setCallReconnectNotice('');}return;}
+          if(type==='call:resumed'){
+            if(msg.peerOnline===true){
+              missingSignalRef.current='';interruptedPeerRef.current='';
+              if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);
+              else if(callMediaConnected(pc.connectionState,pc.iceConnectionState))setCallReconnectNotice('');
+            }else if(msg.peerOnline===false){
+              missingSignalRef.current=cur.callId;checkInterruptedPeer();
+            }
+            return;
+          }
           if(type==='call:restart_request'){if(cur.direction==='outgoing')restartCallRef.current(true);return;}
           try{
             const sdp=msg.sdp as RTCSessionDescriptionInit;
@@ -3165,7 +3184,10 @@ export function usePaksapEngine() {
   };
   useEffect(()=>{
     if(!activeCall||!callCanRecover(activeCall.status)||activeCall.isLoopbackEcho||roomPeerIdRef.current)return;
-    const timer=window.setInterval(()=>restartCallRef.current(),2500);
+    const timer=window.setInterval(()=>{
+      checkInterruptedPeer();
+      restartCallRef.current();
+    },2500);
     const wake=()=>restartCallRef.current();
     const online=()=>{
       const pc=pcRef.current;
@@ -4264,7 +4286,7 @@ export function usePaksapEngine() {
     startCall,
     acceptIncomingCall,
     declineIncomingCall,
-    hangupCall,callReconnectNotice,rejoinCall,dismissRejoin,rejoinCandidate:rejoinCandidate&&activeUid&&validCallRejoin(rejoinCandidate,activeUid)&&!blockedUidSetRef.current.has(rejoinCandidate.peerUid)&&!deletedPeerRef.current.has(rejoinCandidate.peerUid)?rejoinCandidate:null,
+    hangupCall,callReconnectNotice,rejoinCall,dismissRejoin,canRejoin:!!authenticatedSocket(wsRef.current,registeredWsRef.current),rejoinCandidate:rejoinCandidate&&activeUid&&validCallRejoin(rejoinCandidate,activeUid)&&!blockedUidSetRef.current.has(rejoinCandidate.peerUid)&&!deletedPeerRef.current.has(rejoinCandidate.peerUid)?rejoinCandidate:null,
     startDirectRoom,subscribeGroupEvents,sendGroupSignal,groupIceServers,refreshCallIce,signGroupTicket,sendManagedGroupUpdate,
     toggleMic,
     toggleCamera,

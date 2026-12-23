@@ -74,8 +74,11 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
       e.preventDefault();
       e.returnValue = true;
     };
-    const leave = () => {
-      if (latest.current.id === id) latest.current.end();
+    // A document reload is an interruption for a one-to-one call. Let
+    // the socket close naturally so the peer can wait for a signed rejoin.
+    // Only the explicit end controls should erase the saved call reference.
+    const leaveGroup = (event: PageTransitionEvent) => {
+      if (!event.persisted && latest.current.id === id) latest.current.end();
     };
     const pipChange = () => {
       if (document.documentElement.dataset.paksapNativePip === 'true') setChoice(null);
@@ -87,7 +90,7 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
     // Do not hang up on beforeunload: the user may cancel it.
     if (!hasCallHost()) {
       window.addEventListener('beforeunload', warn);
-      window.addEventListener('pagehide', leave);
+      if (group) window.addEventListener('pagehide', leaveGroup);
     }
     return () => {
       active.current = false;
@@ -95,11 +98,11 @@ export function useCallWindow({id, video, getVideo, minimize, end, group=false}:
       window.removeEventListener('paksap:background-call', keep);
       window.removeEventListener('paksap:pip-change', pipChange);
       window.removeEventListener('beforeunload', warn);
-      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pagehide', leaveGroup);
       releaseCallVideo(floating.current);
       floating.current = null;
     };
-  }, [id]);
+  }, [id, group]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(''), 6000);
