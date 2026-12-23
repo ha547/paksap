@@ -1,19 +1,25 @@
 import type {Express,Request} from 'express';
 import {createHash,createPublicKey,verify,randomUUID} from 'node:crypto';
-import {createReadStream,createWriteStream,existsSync} from 'node:fs';
+import {createReadStream,createWriteStream} from 'node:fs';
 import {mkdir,rename,rm,stat,readFile,writeFile} from 'node:fs/promises';
 import {Readable,Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import path from 'node:path';
 
-const names=['paksap-android.apk','paksap-android-preview.apk','paksap-windows.zip'] as const;
+const names=['paksap-android.apk','paksap-android-preview.apk','paksap-windows.zip','paksap-setup.exe','paksap-mobile.apk'] as const;
 const validName=(s:string)=>names.includes(s as typeof names[number]);
 const maxBytes=160*1024*1024;
 const audience='paksap-production-download-publisher';
 const issuer='https://token.actions.githubusercontent.com';
-const repo='hamidalieducator/p';
-const seeds=[{"name":"paksap-android-preview.apk","digest":"sha256:00d371f08c40f5b16030fd7a0b191054c7a89ce9b611c908e3ac62546471d2b1","size":3716358,"url":"https://github.com/hamidalieducator/p/releases/download/downloads/paksap-android-preview-74a7e0ba938e.apk"},{"name":"paksap-android.apk","digest":"sha256:f177c82ee0a91cdb83896610279ab90c51662d9d90454f02a4d3ac122d727780","size":4296355,"url":"https://github.com/hamidalieducator/p/releases/download/downloads/paksap-android.apk"},{"name":"paksap-windows.zip","digest":"sha256:d25872b971104a3395c4aa7283f885e7da0699f78c56a8c3e2248e465b7b45ca","size":68350500,"url":"https://github.com/hamidalieducator/p/releases/download/downloads/paksap-windows.zip"}];
-
+const repo='ha547/paksap';
+const repoId='1505353460';
+const packages={
+  'paksap-windows.zip':'com.paksap.desktop',
+  'paksap-setup.exe':'com.paksap.desktop',
+  'paksap-android.apk':'com.paksap.messenger',
+  'paksap-mobile.apk':'com.paksap.mobile',
+} as const;
+type FileName=keyof typeof packages;
 type Key={kid:string;kty:string;n:string;e:string;alg?:string};
 let keys:Key[]=[];let keyExpiry=0;
 export async function authorizePublisher(token:string,now=Date.now(),request=fetch){
@@ -21,7 +27,7 @@ export async function authorizePublisher(token:string,now=Date.now(),request=fet
     if(token.length>16000)return false;
     const parts=token.split('.');if(parts.length!==3||parts.some(p=>! /^[A-Za-z0-9_-]+$/.test(p)))return false;
     const h=JSON.parse(Buffer.from(parts[0],'base64url').toString()),p=JSON.parse(Buffer.from(parts[1],'base64url').toString());
-    if(h.alg!=='RS256'||typeof h.kid!=='string'||p.iss!==issuer||p.aud!==audience||p.repository!==repo||String(p.repository_id)!=='1499777370'||p.ref!=='refs/heads/free'||p.workflow_ref!==repo+'/.github/workflows/ci.yml@refs/heads/free'||!['push','workflow_dispatch'].includes(p.event_name)||!Number.isFinite(p.exp)||!Number.isFinite(p.nbf)||p.exp*1000<=now||p.nbf*1000>now+30000)return false;
+    if(h.alg!=='RS256'||typeof h.kid!=='string'||p.iss!==issuer||p.aud!==audience||p.repository!==repo||String(p.repository_id)!==repoId||p.ref!=='refs/heads/main'||p.workflow_ref!==repo+'/.github/workflows/ci.yml@refs/heads/main'||!['push','workflow_dispatch'].includes(p.event_name)||!Number.isFinite(p.exp)||!Number.isFinite(p.nbf)||p.exp*1000<=now||p.nbf*1000>now+30000)return false;
     if(now>=keyExpiry||!keys.some(k=>k.kid===h.kid)){
       const reply=await request(issuer+'/.well-known/jwks',{signal:AbortSignal.timeout(5000)});
       if(!reply.ok)return false;
@@ -31,7 +37,7 @@ export async function authorizePublisher(token:string,now=Date.now(),request=fet
     return verify('RSA-SHA256',Buffer.from(parts[0]+'.'+parts[1]),createPublicKey({key:{kty:'RSA',n:jwk.n,e:jwk.e},format:'jwk'}),Buffer.from(parts[2],'base64url'));
   }catch{return false;}
 }
-async function storeVerified(dir:string,name:string,source:Readable,expected:string,length:number,replace:boolean){
+async function storeVerified(dir:string,name:string,source:Readable,expected:string,length:number){
   if(!validName(name)||! /^[a-f0-9]{64}$/.test(expected)||!Number.isSafeInteger(length)||length<=0||length>maxBytes)throw Error('Invalid package properties.');
   await mkdir(dir,{recursive:true,mode:0o700});
   const file=path.join(dir,name),temp=path.join(dir,'.'+randomUUID()+'.part');
@@ -39,33 +45,51 @@ async function storeVerified(dir:string,name:string,source:Readable,expected:str
   try{
     await pipeline(source,new Transform({transform(chunk,_enc,callback){size+=chunk.length;if(size>length||size>maxBytes)return callback(Error('Package too large.'));hash.update(chunk);callback(null,chunk);}}),createWriteStream(temp,{flags:'wx',mode:0o600}));
     if(size!==length||hash.digest('hex')!==expected)throw Error('Package verification failed.');
-    if(!replace&&existsSync(file))return;
     await rename(temp,file);
     await writeFile(file+'.sha256',expected+'  '+name+'\n',{mode:0o600});
   }finally{await rm(temp,{force:true}).catch(()=>{});}
 }
 
 export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLUME_MOUNT_PATH){
-  if(!volume)return;
+  if(!volume){
+    app.get('/api/downloads/catalog',(_req,res)=>res.json({android:null,windows:null}));
+    return;
+  }
   const dir=path.resolve(volume,'website-downloads');
   const inFlight=new Set<string>();
-  // One-time migration from the existing verified public releases. Once on disk,
-  // the website no longer relies on access to the source repository.
-  async function migrate(){
-    for(const seed of seeds){
-      if(existsSync(path.join(dir,seed.name))||inFlight.has(seed.name))continue;
-      inFlight.add(seed.name);
-      try{
-        const response=await fetch(seed.url,{signal:AbortSignal.timeout(120000)});
-        if(!response.ok||!response.body)throw Error('Package not reachable');
-        await storeVerified(dir,seed.name,Readable.fromWeb(response.body as any),seed.digest.slice(7),seed.size,false);
-        console.info('Verified website download stored:',seed.name);
-      }catch{console.warn('Website download migration pending:',seed.name);}
-      finally{inFlight.delete(seed.name);}
-    }
+  // Legacy packages are preserved for recovery. Never download or publish a
+  // substitute if they are absent. Cache one integrity check per file identity.
+  const verified=new Map<string,{key:string,ok:Promise<boolean>}>();
+  async function release(name:FileName){
+    if(inFlight.has(name))return null;
+    const full=path.join(dir,name);
+    try{
+      const [json,line,info]=await Promise.all([readFile(full+'.version.json','utf8'),readFile(full+'.sha256','utf8'),stat(full)]);
+      const metadata=JSON.parse(json),digest=line.split(' ')[0],versionCode=metadata.versionCode;
+      const packageName=metadata.packageName??packages[name];
+      if(packageName!==packages[name]&&!(name==='paksap-android.apk'&&packageName==='com.paksap.app'))return null;
+      if(!info.isFile()||info.size<=0||info.size>maxBytes||metadata.size!==info.size||metadata.sha256!==digest||
+        !/^[a-f0-9]{64}$/.test(digest)||!Number.isSafeInteger(versionCode)||versionCode<1||versionCode>2100000000)return null;
+      const key=[info.ino,info.ctimeMs,info.mtimeMs,info.size,digest].join('/');
+      let entry=verified.get(name);
+      if(entry?.key!==key){
+        const ok=(async()=>{
+          const hash=createHash('sha256');
+          for await(const chunk of createReadStream(full))hash.update(chunk);
+          return hash.digest('hex')===digest;
+        })().catch(()=>false);
+        entry={key,ok};verified.set(name,entry);
+      }
+      if(!await entry.ok||inFlight.has(name))return null;
+      const mirror=metadata.mirror===true&&versionCode>=100000;
+      return {file:name,packageName,versionCode,sha256:digest,size:info.size,mirror};
+    }catch{return null;}
   }
-  void migrate();
-  const timer=setInterval(()=>void migrate(),60000);timer.unref();
+  app.get('/api/downloads/catalog',async(_req,res)=>{
+    const [mobile,setup]=await Promise.all([release('paksap-mobile.apk'),release('paksap-setup.exe')]);
+    const windows=setup??await release('paksap-windows.zip');
+    res.set('Cache-Control','public, max-age=60').json({android:mobile,windows});
+  });
   app.get('/downloads/files/:file',async(req,res)=>{
     const file=req.params.file;
     if(file==='SHA256SUMS.txt'){
@@ -73,6 +97,16 @@ export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLU
       res.type('text/plain').attachment(file).send(lines.join(''));return;
     }
     if(!validName(file)){res.sendStatus(404);return;}
+    if(file==='paksap-mobile.apk'||file==='paksap-setup.exe'||req.query.build!==undefined){
+      if(file==='paksap-android-preview.apk'){res.sendStatus(404);return;}
+      const current=await release(file as FileName);
+      if(!current||req.query.build!==undefined&&req.query.build!==String(current.versionCode)){res.status(404).send('Refresh the installation page to get the current release.');return;}
+      // GitHub serves the package bytes. The verified local copy is a fallback.
+      if(current.mirror&&req.query.local!=='1'){
+        res.redirect(302,'https://github.com/'+repo+'/releases/download/install-'+current.versionCode+'/'+file);
+        return;
+      }
+    }
     const full=path.join(dir,file);
     try{const info=await stat(full);if(!info.isFile())throw Error();}catch{res.status(503).type('text/plain').send('This installation package is being prepared. Please try again shortly, or install the web app.');return;}
     res.setHeader('Cache-Control','public, max-age=60');
@@ -84,21 +118,13 @@ export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLU
   });
   // Advertise only a permanent, CI-verified release, never the disposable
   // preview or a legacy download of unknown version. No tracking or auth.
-  const releaseNames={'android-release':['paksap-android.apk','com.paksap.messenger'],'windows-release':['paksap-windows.zip','com.paksap.desktop']} as const;
-  app.get('/api/downloads/:platform(android-release|windows-release)',async(req,res)=>{
+  const releaseNames={'android-release':'paksap-android.apk','mobile-release':'paksap-mobile.apk','windows-release':'paksap-windows.zip'} as const;
+  app.get('/api/downloads/:platform(android-release|mobile-release|windows-release)',async(req,res)=>{
     res.set('Cache-Control','no-store');
-    try{
-      const [name,defaultPackage]=releaseNames[req.params.platform as keyof typeof releaseNames];
-      const full=path.join(dir,name);
-      const metadata=JSON.parse(await readFile(full+'.version.json','utf8'));
-      const digest=(await readFile(full+'.sha256','utf8')).split(' ')[0];
-      const info=await stat(full);
-      const packageName=metadata.packageName??defaultPackage;
-      if((name==='paksap-android.apk'?['com.paksap.app','com.paksap.messenger'].includes(packageName):packageName===defaultPackage)&&info.isFile()&&metadata.size===info.size&&metadata.sha256===digest&&
-         /^[a-f0-9]{64}$/.test(digest)&&Number.isSafeInteger(metadata.versionCode)&&metadata.versionCode>0)
-        {res.json({packageName,versionCode:metadata.versionCode,sha256:digest});return;}
-    }catch{/* No known stable release yet. */}
-    res.status(404).json({available:false});
+    const current=await release(releaseNames[req.params.platform as keyof typeof releaseNames]);
+    if(!current){res.status(404).json({available:false});return;}
+    const {packageName,versionCode,sha256}=current;
+    res.json({packageName,versionCode,sha256});
   });
   app.put('/api/downloads/publish/:file',async(req:Request,res)=>{
     const file=req.params.file,token=req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]||'';
@@ -109,21 +135,21 @@ export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLU
     const versionHeader=req.header('x-package-version-code');
     const version=Number(versionHeader);
     const packageName=req.header('x-package-name');
-    if(packageName!==undefined&&(file!=='paksap-android.apk'||!['com.paksap.app','com.paksap.messenger'].includes(packageName))){res.sendStatus(400);return;}
-    if(versionHeader!==undefined&&(!['paksap-android.apk','paksap-windows.zip'].includes(file)||!Number.isSafeInteger(version)||version<=0||version>2100000000)){res.sendStatus(400);return;}
+    if(file==='paksap-android-preview.apk'){res.sendStatus(404);return;}
+    if(file==='paksap-mobile.apk'?packageName!=='com.paksap.mobile':
+       file==='paksap-android.apk'?!['com.paksap.app','com.paksap.messenger'].includes(packageName??''):packageName!==undefined){res.sendStatus(400);return;}
+    if(!Number.isSafeInteger(version)||version<=0||version>2100000000){res.sendStatus(400);return;}
     const metaFile=path.join(dir,file+'.version.json');
     inFlight.add(file);
     try{
-    if(file==='paksap-android.apk'||file==='paksap-windows.zip'){
       const old=await readFile(metaFile,'utf8').then(JSON.parse).catch(()=>null);
       // Do not permit older releases or unknown-version uploads to overwrite
       // an advertised stable update. Idempotent retry of the same SHA is OK.
       if(old&&((old.packageName&&old.packageName!==packageName)||!versionHeader||version<old.versionCode||(version===old.versionCode&&sha!==old.sha256))){res.sendStatus(409);return;}
-    }
-      await storeVerified(dir,file,req,sha,length,true);
-      if((file==='paksap-android.apk'||file==='paksap-windows.zip')&&versionHeader!==undefined){
+      await storeVerified(dir,file,req,sha,length);
+      {
         const temporary=metaFile+'.'+randomUUID();
-        try{await writeFile(temporary,JSON.stringify({versionCode:version,sha256:sha,size:length,...(packageName?{packageName}:{})}),{mode:0o600});await rename(temporary,metaFile);}
+        try{await writeFile(temporary,JSON.stringify({versionCode:version,sha256:sha,size:length,mirror:req.header('x-release-mirror')==='github',...(packageName?{packageName}:{})}),{mode:0o600});await rename(temporary,metaFile);}
         finally{await rm(temporary,{force:true}).catch(()=>{});}
       }
       res.status(200).json({stored:file,sha256:sha});
