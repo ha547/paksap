@@ -605,9 +605,23 @@ try {
   await send('Emulation.setDeviceMetricsOverride',{width:360,height:740,deviceScaleFactor:1,mobile:false});
   await evaluate(`document.querySelector('[aria-label="Start encrypted video call"]').click()`);
   await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=remote] .paksap-call-video');return v&&v.videoWidth>0&&!!document.querySelector('[aria-label="Chat during call"]')})()`),'Echo video is connected and chat button is visible',45000);
+  // Full-frame is the default: retain the decoded stream and fill the viewport
+  // without cropping when a phone rotates or a desktop window is resized.
+  await evaluate(`window.fixtureFramingVideo=document.querySelector('[data-video-tile=remote] .paksap-call-video')`);
+  for(const [width,height] of [[390,844],[412,915],[844,390],[1440,900],[360,740]]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+    await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=remote] .paksap-call-video'),r=v?.getBoundingClientRect();return innerWidth===${width}&&innerHeight===${height}&&v===window.fixtureFramingVideo&&v.videoWidth>0&&v.closest('[data-video-tile]').dataset.fit==='contain'&&getComputedStyle(v).objectFit==='contain'&&Math.abs(r.left)<=1&&Math.abs(r.top)<=1&&Math.abs(r.right-innerWidth)<=1&&Math.abs(r.bottom-innerHeight)<=1})()`),'Uncropped full viewport '+width+'x'+height);
+  }
+  await evaluate('delete window.fixtureFramingVideo');
+  console.log('Full-frame video by default across phone portrait/landscape and desktop viewports: PASS');
   await waitUntil(()=>evaluate(`document.querySelector('[data-video-tile=local]').hidden&&document.querySelector('.paksap-call-overlay').dataset.controlsVisible==='false'`),'Self view and controls are hidden by default');
   await evaluate(`document.querySelector('[data-video-tile=remote]').click()`);
   await waitUntil(()=>evaluate(`!document.querySelector('[data-video-tile=local]').hidden&&document.querySelector('[data-video-tile=local] video')?.videoWidth>0`),'Tap remote video reveals the self preview');
+  await waitUntil(()=>evaluate(`(()=>{const v=document.querySelector('[data-video-tile=local] .paksap-call-video');return v?.closest('[data-video-tile]').dataset.fit==='contain'&&getComputedStyle(v).objectFit==='contain'})()`),'Self preview preserves the entire camera frame');
+  await evaluate(`document.querySelector('[aria-label="Fill screen"]').click()`);
+  await waitUntil(()=>evaluate(`getComputedStyle(document.querySelector('[data-video-tile=remote] .paksap-call-video')).objectFit==='cover'`),'Optional fill mode remains available');
+  await evaluate(`document.querySelector('[aria-label="Show full frame"]').click()`);
+  await waitUntil(()=>evaluate(`getComputedStyle(document.querySelector('[data-video-tile=remote] .paksap-call-video')).objectFit==='contain'`),'Full frame can be restored without reconnecting');
   const selfStart=await evaluate(`(()=>{const r=document.querySelector('[data-video-tile=local]').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2,left:r.left,top:r.top}})()`);
   await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selfStart.x,y:selfStart.y});
   await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selfStart.x-44,y:selfStart.y-48});
