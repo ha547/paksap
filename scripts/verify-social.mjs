@@ -202,8 +202,13 @@ try {
    bubble.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
    return null;
  })()`),'visible, touchable reaction test message',10000);
+ const reactionGeometry=()=>b.eval(`(()=>{const p=${message},bubble=p?.closest('.paksap-message-bubble'),canvas=document.querySelector('.paksap-message-canvas');const describe=e=>{if(!e)return null;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return {tag:e.tagName,classes:String(e.className).slice(0,240),rect:{x:r.x,y:r.y,w:r.width,h:r.height},display:s.display,visibility:s.visibility,pointerEvents:s.pointerEvents};};const r=p?.getBoundingClientRect();return {viewport:[innerWidth,innerHeight],visual:visualViewport?[visualViewport.width,visualViewport.height,visualViewport.scale]:null,text:describe(p),bubble:describe(bubble),canvas:describe(canvas),scroll:canvas?[canvas.scrollTop,canvas.scrollHeight,canvas.clientHeight]:null,hit:r?describe(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)):null,dialogs:[...document.querySelectorAll('dialog[open],[role=dialog]')].filter(e=>e.getClientRects().length).map(e=>e.getAttribute('aria-label')||e.tagName)};})()`);
+ console.log('Reaction geometry before touch:',JSON.stringify(await reactionGeometry()));
  await b.send('Emulation.setTouchEmulationEnabled',{enabled:true});
- let point=await measure();
+ // Keep the same explicit phone-sized viewport after enabling touch input.
+ await b.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+ console.log('Reaction geometry after touch:',JSON.stringify(await reactionGeometry()));
+ let point;try{point=await measure();}catch(error){console.log('Reaction geometry at failure:',JSON.stringify(await reactionGeometry()));throw error;}
  const touch=async(type,delta=0)=>b.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:point.x,y:point.y+delta}]});
  await touch('touchStart');await touch('touchMove',-38);await sleep(520);await touch('touchEnd');
  check(await b.eval('!document.querySelector(".ps-reaction-strip")'),'Scrolling cancels press');
