@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 const read=(p:string)=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 
-test('Android offers only browser-managed installation with explicit user confirmation',()=>{
+test('Android exposes only verified native releases and an explicit web installation',()=>{
   const page=read('public/downloads.html');
   const script=read('public/install-app.js');
   const manifest=read('android/app/src/main/AndroidManifest.xml');
-  assert.doesNotMatch(page,/apk|download-android/i);
+  assert.match(page,/id="download-android" data-native hidden/);
+  assert.doesNotMatch(page,/href="[^"]*\.apk/i);
   assert.doesNotMatch(page,/github\.com/i);
   assert.match(page,/id="install-web-app" type="button"/);
   assert.match(script,/document\.addEventListener\('click'/);
@@ -25,11 +26,12 @@ test('production release is gated on the verified persistent signing certificate
   const ci=read('.github/workflows/ci.yml');
   assert.match(ci,/ANDROID_PUBLIC_READY: \x24\{\{ needs\.verify\.outputs\.android_release_ready \}\}/);
   assert.match(ci,/if \[\[ "\$ANDROID_PUBLIC_READY" == true \]\]; then\s+cp android-download\/paksap-android\.apk release-files\//);
-  assert.match(ci,/else[\s\S]*?PREVIEW="paksap-android-preview-/);
+  assert.doesNotMatch(ci,/PREVIEW="paksap-android-preview-/);
+  assert.match(ci,/mv release-files\/paksap-\{android,mobile\}\.apk/);
   assert.match(ci,/needs\.windows-desktop\.result == 'success'/);
   assert.match(ci,/\[\[ "\$CERT" == "\$PAKSAP_ANDROID_EXPECTED_CERT" \]\]/);
-  assert.match(ci,/github\.ref == 'refs\/heads\/free' && secrets\.PAKSAP_ANDROID_KEYSTORE_BASE64/);
-  assert.match(ci,/git\/ref\/heads\/free/);
+  assert.match(ci,/github\.ref == 'refs\/heads\/main' && secrets\.PAKSAP_ANDROID_KEYSTORE_BASE64/);
+  assert.match(ci,/git\/ref\/heads\/main/);
   assert.match(ci,/assembleRelease bundleRelease/);
   assert.match(ci,/public_ready=false/);
 });
@@ -79,7 +81,7 @@ test('owner signing setup requires recoverable backup, rejects pin mismatch and 
   assert.doesNotMatch(script,/-genkeypair/);
   assert.match(script,/base64 < "\$keyfile" \| tr -d .* \| gh secret set PAKSAP_ANDROID_KEYSTORE_BASE64/);
   assert.match(script,/printf '%s' "\$STORE_PASSWORD" \| gh secret set PAKSAP_ANDROID_KEYSTORE_PASSWORD/);
-  assert.match(script,/gh workflow run ci\.yml --repo "\$repo" --ref free/);
+  assert.match(script,/gh workflow run ci\.yml --repo "\$repo" --ref main/);
 });
 
 test('native permission handling is explicit, scoped to the trusted app and least privilege',()=>{
@@ -219,9 +221,9 @@ test('download center presents platform-specific update, repair and backup contr
   assert.match(page,/Install PAKSAP/);
   assert.match(page,/Never uninstall, clear app data/);
   assert.match(panel,/downloads\.html#repair/);
-  assert.doesNotMatch(script,/download-android|\.apk/);
-  assert.match(script,/api\/downloads\/windows-release/);
-  assert.match(script,/api\/downloads\/availability/);
+  assert.doesNotMatch(script,/paksap-android-preview|paksap-android\.apk/);
+  assert.match(script,/api\/downloads\/catalog/);
+  assert.match(script,/release\.packageName===format\.id/);
   assert.match(script,/credentials:'omit'/);
   assert.doesNotMatch(script,/registration\.update\(\)/);
   assert.match(read('src/services/appUpdates.ts'),/registration\.update\(\)/);
@@ -264,6 +266,9 @@ test('the same Install action works on phones and desktops and never prompts aut
     assert.equal(prompts,0);
     tile.platform=ua==='iPhone'?'ios':ua.toLowerCase()==='cros'?'chromeos':ua.toLowerCase();
     await handlers.click({target:tile,preventDefault(){}});
+    assert.equal(prompts,0);
+    await click();
+    if(ua==='iPhone'){assert.equal(prompts,0);assert.match(guide.textContent,/Share/);return;}
     assert.equal(prompts,1);assert.match(element('install-web-status').textContent,/cancelled/);
     await click();assert.equal(prompts,1);
     handlers.appinstalled();assert.equal(element('install-web-app').disabled,true);
