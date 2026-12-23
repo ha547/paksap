@@ -22,7 +22,7 @@ import {
   Minimize2,
   LayoutGrid,
   Signal,
-  MessageSquare, SwitchCamera,
+  MessageSquare, SwitchCamera, Plus,
 } from './PaksapIcons';
 import { ActiveCallSession } from '../types/paksap';
 import { formatCallRate, deviceMediaPolicy, type CallStats } from '../services/callQuality';
@@ -51,6 +51,7 @@ interface CallOverlayProps {
   screenShareFeedback?:string;
   onUpgradeToVideo: () => void;
   onOpenChat?: () => void;
+  onAddParticipants?:()=>void;
   reconnectNotice?:string;
   onRejoin?:()=>void;
 
@@ -69,7 +70,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   onToggleSpeaker,
   onToggleScreenShare,screenSharePending=false,screenShareFeedback='',
   onUpgradeToVideo,
-  onOpenChat,reconnectNotice='',onRejoin,
+  onOpenChat,onAddParticipants,reconnectNotice='',onRejoin,
 }) => {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -426,6 +427,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {callWindow.floatButton}
+          {onAddParticipants&&call.status==='connected'&&<button type="button" aria-label="Add participants" title="Add participants" onClick={onAddParticipants} className="inline-flex items-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><Plus size={18}/><span className="hidden sm:inline text-xs">Add</span></button>}
           {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Chat during call" title="Chat during call" onClick={()=>{setShowSelf(false);setMinimized(true);onOpenChat();}} className="inline-flex items-center justify-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><MessageSquare size={17}/><span className="hidden sm:inline text-xs">Chat</span></button>}
           <button
             aria-label="Verify call security" aria-expanded={showSasInfo}
