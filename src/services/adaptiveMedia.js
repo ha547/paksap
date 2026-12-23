@@ -24,21 +24,33 @@ function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
  const cap=dataSaver?Math.min(2,maxTier):maxTier;
  return {maxTier:cap,startTier:Math.min(startTier,cap),receiveTier:cap,constrained,dataSaver};
 }
-/** @param {string|null} [facing] */
-function tierConstraints(tier,facing='user',portrait=false,bounded=true){
- const p=MEDIA_TIERS[clampTier(tier)],w=portrait?p.height:p.width,h=portrait?p.width:p.height;
- return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:p.fps,max:p.fps},...(facing?{facingMode:{ideal:facing}}:{})};
+/** Detect the actual handheld platform, independent of window width or installation. */
+function cameraCaptureProfile(nav=typeof navigator==='undefined'?{}:navigator,display=typeof window==='undefined'?{}:window){
+ const ua=nav.userAgent||'',data=nav.userAgentData;
+ const handheld=Boolean(data?.mobile||/Android|iPhone|iPad|iPod|PAKSAPAndroid\//i.test(ua)||/^(Android|iOS)$/i.test(data?.platform||'')||(nav.platform==='MacIntel'&&(nav.maxTouchPoints||0)>1));
+ const orientation=display.screen?.orientation?.type||'';
+ const width=display.innerWidth||display.screen?.width,height=display.innerHeight||display.screen?.height;
+ const portrait=handheld&&(orientation.startsWith('portrait')||(!orientation.startsWith('landscape')&&(!width||!height||height>=width)));
+ // Prefer the camera's uncropped sensor output when the browser supports it.
+ const uncropped=nav.mediaDevices?.getSupportedConstraints?.()?.resizeMode===true;
+ return {handheld,portrait,uncropped};
+}
+/** @param {string|null} [facing] @param {boolean} [portrait] */
+function tierConstraints(tier,facing=undefined,portrait=undefined,bounded=true,profile=cameraCaptureProfile()){
+ const p=MEDIA_TIERS[clampTier(tier)],usePortrait=portrait??profile.portrait,w=usePortrait?p.height:p.width,h=usePortrait?p.width:p.height;
+ const preferredFacing=facing===undefined?(profile.handheld?'user':null):facing;
+ return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:p.fps,max:p.fps},...(preferredFacing?{facingMode:{ideal:preferredFacing}}:{}),...(profile.uncropped?{resizeMode:{ideal:'none'}}:{})};
 }
 const AUDIO_CAPTURE={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:{ideal:1}};
 const unsupportedCapture=error=>['OverconstrainedError','ConstraintNotSatisfiedError','TypeError'].includes(error?.name);
-async function captureAdaptiveMedia(devices,video,policy=deviceMediaPolicy()){
+async function captureAdaptiveMedia(devices,video,policy=deviceMediaPolicy(),profile=cameraCaptureProfile()){
  const audioOnly=async()=>{try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:false});}catch(error){if(!unsupportedCapture(error))throw error;return devices.getUserMedia({audio:true,video:false});}};
  if(!video)return audioOnly();
- try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:tierConstraints(policy.startTier)});}catch(error){
+ try{return await devices.getUserMedia({audio:AUDIO_CAPTURE,video:tierConstraints(policy.startTier,undefined,undefined,true,profile)});}catch(error){
   // Older browsers sometimes reject optional microphone constraints or video
   // bounds, even though both devices work. Preserve video where supported.
   if(unsupportedCapture(error)){
-   const soft=tierConstraints(policy.startTier,'user',false,false);
+   const soft=tierConstraints(policy.startTier,undefined,undefined,false,profile);
    for(const constraints of [{audio:AUDIO_CAPTURE,video:soft},{audio:true,video:soft},{audio:true,video:true}]){
     try{
      const stream=await devices.getUserMedia(constraints);
@@ -297,4 +309,4 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
 function groupMediaTier(policy,peerCount){
  return Math.min(policy.startTier,peerCount>=5?1:peerCount>=2?2:3);
 }
-export {MEDIA_TIERS,clampTier,deviceMediaPolicy,tierConstraints,AUDIO_CAPTURE,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaBudgetTier,mediaObservation,applyMediaTier,needsMediaUpdate,groupMediaTier,adaptCapture,shouldRetuneCapture,inspectMediaInterval};
+export {MEDIA_TIERS,clampTier,deviceMediaPolicy,cameraCaptureProfile,tierConstraints,AUDIO_CAPTURE,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaBudgetTier,mediaObservation,applyMediaTier,needsMediaUpdate,groupMediaTier,adaptCapture,shouldRetuneCapture,inspectMediaInterval};

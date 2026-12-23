@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MEDIA_TIERS,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture,inspectMediaInterval} from '../src/services/adaptiveMedia.js';
+import {MEDIA_TIERS,deviceMediaPolicy,cameraCaptureProfile,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,groupMediaTier,shouldRetuneCapture,inspectMediaInterval} from '../src/services/adaptiveMedia.js';
 const strong=deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:12});
 const weak=deviceMediaPolicy({deviceMemory:1,hardwareConcurrency:2});
 test('device hints choose bounded capture; unknown devices start conservatively',()=>{
@@ -233,4 +233,34 @@ test('temporary speech budget leaves camera and mic controls alone and restores 
  assert.equal(video.getParameters().encodings[0].maxBitrate,2200000);
  assert.equal(video.getParameters().encodings[0].scaleResolutionDownBy,1);
  assert.equal(audio.track.enabled,false);assert.equal(video.track.enabled,false);
+});
+test('handheld browser camera follows orientation while desktops keep their webcam profile',()=>{
+ const phone={innerWidth:390,innerHeight:844},landscape={innerWidth:844,innerHeight:390,screen:{orientation:{type:'landscape-secondary'}}};
+ const android={userAgent:'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Mobile',mediaDevices:{getSupportedConstraints:()=>({resizeMode:true})}};
+ const ios={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'};
+ const ipad={userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',platform:'MacIntel',maxTouchPoints:5};
+ const windows={userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',platform:'Win32',maxTouchPoints:10};
+ const mac={userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',platform:'MacIntel',maxTouchPoints:0};
+ for(const nav of [android,ios,ipad,{userAgentData:{mobile:false,platform:'Android'}}]){
+  const vertical=cameraCaptureProfile(nav,phone),horizontal=cameraCaptureProfile(nav,landscape);
+  assert.equal(vertical.handheld,true);assert.equal(vertical.portrait,true);assert.equal(horizontal.portrait,false);
+  const front=tierConstraints(2,undefined,undefined,true,vertical),back=tierConstraints(2,'environment',undefined,true,horizontal);
+  assert.deepEqual(front.width,{ideal:360,max:360});assert.deepEqual(front.height,{ideal:640,max:640});assert.deepEqual(front.facingMode,{ideal:'user'});
+  assert.deepEqual(back.width,{ideal:640,max:640});assert.deepEqual(back.height,{ideal:360,max:360});assert.deepEqual(back.facingMode,{ideal:'environment'});
+ }
+ for(const nav of [windows,mac,{}]){
+  const desktop=cameraCaptureProfile(nav,phone),webcam=tierConstraints(2,undefined,undefined,true,desktop);
+  assert.equal(desktop.handheld,false);assert.equal(desktop.portrait,false);assert.deepEqual(webcam.width,{ideal:640,max:640});assert.deepEqual(webcam.height,{ideal:360,max:360});assert.equal('facingMode' in webcam,false);
+ }
+ assert.deepEqual(tierConstraints(2,undefined,undefined,true,cameraCaptureProfile(android,phone)).resizeMode,{ideal:'none'});
+ assert.equal('resizeMode' in tierConstraints(2,undefined,undefined,true,cameraCaptureProfile(ios,phone)),false);
+ assert.equal(cameraCaptureProfile(ios,{...phone,screen:{orientation:{type:'landscape-primary'}}}).portrait,false);
+});
+test('handheld capture keeps portrait and front-camera preferences on a bounded-capture retry',async()=>{
+ const profile=cameraCaptureProfile({userAgent:'Android'},{innerWidth:390,innerHeight:844});
+ const attempts:any[]=[];const stream={getVideoTracks:()=>[]};
+ const devices={getUserMedia:async(c:any)=>{attempts.push(c);if(attempts.length===1)throw Object.assign(Error('bounded camera'),{name:'OverconstrainedError'});return stream;}};
+ assert.equal(await captureAdaptiveMedia(devices,true,weak,profile),stream);
+ assert.equal(attempts.length,2);assert.deepEqual(attempts[0].video.width,{ideal:180,max:180});assert.deepEqual(attempts[0].video.height,{ideal:320,max:320});
+ assert.deepEqual(attempts[1].video.width,{ideal:180});assert.deepEqual(attempts[1].video.height,{ideal:320});assert.deepEqual(attempts[1].video.facingMode,{ideal:'user'});
 });
