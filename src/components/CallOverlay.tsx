@@ -110,13 +110,13 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [audioLevels, setAudioLevels] = useState<number[]>([12, 16, 22, 14, 24, 18, 12]);
   const [showSasInfo, setShowSasInfo] = useState(false);
   const [showSelf,setShowSelf]=useState(false);
-  const [fitFrame,setFitFrame]=useState(false);
+  const [fitFrame,setFitFrame]=useState(true);
   const preview=useCameraPreview(localStream,cameraFacing,dualCamera||!!call?.isScreenSharing);
   // Echo returns our own camera. Real participants and presentations always
   // keep their transmitted orientation, including in the floating window.
   const echoPreview=call?.isLoopbackEcho?preview.className:'';
   const sharedContent=call?.isLoopbackEcho?call.isScreenSharing||dualCamera:!!call?.remoteFullFrame;
-  useEffect(()=>{setFitFrame(false);},[call?.callId]);
+  useEffect(()=>{setFitFrame(true);},[call?.callId]);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const [showNetworkDetails, setShowNetworkDetails] = useState(false);
   const [screenShareNotice,setScreenShareNotice]=useState('');
@@ -511,7 +511,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
             </button>
             <div ref={selfPreview.ref} data-video-tile="local" className="paksap-video-tile paksap-self-preview"
-              data-fit={dualCamera||call.isScreenSharing?"contain":"cover"} hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
+              data-fit="contain" hidden={!showSelf} tabIndex={showSelf?0:-1} role="group" aria-label="Your camera preview; drag or use arrow keys to move"
               style={selfPreview.position?{left:selfPreview.position.left,top:selfPreview.position.top,right:'auto',bottom:'auto'}:undefined}
               {...selfPreview.handlers}>
               {hasLocalVideoTrack?<video ref={localVideoRef} autoPlay playsInline muted
