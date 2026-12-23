@@ -2,7 +2,7 @@
 # Run once from the owner's trusted computer, not CI. No key is committed.
 set -euo pipefail
 umask 077
-repo=hamidalieducator/p
+repo=ha547/paksap
 alias_name="${PAKSAP_EXISTING_KEY_ALIAS:-paksap-release}"
 keydir="${HOME}/.paksap-signing"
 keyfile="${PAKSAP_EXISTING_KEYSTORE:-$keydir/production.p12}"
@@ -60,6 +60,6 @@ base64 < "$keyfile" | tr -d '\r\n' | gh secret set PAKSAP_ANDROID_KEYSTORE_BASE6
 printf '%s' "$STORE_PASSWORD" | gh secret set PAKSAP_ANDROID_KEYSTORE_PASSWORD --repo "$repo"
 printf '%s' "$alias_name" | gh secret set PAKSAP_ANDROID_KEY_ALIAS --repo "$repo"
 unset STORE_PASSWORD
-gh workflow run ci.yml --repo "$repo" --ref free
+gh workflow run ci.yml --repo "$repo" --ref main
 echo 'Release workflow requested. Check Actions before distributing the APK.'
 echo 'APK will be replaced only if all required checks and the exact pinned signer pass.'

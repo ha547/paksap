@@ -47,6 +47,9 @@ try {
  const nextHash=createHash('sha256').update(nextHtml).digest('hex');
  const nextWorker=originalWorker.replace(versionMatch[0],'"version":"'+nextVersion+'"')
    .replace(/\["\/index\.html","[a-f0-9]{64}"\]/,'["/index.html","'+nextHash+'"]');
+ let refetched=0;
+ app.app.get('/shell-version.txt',(_req,res)=>res.type('text/plain').send(changedRelease?nextVersion:versionMatch[1]));
+ app.app.use('/assets',(_req,_res,next)=>{if(changedRelease)refetched++;next();});
  app.app.get('/sw.js',(_req,res)=>res.set('Cache-Control','no-store').type('application/javascript').send(changedRelease?nextWorker:originalWorker));
  app.app.get(['/','/index.html'],(_req,res)=>res.set('Cache-Control','no-store').type('html').send(changedRelease?nextHtml:firstHtml));
  app.app.use(express.static(resolve('dist'),{index:false}));
@@ -86,8 +89,9 @@ try {
  await b.eval('localStorage.setItem("paksap-pending-web-update-v1","1")');
  const beforeUpdate=await b.eval('performance.timeOrigin');
  changedRelease=true;
- await b.eval('(async()=>{await (await navigator.serviceWorker.getRegistration()).update();return true;})()');
+ await b.eval("window.dispatchEvent(new Event('online'))");
  await until(()=>b.eval(`(async()=>{const message=new MessageChannel();const version=await new Promise(r=>{message.port1.onmessage=e=>r(e.data);navigator.serviceWorker.controller.postMessage({type:'paksap:shell-release'},[message.port2]);});return version===${JSON.stringify(nextVersion)};})()`),'verified update staged on device',90000);
+ check(refetched===0,'Unchanged assets reused on reconnect');
  check(await b.eval('!document.querySelector("[data-paksap-required-update]")'),'No update pop-up');
  check(await b.eval(`performance.timeOrigin===${beforeUpdate}`),'Settings not interrupted');
  await click(b,'[data-nav=chats]');
