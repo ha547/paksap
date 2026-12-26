@@ -76,6 +76,7 @@ test('download center matches the device and rejects untrusted catalog entries',
     const fetch=async()=>({ok:true,json:async()=>valid?{android:mobile,windows:desktop}:{android:{...mobile,file:'https://other.invalid/a.apk'},windows:{...desktop,sha256:'x'}}});
     runInNewContext(script,{window,document,fetch,AbortSignal,navigator:{userAgent,maxTouchPoints},localStorage:{getItem:()=>null},location:{protocol:'https:'}});
     await online();
+    assert.equal(get('install-web-app').hidden,false,'Browser install must remain available on every platform');
     const primary=get('native-install');
     if(expected.includes('.')){assert.equal(primary.href,'/downloads/files/'+expected+'?build=100125');assert.equal(primary.hidden,false);}
     else{assert.equal(primary.hidden,true);assert.ok(get('install-web-app').textContent.includes(expected));}
@@ -84,4 +85,13 @@ test('download center matches the device and rejects untrusted catalog entries',
       assert.equal(get(id).hidden,true);assert.equal(get(id).href,'');
     }
   }
+});
+
+test('download center provides mobile home-screen installation and accurately describes future stores',()=>{
+  const page=readFileSync(new URL('../public/downloads.html',import.meta.url),'utf8');
+  assert.match(page,/Install web app on Android/);
+  assert.match(page,/Install web app on iPhone or iPad/);
+  assert.match(page,/Google Play Store version — coming later/);
+  assert.match(page,/App Store version — coming later/);
+  assert.match(page,/href="\/downloads\/android-independent-preview"/);
 });

@@ -9,9 +9,9 @@
   const platform = apple ? 'ios' : android ? 'android' : /Windows/i.test(ua) ? 'windows'
     : /Macintosh/i.test(ua) ? 'macos' : /CrOS/.test(ua) ? 'chromeos' : /Linux/.test(ua) ? 'linux' : 'web';
   const guidance = {
-    ios: 'Find the signed PAKSAP application for iPhone or iPad when it is released.',
+    ios: 'Install PAKSAP on your iPhone or iPad from Safari today. The App Store version is planned for later.',
     macos: 'Use Add to Dock in Safari or install the web app from Chrome.',
-    android: 'Choose how to install PAKSAP on your Android device.',
+    android: 'Install PAKSAP from Chrome today, or try the independent Android APK preview. The Play Store version is planned for later.',
     windows: 'Choose how to install PAKSAP on your Windows PC.',
     chromeos: 'Install PAKSAP from Chrome and open it from the launcher.',
     linux: 'Install the web app from Chrome or a compatible browser.',
@@ -30,7 +30,7 @@
     const button = $('install-web-app');
     if(button){
       button.disabled = installed || installing;
-      button.hidden = platform==='android'||platform==='ios';
+      button.hidden = false;
       button.textContent = installed ? 'PAKSAP is installed' : installing ? 'Waiting for confirmation…' : apple ? 'How to add to Home Screen' : safariMac ? 'How to add to Dock' : 'Install web app';
     }
     const summary = $('device-summary');
@@ -182,7 +182,7 @@
       if(url){link.href=url;link.textContent='Install from App Store';link.target='_blank';link.rel='noopener';}
       else link.removeAttribute('href');
     }
-    info.textContent=url?'Available through the App Store.':'The signed iOS release is not yet available. Apple distribution signing is required.';
+    info.textContent=url?'Available through the App Store.':'App Store version is not yet available. Install the web app today.';
     if(platform==='ios')$('native-info').textContent=info.textContent;
   }
   async function nativeReleases(){
@@ -196,7 +196,7 @@
     if(serial!==request)return;
     for(const os of ['android','windows'])renderRelease(os,catalog?.[os]);
     renderIosRelease(catalog?.ios);
-    if(catalog&&!catalog.android){$('android-release-status').textContent='The production-signed Android release is not yet available. An independent Android preview is available below.';if(platform==='android')$('native-info').textContent=$('android-release-status').textContent;}
+    if(catalog&&!catalog.android){$('android-release-status').textContent='Google Play Store version is planned for later. Install the web app now or try the separate APK preview below.';if(platform==='android')$('native-info').textContent=$('android-release-status').textContent;}
     if(!catalog&&['android','windows'].includes(platform))$('native-info').textContent='Could not check app downloads. Reconnect to try again.';
   }
   function initialize(){

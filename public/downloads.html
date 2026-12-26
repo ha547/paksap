@@ -22,7 +22,7 @@ header{margin-bottom:28px}.grid{grid-template-columns:repeat(auto-fit,minmax(min
 </style></head><body><main><header><strong><img src="/paksap-icon-192.png" alt=""> PAKSAP</strong><a href="/">Open PAKSAP</a></header>
 <section class="release-hub" aria-labelledby="release-heading">
   <img class="app-icon" src="/paksap-icon-192.png" alt="">
-  <div class="release-copy"><h1 id="release-heading">Install PAKSAP</h1><p id="device-summary">Choose the application for your device. Verified releases appear here when available.</p></div>
+  <div class="release-copy"><h1 id="release-heading">Install PAKSAP</h1><p id="device-summary">Install PAKSAP today from your browser, directly on your home screen.</p></div>
   <div class="release-actions">
     <a class="btn" id="native-install" data-native hidden></a>
     <button class="btn" id="install-web-app" type="button" aria-describedby="install-web-status">Install web app</button>
@@ -32,14 +32,17 @@ header{margin-bottom:28px}.grid{grid-template-columns:repeat(auto-fit,minmax(min
     <a class="note" href="#repair">Already installed? Get update and recovery help</a>
   </div>
 </section>
-<p class="note">Android applications use signed APK updates. iPhone and iPad applications use the App Store. Updates never require deleting your existing app data.</p>
+<p class="note">Install the web app today. Google Play and App Store editions are planned for a later release. Web app updates are delivered automatically when it is safe.</p>
 <h2>Choose your device</h2>
 <nav class="platform-nav" aria-label="Choose a device"><a href="#android">Android</a><a href="#ios">iPhone / iPad</a><a href="#windows">Windows</a><a href="#macos">macOS</a><a href="#linux">Linux</a><a href="#chromeos">Chromebook</a><a href="#web">Web browser</a></nav><div class="grid">
 <section class="card" id="android">
   <span class="platform">Android</span><h2>Install on Android</h2>
   <a class="btn" id="download-android" data-native hidden></a>
   <p class="build-info" id="android-release-status" role="status"></p>
-  <p>Android 8 or newer. The installed application includes its own interface and local data storage.</p>
+  <p>Open PAKSAP in Chrome and tap Install, or choose Add to Home screen in the browser menu.</p>
+  <a href="#install-web-app" class="btn" data-paksap-install>Install web app on Android</a>
+  <p class="note">Google Play Store version — coming later.</p>
+  <p>Prefer a separate Android installer? Try the independent preview on Android 8 or newer.</p>
   <a class="btn secondary" href="/downloads/android-independent-preview" data-native>Download independent Android preview · 4.8 MB</a>
   <span class="note">Signed test edition, separate from the older PAKSAP app. Some integration tests are still pending. This preview cannot be guaranteed to update in place; do not remove an existing installation or use it as your only chat backup.</span>
   <details><summary>Verify preview download</summary><p style="overflow-wrap:anywhere">SHA-256 6dce82e6308e0e81c9f2aa19b1a4888755cdb0c9824f6990950824f2b174319e</p></details>
@@ -54,8 +57,9 @@ header{margin-bottom:28px}.grid{grid-template-columns:repeat(auto-fit,minmax(min
 <section class="card" id="ios">
   <span class="platform">iPhone · iPad</span><h2>Install on iPhone or iPad</h2>
   <a class="btn" id="download-ios" data-native hidden></a>
-  <p class="build-info" id="ios-release-status" role="status">The iOS device build is complete; Apple distribution signing is required before installation.</p>
-  <p>iOS 16 or newer. Install and update the separate PAKSAP application through Apple's App Store when it becomes available.</p>
+  <p class="build-info" id="ios-release-status" role="status">App Store version — coming later.</p>
+  <p>Open PAKSAP in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App if shown, then tap Add.</p>
+  <a href="#install-web-app" class="btn" data-paksap-install>Install web app on iPhone or iPad</a>
 </section>
 <section class="card" id="desktop">
   <span class="platform">Mac · macOS</span><h2 id="macos">Add to Dock</h2>
