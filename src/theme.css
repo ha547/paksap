@@ -600,3 +600,332 @@ body::selection,body *::selection { background:var(--ps-selection);color:var(--p
 .ps-attachment-option{display:flex;align-items:center;gap:12px;width:100%;min-height:46px;text-align:left;padding:9px;border-radius:10px;color:var(--ps-text);background:var(--ps-glass);border:1px solid var(--ps-line);font-size:14px;font-weight:600;}
 .ps-attachment-option span{min-width:0;overflow-wrap:anywhere}.ps-attachment-option svg{flex-shrink:0;color:var(--ps-accent)}.ps-attachment-option small{display:block;font-size:11px;font-weight:400;color:var(--ps-muted)}.ps-attachment-option:disabled{opacity:.55}
 .ps-chat-location-bubble{width:min(92%,338px);min-width:0;display:grid;gap:8px;padding:10px;border:1px solid var(--ps-line);border-radius:14px;background:var(--ps-surface);color:var(--ps-text);overflow-wrap:anywhere;font-size:13px}.ps-chat-location-bubble[data-direction=outgoing]{border-color:var(--ps-accent)}.ps-chat-location-bubble>p{font-size:12px;color:var(--ps-muted)}.ps-chat-location-bubble .ps-location-card{border:0;background:transparent;padding:0}.ps-chat-location-bubble .ps-relative-map{margin:0}
+
+
+/* Paksap workspace refinement — calm sapphire, clear visual hierarchy, and
+   accessible controls. Scoped exclusively to the signed-in workspace; keep
+   the established responsive geometry, safe areas, media and call stages. */
+.paksap-workspace {
+  --elite-header: linear-gradient(150deg,#172a44 0%,#101d30 72%);
+  --elite-rail: #0e192b;
+  --elite-quiet: #132238;
+  --elite-row: #14243a;
+  --elite-row-hover: #1c304a;
+  --elite-active: #203e67;
+  --elite-hairline: #304762;
+  --elite-ink: #f4f8ff;
+  --elite-muted: #b9cbe1;
+  --elite-action: #91c4ff;
+  --elite-action-ink: #071a34;
+  --elite-lift: 0 4px 18px #030b1729;
+  --elite-ring: 0 0 0 2px #89bfff38;
+}
+:root[data-paksap-theme="light"] .paksap-workspace {
+  --elite-header: linear-gradient(150deg,#ffffff 0%,#f4f8ff 100%);
+  --elite-rail: #ffffff;
+  --elite-quiet: #f5f8fd;
+  --elite-row: #ffffff;
+  --elite-row-hover: #f0f5ff;
+  --elite-active: #e2eeff;
+  --elite-hairline: #d6e1f0;
+  --elite-ink: #142a43;
+  --elite-muted: #4a617c;
+  --elite-action: #155ab1;
+  --elite-action-ink: #ffffff;
+  --elite-lift: 0 4px 18px #143c7311;
+  --elite-ring: 0 0 0 2px #286ec52b;
+}
+
+/* Navigation: the active destination is identifiable by fill, outline,
+   icon weight and label; the six-item dock retains its original hit areas. */
+.paksap-workspace .paksap-desktop-rail {
+  background:var(--elite-rail);
+  border-right-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-desktop-nav .paksap-desktop-nav-button {
+  color:var(--elite-muted);
+  border:1px solid transparent;
+  border-radius:15px;
+}
+.paksap-workspace .paksap-desktop-nav [aria-current=page] {
+  background:var(--elite-active)!important;
+  border-color:var(--ps-accent-line);
+  color:var(--ps-accent);
+  box-shadow:var(--elite-lift);
+}
+.paksap-workspace .paksap-desktop-nav [aria-current=page]::before {
+  background:var(--elite-action);
+}
+.paksap-workspace .paksap-desktop-nav-label {
+  font-weight:700;
+  letter-spacing:.005em;
+}
+.paksap-workspace .paksap-mobile-nav {
+  background:var(--elite-header);
+  border-top:1px solid var(--elite-hairline);
+  box-shadow:0 -4px 20px #112b4d15;
+}
+.paksap-workspace .paksap-mobile-nav [data-nav] {color:var(--elite-muted);}
+.paksap-workspace .paksap-mobile-nav [data-nav][aria-current=page] {
+  color:var(--ps-accent);
+}
+.paksap-workspace .paksap-mobile-nav [data-nav][aria-current=page] .paksap-nav-glyph {
+  background:var(--elite-active);
+  box-shadow:inset 0 0 0 1px var(--ps-accent-line);
+}
+.paksap-workspace .paksap-mobile-nav [data-nav][aria-current=page] .paksap-nav-glyph::before {
+  background:none;
+}
+.paksap-workspace .paksap-mobile-nav button>span:last-child {font-weight:650;}
+@media(min-width:390px) and (max-width:959px) {
+  .paksap-workspace .paksap-mobile-nav button>span:last-child {
+    font-size:11px;
+  }
+}
+
+/* Branded header, quiet action buttons, a real search field, and a
+   single coherent selection treatment. Logo shortcut stays unmarked. */
+.paksap-workspace .paksap-workspace-header,
+.paksap-workspace .paksap-chat-header {
+  background:var(--elite-header);
+  border-bottom-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-workspace-title,
+.paksap-workspace .paksap-chat-header h2 {
+  color:var(--elite-ink);
+  font-weight:800;
+}
+.paksap-workspace .paksap-header-menu,
+.paksap-workspace .paksap-header-profile {
+  background:var(--elite-quiet);
+  border:1px solid var(--elite-hairline);
+  color:var(--elite-ink);
+}
+.paksap-workspace .paksap-header-connect,
+.paksap-workspace .paksap-header-download {
+  background:linear-gradient(150deg,#196cd0,#0a4b9f);
+  color:#fff;
+  box-shadow:0 2px 7px #0b4da52e;
+}
+.paksap-workspace .paksap-sidebar {
+  border-right-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-inbox-search {
+  background:var(--elite-quiet);
+  border-color:var(--elite-hairline);
+  border-radius:13px;
+  box-shadow:inset 0 1px 2px #0c254511;
+}
+.paksap-workspace .paksap-inbox-search input {
+  color:var(--elite-ink);
+  font-size:16px;
+}
+.paksap-workspace .paksap-inbox-search input::placeholder {color:var(--elite-muted);}
+.paksap-workspace .paksap-inbox-search:focus-within {
+  border-color:var(--ps-accent-line);
+  box-shadow:var(--elite-ring);
+}
+.paksap-workspace .paksap-inbox-filters button {
+  color:var(--elite-muted);
+  border:1px solid var(--elite-hairline);
+  background:var(--elite-quiet);
+  border-radius:12px;
+  font-weight:700;
+}
+.paksap-workspace .paksap-inbox-filters button[aria-pressed=true],
+.paksap-workspace [aria-label="Filter call history"] button[aria-pressed=true] {
+  background:var(--elite-action);
+  color:var(--elite-action-ink);
+  border-color:transparent;
+  box-shadow:none;
+}
+
+/* Contacts and chat previews: differentiated selected state, readable
+   names and metadata, and the original real photographs and monograms. */
+.paksap-workspace .paksap-inbox-row {
+  background:var(--elite-row);
+  border-color:var(--elite-hairline);
+  border-radius:15px;
+  margin-bottom:5px;
+  box-shadow:0 1px 3px #071a3410;
+}
+.paksap-workspace .paksap-inbox-row[data-active-chat=true] {
+  background:var(--elite-active);
+  border-color:var(--ps-accent-line);
+  box-shadow:inset 3px 0 var(--elite-action),0 2px 10px #173b6516;
+}
+.paksap-workspace .paksap-inbox-name {
+  color:var(--elite-ink);
+  font-weight:750;
+  letter-spacing:-.012em;
+}
+.paksap-workspace .paksap-inbox-code {
+  color:var(--elite-muted);
+  font-weight:500;
+}
+.paksap-workspace .paksap-inbox-row .paksap-inbox-name+span {
+  font-variant-numeric:tabular-nums;
+}
+.paksap-workspace .paksap-inbox-row [class~="bg-[#00A884]"] {
+  background:var(--elite-action);
+  color:var(--elite-action-ink);
+}
+.paksap-workspace .paksap-inbox-empty {
+  color:var(--elite-muted);
+  background:var(--elite-quiet);
+  border:1px dashed var(--elite-hairline);
+  border-radius:17px;
+}
+
+/* Conversations: clearer typography and comfortable surfaces. No change to
+   media size, wallpaper, attachment layout, scrolling, or call geometry. */
+.paksap-workspace .paksap-chat-tools {
+  background:var(--elite-quiet);
+  border-bottom-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-chat-tools>div:first-child>button {
+  color:var(--elite-ink);
+  background:var(--ps-surface);
+  border:1px solid var(--elite-hairline);
+}
+.paksap-workspace .paksap-chat-header button[data-paksap-action] {
+  background:var(--elite-quiet);
+  border-color:var(--elite-hairline);
+  color:var(--ps-accent);
+}
+.paksap-workspace .paksap-chat-header button[data-paksap-action="call"] {
+  background:var(--elite-active);
+  border-color:var(--ps-accent-line);
+}
+.paksap-workspace .paksap-message-canvas .paksap-message-bubble {
+  color:var(--elite-ink);
+  border-color:var(--elite-hairline);
+  font-size:15px;
+  line-height:1.58;
+  box-shadow:0 2px 7px #071a3415;
+}
+.paksap-workspace .paksap-message-canvas .paksap-message-bubble[data-direction=outgoing] {
+  border-color:color-mix(in srgb,var(--ps-accent-line) 62%,var(--elite-hairline));
+}
+.paksap-workspace .paksap-composer {
+  background:var(--elite-header);
+  border-top-color:var(--elite-hairline);
+  box-shadow:0 -4px 18px #10294c10;
+}
+.paksap-workspace .paksap-composer .paksap-message-input {
+  background:var(--elite-quiet);
+  color:var(--elite-ink);
+  border-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-composer textarea {font-size:16px;line-height:1.5;}
+.paksap-workspace .paksap-composer .paksap-message-input:focus-within {
+  border-color:var(--ps-accent-line);
+  box-shadow:var(--elite-ring);
+}
+.paksap-workspace .paksap-composer .paksap-composer-tool:not([type=submit]) {
+  color:var(--ps-accent);
+  background:var(--elite-quiet);
+  border:1px solid var(--elite-hairline);
+}
+.paksap-workspace .paksap-composer .paksap-composer-tool[type=submit] {
+  color:var(--elite-action-ink);
+  background:var(--elite-action);
+  border:1px solid transparent;
+  box-shadow:0 3px 8px #155ab12b;
+}
+
+/* Account settings, updates, contact drawer, and private PIN sheet use the
+   same visual hierarchy; the underlying form controls and actions stay put. */
+.paksap-workspace .paksap-settings-heading {
+  border-bottom-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-settings-heading h1,
+.paksap-workspace .ps-updates-header h1 {
+  color:var(--elite-ink);
+}
+.paksap-workspace .paksap-settings-jump button {
+  color:var(--elite-ink);
+  background:var(--elite-quiet);
+  border-color:var(--elite-hairline);
+  border-radius:15px;
+  box-shadow:0 1px 4px #0d284810;
+}
+.paksap-workspace .paksap-settings-content>section,
+.paksap-workspace .paksap-settings-content .paksap-settings-subgroup>section,
+.paksap-workspace .ps-social-card,
+.paksap-workspace .ps-status-card {
+  background:var(--ps-surface);
+  border-color:var(--elite-hairline);
+  box-shadow:var(--elite-lift);
+}
+.paksap-workspace .paksap-settings-content :is(section,.ps-social-card)>h2 {
+  color:var(--elite-ink);
+  font-weight:800;
+  font-size:17px;
+  line-height:1.35;
+}
+.paksap-workspace .ps-social-secondary {
+  background:var(--elite-quiet);
+  color:var(--ps-accent);
+  border-color:var(--elite-hairline);
+  border-radius:12px;
+}
+.paksap-workspace .ps-social-primary {
+  background:linear-gradient(150deg,#196cd0,#0a4b9f);
+  color:#fff;
+}
+.paksap-workspace .paksap-contact-drawer {
+  background:var(--ps-surface);
+  border-color:var(--elite-hairline);
+}
+.paksap-workspace .paksap-contact-header {
+  background:var(--elite-header);
+  color:var(--elite-ink);
+}
+.paksap-workspace [aria-labelledby="hidden-contacts-title"] {
+  background:var(--ps-surface);
+  border-color:var(--ps-accent-line);
+  box-shadow:0 16px 48px #030b173d;
+}
+.paksap-workspace #hidden-contacts-title {
+  color:var(--elite-ink);
+  font-weight:800;
+  letter-spacing:-.02em;
+}
+.paksap-workspace [aria-labelledby="hidden-contacts-title"] header>svg {
+  color:var(--ps-accent);
+}
+.paksap-workspace [aria-labelledby="hidden-contacts-title"] input:not([type=checkbox]) {
+  background:var(--elite-quiet);
+  color:var(--elite-ink);
+  border-color:var(--elite-hairline);
+}
+.paksap-workspace [aria-labelledby="hidden-contacts-title"] input:focus-visible {
+  border-color:var(--ps-accent-line);
+  outline:2px solid var(--ps-accent-line);
+  outline-offset:1px;
+}
+.paksap-workspace [aria-labelledby="hidden-contacts-title"] button[aria-pressed=true] {
+  color:var(--ps-accent);
+  background:var(--elite-active);
+  border-color:var(--ps-accent-line);
+}
+.paksap-workspace [aria-labelledby="hidden-contacts-title"] button[type=submit] {
+  background:var(--elite-action);
+  color:var(--elite-action-ink);
+}
+
+/* Keep effects restrained, responsive and motion-safe. */
+@media(hover:hover) and (pointer:fine) {
+  .paksap-workspace .paksap-inbox-row:not([data-active-chat=true]):hover,
+  .paksap-workspace .paksap-settings-jump button:hover,
+  .paksap-workspace .paksap-header-menu:hover {
+    background:var(--elite-row-hover);
+    border-color:var(--ps-accent-line);
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  .paksap-workspace .paksap-inbox-row,
+  .paksap-workspace .paksap-header-actions button,
+  .paksap-workspace .paksap-settings-jump button {transition:none;}
+}
