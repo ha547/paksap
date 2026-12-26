@@ -213,7 +213,7 @@ export const VoiceComposer=forwardRef<VoiceHandle,Props>(function VoiceComposer(
         void start({id:e.pointerId,x:e.clientX,y:e.clientY,time:performance.now()});
       }}
       onPointerMove={e=>pointer(e)} onPointerUp={e=>pointer(e,true)} onPointerCancel={lost} onLostPointerCapture={lost}
-      onClick={e=>{if(!busy&&e.detail===0)void start();}}><Mic size={22}/></button>
+      onClick={e=>{if(!busy&&e.detail===0)void start();}}><Mic size={22}/><span className="ps-tool-label">Voice</span></button>
     {busy&&<div className="vn-panel" role="group" aria-label="Voice recorder">
       {mode==='review'&&draft?<div className="vn-review">
         <VoicePlayer draft={draft} clip={draft} disabled={props.interrupted}/>

@@ -15,6 +15,7 @@ import {useConnectivity} from './hooks/useConnectivity';
 import {usePromotions} from './hooks/usePromotions';
 import {BusinessProfileSettings,PromotionPrivacySettings,PromotionDirectory} from './components/PromotionPanels';
 import {useGroupCallInvitations} from './hooks/useGroupCallInvitations';
+import {ComfortControl,QuickCallDialog} from './components/ComfortControls';
 import {CallContactPicker} from './components/CallContactPicker';
 import type {SavedGroup} from './services/managedGroups';
 import {useSocialFeatures} from './hooks/useSocialFeatures';
@@ -168,6 +169,9 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
 
   const wallpaper=useChatWallpaper(engine.isAppLocked?'':engine.activeUid||'');
+  const [quickCallOpen,setQuickCallOpen]=useState(false);
+  useEffect(()=>{setQuickCallOpen(false);},[engine.activeUid,engine.isAppLocked,engine.activeCall?.callId]);
+  useAppBackLayer(quickCallOpen,125,()=>{setQuickCallOpen(false);return true;});
   const [appearance,setAppearance]=useState<ThemePreference>(readThemePreference);
   useEffect(()=>{
     const media=matchMedia('(prefers-color-scheme: dark)');
@@ -939,9 +943,9 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             } paksap-sidebar w-full min-[960px]:w-[min(32vw,340px)] shrink-0 bg-[#111B21] border-r border-[#2A3942] flex-col min-h-0`}
           >
             <header className="paksap-workspace-header">
-              <h1 className="paksap-workspace-title" title={navTab==='chats'?'Paksap':navTab==='calls'?'Encrypted Calls':navTab==='contacts'?'Contacts':'Blocked Contacts'}>
+              <h1 className="paksap-workspace-title" title={navTab==='chats'?'Paksap':navTab==='calls'?'Calls':navTab==='contacts'?'Contacts':'Blocked Contacts'}>
                 {navTab==='chats'?<>{logoShortcutAllowed?<button type="button" aria-label="Paksap" onClick={openLogoPrivate} className="inline-flex items-center justify-center shrink-0 p-0 bg-transparent border-0 rounded-md focus-visible:ring-2 focus-visible:ring-[#42dbc0]"><img src="/paksap-icon-192.png?v=3" alt="" className="paksap-workspace-logo"/></button>:<img src="/paksap-icon-192.png?v=3" alt="" className="paksap-workspace-logo"/>}<span>Paksap</span></>:
-                  <span>{navTab==='calls'?'Encrypted Calls':navTab==='contacts'?'Contacts':'Blocked Contacts'}</span>}
+                  <span>{navTab==='calls'?'Calls':navTab==='contacts'?'Contacts':'Blocked Contacts'}</span>}
               </h1>
 
               <div className="paksap-header-actions">
@@ -958,20 +962,20 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                 <button role="menuitem" type="button" aria-label="Exit PAKSAP" onClick={()=>{setShowWorkspaceMenu(false);openExit();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><LogOut size={17}/> Exit Paksap</button>
                 <button role="menuitem" type="button" onClick={()=>setShowWorkspaceMenu(false)} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><X size={17}/> Close</button>
               </div>}
-              <button
-                onClick={() => setShowAddModal(true)}
-                aria-label="Connect" title="Connect"
-                className="paksap-header-connect"
-              >
-                <UserPlus size={21}/>
-              </button>
               <button type="button" onClick={openMyProfile} aria-label="Open My Profile" title="My Profile" className="paksap-header-profile bg-[#183C37] text-[#9AF0CF] grid place-items-center overflow-hidden font-semibold focus-visible:ring-2 focus-visible:ring-[#42dbc0]">
                 {engine.profile.photoUrl?<img src={engine.profile.photoUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer"/>:<MonogramAvatar name={engine.profile.displayName}/>}
               </button></div>
             </header>
             {offlineNotice}
 
-            {navTab==='calls'&&<div className="px-3 pt-3"><button disabled={Boolean(engine.activeCall)} onClick={()=>setShowGroups(true)} className="w-full min-h-11 flex items-center justify-center gap-2 bg-[#183C37] border border-[#327B69] rounded-lg text-sm font-semibold text-[#9AF0CF] disabled:opacity-40"><Users size={18}/> Group calls</button></div>}
+            {navTab!=='blocked'&&<div className="ps-inbox-intro">
+              <div className="ps-inbox-intro-heading"><h2>{navTab==='chats'?'Your chats':navTab==='calls'?'Call someone':'Your contacts'}</h2><ComfortControl compact/></div>
+              <div className="ps-quick-actions">
+                {navTab!=='calls'&&<button type="button" aria-label="Connect" title="Add a contact by their PAKSAP ID" onClick={()=>setShowAddModal(true)} className="ps-quick-action ps-quick-action-main"><span className="ps-quick-action-icon"><UserPlus size={22}/></span><span><strong>Add contact</strong><small>Connect by ID</small></span></button>}
+                <button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setQuickCallOpen(true)} className={'ps-quick-action '+(navTab==='calls'?'ps-quick-action-main':'')}><span className="ps-quick-action-icon"><PhoneCall size={22}/></span><span><strong>Make a call</strong><small>Voice or video</small></span></button>
+                {navTab==='calls'&&<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setShowGroups(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>Group calls</strong><small>Call together</small></span></button>}
+              </div>
+            </div>}
             {/* Search Bar */}
             <div className="paksap-inbox-search-wrap p-3">
               <div className="paksap-inbox-search flex items-center gap-2.5 px-3 py-2 bg-[#202C33] rounded-lg">
@@ -981,7 +985,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   aria-label="Search chats and contacts"
-                  placeholder={navTab==='calls'?'Search calls':navTab==='blocked'?'Search blocked contacts':'Search name or Paksap code'}
+                  placeholder={navTab==='calls'?'Search calls':navTab==='blocked'?'Search blocked contacts':'Search people by name or ID'}
                   onKeyDown={e=>{if(e.key==='Escape')setSearchQuery('');}}
                   className="w-full min-w-0 bg-transparent text-base sm:text-sm text-[#E9EDEF] placeholder:text-[#8696A0] focus:outline-none"
                 />
@@ -1002,7 +1006,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             </div>}
             {/* List Body */}
             <div className="paksap-inbox-list flex-1 min-h-0 overflow-y-auto">
-              {navTab==='chats'&&!filteredContacts.length&&<div className="paksap-inbox-empty"><MessageSquare size={28}/><p>{searchQuery?'No matching contacts.':inboxFilter==='spam'?'No spam conversations.':inboxFilter==='request'?'No pending message requests.':archivedOnly?'No archived chats.':unreadOnly?'No unread chats.':'No conversations yet.'}</p>{searchQuery?<button type="button" onClick={()=>setSearchQuery('')}>Reset search</button>:inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?<button type="button" onClick={()=>setShowAddModal(true)}><UserPlus size={17}/> Connect</button>:<button type="button" onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}}>Show all chats</button>}</div>}
+              {navTab==='chats'&&!filteredContacts.length&&<div className="paksap-inbox-empty"><MessageSquare size={28}/><p>{searchQuery?'No matching contacts.':inboxFilter==='spam'?'No spam conversations.':inboxFilter==='request'?'No pending message requests.':archivedOnly?'No archived chats.':unreadOnly?'No unread chats.':'No conversations yet.'}</p>{searchQuery?<button type="button" onClick={()=>setSearchQuery('')}>Reset search</button>:inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?<button type="button" onClick={()=>setShowAddModal(true)}><UserPlus size={17}/> Add your first contact</button>:<button type="button" onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}}>Show all chats</button>}</div>}
               {navTab === 'chats' &&
                 filteredContacts.map((c) => {
                   const isSelected = activeContact?.contactUid === c.contactUid;
@@ -1074,7 +1078,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                               <Lock className="w-3 h-3 text-[#00A884] shrink-0" />
                               <span className="truncate">
                                 {c.isEchoBot
-                                  ? 'Real WebRTC & AES-256-GCM test line'
+                                  ? 'Practice messaging and calls'
                                   : engine.presenceMap[c.contactUid] && !engine.presenceMap[c.contactUid]?.hidden ? (engine.presenceMap[c.contactUid].online?'Online':'Offline') : masked.about || 'End-to-end encrypted'}
                               </span>
                             </>
@@ -1211,7 +1215,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                     className="w-full py-2.5 px-3 bg-[#202C33] border border-[#2A3942] rounded-lg text-xs font-semibold text-[#E9EDEF] hover:bg-[#2A3942] flex items-center justify-center gap-2"
                   >
                     <Link2 className="w-4 h-4 text-[#00A884]" />
-                    Create Encrypted Call Room Link
+                    Create a call link
                   </button>
 
                   <div className="divide-y divide-[#2A3942]">
@@ -1345,7 +1349,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       title={isBlockedByMe ? 'Unblock contact to call' : 'Video Call'}
                       className="min-w-[34px] sm:min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#E9EDEF] hover:bg-[#2A3942] disabled:opacity-30 transition-colors"
                     >
-                      <Video className="w-4 h-4 text-[#00A884]" />
+                      <Video className="w-5 h-5 text-[#00A884]" /><span className="ps-call-label">Video</span>
                     </button>
 
                     <button
@@ -1355,7 +1359,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       title={isBlockedByMe ? 'Unblock contact to call' : 'Voice Call'}
                       className="min-w-[34px] sm:min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#E9EDEF] hover:bg-[#2A3942] disabled:opacity-30 transition-colors"
                     >
-                      <PhoneCall className="w-4 h-4 text-[#00A884]" />
+                      <PhoneCall className="w-5 h-5 text-[#00A884]" /><span className="ps-call-label">Voice</span>
                     </button>
 
                     <button
@@ -1364,7 +1368,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       title="Verify Security Code"
                       className="min-w-[34px] sm:min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#8696A0] hover:text-[#E9EDEF] hover:bg-[#2A3942] transition-colors"
                     >
-                      <Lock className="w-4 h-4" />
+                      <Lock className="w-4 h-4" /><span className="ps-call-label">Safety</span>
                     </button>
 
 
@@ -1635,7 +1639,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 {label:'Event',icon:CalendarDays,action:()=>{setShowLocation(false);setAttachMode('event');},disabled:!!activeContact.isEchoBot}].map(({label,icon:Icon,action,disabled})=><button key={label} type="button" disabled={disabled||isSending||isRecordingVoice} onClick={action} className="ps-attachment-option min-w-0"><Icon size={19}/><span>{label}</span></button>)}</div>} onViewPeer={()=>{setViewPeerLocation(true);setShowLocation(false);requestAnimationFrame(scrollToLatest);}} sendCurrent={text=>engine.sendMessage(text,'text',activeContact.contactUid)} onShared={()=>{setShowLocation(false);requestAnimationFrame(scrollToLatest);}}/>}
                     <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileSelected} />
                     <button type="button" aria-label="Open emoji picker" aria-expanded={emojiOpen} title="Emoji" onPointerDown={e=>{if(document.activeElement===composerInputRef.current)e.preventDefault();}} onClick={()=>{closeAttach();setShowLocation(false);setEmojiOpen(open=>!open)}} className="paksap-composer-tool w-10 h-11 shrink-0 rounded-lg flex items-center justify-center text-[#E9EDEF] hover:bg-[#2A3942]">
-                      <Smile className="w-6 h-6" strokeWidth={2}/>
+                      <Smile className="w-6 h-6" strokeWidth={2}/><span className="ps-tool-label">Emoji</span>
                     </button>
                     <button
                       type="button"
@@ -1646,7 +1650,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       title="Attachments and location"
                       className="paksap-composer-tool w-10 h-11 shrink-0 rounded-lg flex items-center justify-center bg-[#2A3942] text-[#E9EDEF] hover:bg-[#354751] disabled:opacity-40"
                     >
-                      <Paperclip className="w-5 h-5" />
+                      <Paperclip className="w-5 h-5" /><span className="ps-tool-label">Attach</span>
                     </button>
                     <VoiceComposer key={draftKey} ref={recorderControl} disabled={isSending||!!activeContact.isEchoBot}
                       interrupted={!!engine.activeCall||groupCallActive||showGroups||showInfoDrawer||engine.isAppLocked||(!mobileShowChat&&!wideLayout)||['reels','settings','updates'].includes(navTab)}
@@ -1668,7 +1672,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       
                       value={composerText}
                       onChange={(e) => handleComposerChange(e.target.value)}
-                      placeholder="Message"
+                      placeholder="Type a message…"
                       className="paksap-message-input flex-1 min-w-0 w-0 min-h-11 max-h-28 resize-none px-2 sm:px-4 py-2.5 bg-[#2A3942] rounded-lg text-base sm:text-sm text-[#E9EDEF] placeholder:text-[#8696A0] focus:outline-none focus:ring-1 focus:ring-[#00A884]"
                     />
                     <button
@@ -1678,7 +1682,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       aria-label="Send encrypted message"
                       className="paksap-composer-tool w-11 h-11 shrink-0 bg-[#00A884] text-[#0B141A] rounded-lg font-semibold flex items-center justify-center hover:bg-[#06CF9C] disabled:opacity-40 transition-colors"
                     >
-                      <Send className="w-5 h-5" strokeWidth={2.25}/>
+                      <Send className="w-5 h-5" strokeWidth={2.25}/><span className="ps-send-label">Send</span>
                     </button>
                   </form>
                   {unsent.length>0&&<section aria-label="Unsent messages" role="status" className="shrink-0 max-h-40 overflow-y-auto border-t border-[var(--ps-line)] bg-[var(--ps-surface)] px-3 py-2 space-y-2">
@@ -1699,11 +1703,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                   className="w-24 h-24 object-contain paksap-brand-mark"
                   referrerPolicy="no-referrer"
                 />
-                <h2 className="text-xl font-semibold text-[#E9EDEF]">Paksap End-to-End Encrypted</h2>
-                <p className="text-xs text-[#8696A0] max-w-sm leading-relaxed">
-                  Select a conversation or connect via a Paksap Code to start encrypted messaging,
-                  voice calls, or HD video calls.
-                </p>
+                <div className="ps-empty-chat-card"><h2>Start a conversation</h2><p>Choose a person from your chat list, or add a contact using their PAKSAP ID.</p><button type="button" onClick={()=>setShowAddModal(true)}><UserPlus size={21}/> Add a contact</button><span><Lock size={15}/> Private, encrypted messaging</span></div>
               </div>
             )}
           </main>
@@ -1770,6 +1770,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         </nav>
       )}
 
+      {quickCallOpen&&!engine.isAppLocked&&!engine.activeCall&&!groupCallActive&&<QuickCallDialog contacts={publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)&&!isPendingContact(c)).map(c=>({uid:c.contactUid,name:c.alias}))} onClose={()=>setQuickCallOpen(false)} onAdd={()=>{setQuickCallOpen(false);setShowAddModal(true);}} onCall={(uid,kind)=>{setQuickCallOpen(false);void engine.startCall(kind,uid);}}/>}
       {previewMessage&&engine.messages.some(m=>m.id===previewMessage.id)&&previewMessage.verifiedSignature&&activeContact&&!engine.isAppLocked&&!isPending&&!isBlockedByMe&&(previewMessage.senderUid===activeContact.contactUid||previewMessage.recipientUid===activeContact.contactUid)&&<AttachmentViewer key={previewMessage.id} descriptor={previewMessage.plaintext} sender={previewMessage.senderUid} recipient={previewMessage.recipientUid} name={parseFileMessagePayload(previewMessage.plaintext)?.name||'Attachment'} onClose={()=>setPreviewMessage(null)} onDownload={()=>void handleFileDownload(previewMessage.plaintext)}/>}
       {forwardTexts&&!lockedHiddenPeer&&<div className="fixed inset-0 z-[93] bg-black/70 flex items-center justify-center p-4"><section role="dialog" aria-modal="true" aria-label="Forward messages" className="w-full max-w-md max-h-[85dvh] overflow-auto bg-[#111B21] border border-[#34505b] rounded-xl p-4">
         <header className="flex justify-between gap-2 items-center"><h2 className="font-semibold">Forward {forwardTexts.length} text messages</h2><button type="button" disabled={forwardBusy} aria-label="Close forward messages" onClick={()=>setForwardTexts(null)} className="p-2"><X/></button></header>

@@ -4,6 +4,9 @@ import App from './App.tsx';
 import {PermissionBoundary} from './components/StartupPermissions';
 import './index.css';
 import './theme.css';
+import './comfort.css';
+import {initReadingComfort} from './components/ComfortControls';
+initReadingComfort();
 import {installAutomaticWebUpdates,installNativeReleaseChecks,updateSafe,usesBundledShellOnly} from './services/appUpdates';
 
 // Recover once when a deployment replaces a lazy-loaded versioned chunk.

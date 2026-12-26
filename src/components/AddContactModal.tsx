@@ -69,11 +69,11 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#111B21] border border-[#2A3942] rounded-xl overflow-hidden shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="ps-add-contact-title" className="ps-add-dialog w-full max-w-md bg-[#111B21] border border-[#2A3942] rounded-xl overflow-auto shadow-2xl">
         <div className="flex items-center justify-between px-5 py-4 bg-[#202C33] border-b border-[#2A3942]">
           <div className="flex items-center gap-2">
             <UserPlus className="w-4 h-4 text-[#00A884]" />
-            <h2 className="text-base font-semibold text-[#E9EDEF]">New Encrypted Connection</h2>
+            <h2 id="ps-add-contact-title" className="text-base font-semibold text-[#E9EDEF]">Connect with someone</h2>
           </div>
           <button
             onClick={onClose}
@@ -88,24 +88,24 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
         <div className="px-5 pt-4">
           <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B141A] border border-[#2A3942] rounded-lg">
             <button
-              onClick={() => setTab('contact')}
+              type="button" aria-pressed={tab==='contact'} onClick={() => setTab('contact')}
               className={`py-2 text-xs font-semibold rounded-md transition-colors ${
                 tab === 'contact'
                   ? 'bg-[#202C33] text-[#E9EDEF]'
                   : 'text-[#8696A0] hover:text-[#E9EDEF]'
               }`}
             >
-              Add by Paksap Code
+              Add contact
             </button>
             <button
-              onClick={() => setTab('room')}
+              type="button" aria-pressed={tab==='room'} onClick={() => setTab('room')}
               className={`py-2 text-xs font-semibold rounded-md transition-colors ${
                 tab === 'room'
                   ? 'bg-[#202C33] text-[#E9EDEF]'
                   : 'text-[#8696A0] hover:text-[#E9EDEF]'
               }`}
             >
-              Encrypted Call Link
+              Call link
             </button>
           </div>
         </div>
@@ -118,11 +118,11 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs text-[#8696A0] mb-1">Contact Paksap code or device ID</label>
+              <label htmlFor="ps-add-code" className="block text-xs text-[#8696A0] mb-1">Their PAKSAP ID or device ID</label>
               <input
                 type="text"
                 maxLength={64}
-                value={code}
+                id="ps-add-code" value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
                 placeholder="PK-000001 or 64-character device ID"
                 className="w-full px-3.5 py-2.5 bg-[#202C33] border border-[#2A3942] rounded-lg text-sm font-mono text-[#E9EDEF] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884]"
@@ -130,18 +130,18 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs text-[#8696A0] mb-1">Custom Alias (optional)</label>
+              <label htmlFor="ps-add-name" className="block text-xs text-[#8696A0] mb-1">Contact name (optional)</label>
               <input
                 type="text"
                 maxLength={64}
-                value={alias}
+                id="ps-add-name" value={alias}
                 onChange={(e) => setAlias(e.target.value)}
                 placeholder="e.g., Sara Architect"
                 className="w-full px-3.5 py-2.5 bg-[#202C33] border border-[#2A3942] rounded-lg text-sm text-[#E9EDEF] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884]"
               />
             </div>
 
-            {error && <p className="text-xs text-[#EA4335]">{error}</p>}
+            {error && <p role="alert" className="text-xs text-[#EA4335]">{error}</p>}
 
             <div className="flex justify-end gap-3 pt-1">
               <button

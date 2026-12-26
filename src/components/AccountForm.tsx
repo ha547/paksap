@@ -1,3 +1,4 @@
+import {ComfortControl} from './ComfortControls';
 import React,{useState,useRef,useEffect} from 'react';
 import {CheckCircle2,Eye,EyeOff,KeyRound,XCircle} from './PaksapIcons';
 import {accountFieldErrors,generateAccountPassphrase,type AccountFields} from '../services/accountForm';
@@ -45,7 +46,7 @@ export function AccountForm({onSubmit,busy}:Props){
   const continueGuest=()=>runSubmission(()=>onSubmit({username:'',password:'',guest:true},true));
   const suggest=()=>{const password=generateAccountPassphrase();setFields(old=>({...old,password,confirmPassword:password}));setShow(true);setSuggested(true);setTouched(old=>({...old,password:true,confirmPassword:true}));};
   return <form ref={ref} noValidate id="paksap-account-form" onSubmit={submit} aria-busy={Boolean(busy||pending)} className="rounded-xl border border-[#2A3942] p-4 space-y-4 bg-[#111B21] w-full min-w-0 max-w-lg">
-    <div className="grid grid-cols-2 gap-1 bg-[#0B141A] rounded-lg p-1">
+    <div className="ps-account-title"><h2>Welcome to PAKSAP</h2><ComfortControl compact/></div><div className="grid grid-cols-2 gap-1 bg-[#0B141A] rounded-lg p-1">
       <button type="button" disabled={busy||pending} aria-pressed={!register} onClick={()=>switchMode(false)} className={'rounded-md min-h-11 px-3 py-2 text-sm '+(!register?'bg-[#2A3942] text-[#E9EDEF] font-semibold':'text-[#8696A0]')}>Sign in</button>
       <button type="button" disabled={busy||pending} aria-pressed={register} onClick={()=>switchMode(true)} className={'rounded-md min-h-11 px-3 py-2 text-sm '+(register?'bg-[#2A3942] text-[#E9EDEF] font-semibold':'text-[#8696A0]')}>Create account</button>
     </div>

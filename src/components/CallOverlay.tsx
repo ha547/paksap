@@ -431,8 +431,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           {callWindow.floatButton}
-          {onAddParticipants&&call.status==='connected'&&<button type="button" aria-label="Add participants" title="Add participants" onClick={onAddParticipants} className="inline-flex items-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><Plus size={18}/><span className="hidden sm:inline text-xs">Add</span></button>}
-          {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Chat during call" title="Chat during call" onClick={()=>{setShowSelf(false);setMinimized(true);onOpenChat();}} className="inline-flex items-center justify-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><MessageSquare size={17}/><span className="hidden sm:inline text-xs">Chat</span></button>}
+          {onAddParticipants&&call.status==='connected'&&<button type="button" aria-label="Add participants" title="Add participants" onClick={onAddParticipants} className="inline-flex items-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><Plus size={18}/><span className="ps-call-header-label text-xs">Add</span></button>}
+          {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Chat during call" title="Chat during call" onClick={()=>{setShowSelf(false);setMinimized(true);onOpenChat();}} className="inline-flex items-center justify-center gap-1 min-h-9 px-2 rounded-lg bg-[#202C33]/90 border border-[#2A3942] text-[#E9EDEF]"><MessageSquare size={17}/><span className="ps-call-header-label text-xs">Chat</span></button>}
           <button
             aria-label="Verify call security" aria-expanded={showSasInfo}
             onClick={() => setShowSasInfo((prev) => !prev)}
@@ -632,7 +632,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
               }`}
             >
-              {call.isSpeakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+              {call.isSpeakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}<span className="ps-dock-label">{call.isSpeakerMuted?"Sound off":"Speaker"}</span>
             </button>
 
             {isVideo ? (
@@ -648,7 +648,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                     : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
                 }`}
               >
-                {call.isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                {call.isCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}<span className="ps-dock-label">{call.isCameraOff?"Camera off":"Camera"}</span>
               </button>
             ) : (
               <button
@@ -657,7 +657,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                 className="min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-1.5 rounded-xl bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942] transition-colors text-xs font-medium whitespace-nowrap"
               >
                 <Video className="w-4 h-4 text-[#00A884]" />
-                <span className="hidden sm:inline">Video</span>
+                <span className="ps-dock-label">Video</span>
               </button>
             )}
 
@@ -678,7 +678,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   : 'bg-[#202C33] text-[#E9EDEF] hover:bg-[#2A3942]'
               }`}
             >
-              {call.isMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+              {call.isMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}<span className="ps-dock-label">{call.isMicMuted?"Unmute":"Mute"}</span>
             </button>
 
             <button
@@ -686,7 +686,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               data-paksap-action="end-call" aria-label="End call"
               className="min-w-[56px] min-h-[44px] px-5 flex items-center justify-center rounded-xl bg-[#EA4335] text-white hover:bg-red-600 transition-colors"
             >
-              <PhoneOff className="w-5 h-5" />
+              <PhoneOff className="w-5 h-5" /><span className="ps-dock-label">End call</span>
             </button>
           </div>
         </div>

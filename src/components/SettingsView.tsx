@@ -1,3 +1,4 @@
+import {ComfortControl} from './ComfortControls';
 import {DomainRecovery} from './DomainRecovery';
 import {MonogramAvatar} from './MonogramAvatar';
 import {ChatWallpaperSettings} from './ChatWallpaperSettings';
@@ -228,7 +229,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-3 gap-2" role="group" aria-label="App appearance">
             {(['system','light','dark'] as const).map(theme=><button type="button" key={theme} aria-pressed={appearance===theme} onClick={()=>onAppearanceChange(theme)} className={`min-h-12 px-2 rounded-xl border text-sm font-semibold capitalize ${appearance===theme?'bg-[#183C37] border-[#327B69] text-[#9AF0CF]':'bg-[#202C33] border-[#2A3942] text-[#E9EDEF]'}`}>{theme}</button>)}
           </div>
-          <p className="text-sm text-[#AEBAC1]">Choose the appearance for this device.</p>
+          <p className="text-sm text-[#AEBAC1]">Choose the appearance for this device.</p><div className="ps-comfort-setting"><ComfortControl/><p>Make messages, names, form labels and common controls larger on this device.</p></div>
           <ChatWallpaperSettings image={wallpaperImage} loading={wallpaperLoading} onChange={onWallpaperChange}/>
         </section>
         <section id="paksap-backup" tabIndex={-1} className="rounded-xl border border-[#2A3942] bg-[#111B21] p-4 sm:p-6 space-y-3"><h2 className="text-base font-semibold">Your device, your data</h2><p className="text-sm text-[#AEBAC1]">Your account credentials, identity, chats, attachments, contacts and private settings stay on your device. Only the latest issued number is stored permanently by PAKSAP. Public routing information is temporary while connected. Keep an encrypted backup; there is no remote password or identity recovery.</p><div className="flex flex-wrap gap-2">{!isLinkedPcSession&&<><button onClick={()=>setBackupMode('backup')} className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#00A884] text-[#0B141A] font-semibold rounded-lg text-sm"><CloudUpload size={16}/> Back up data</button><button onClick={()=>setBackupMode('restore')} className="px-4 py-2.5 border border-[#34505b] rounded-lg text-sm font-semibold">Restore backup</button></>}</div>{isLinkedPcSession&&<p className="text-xs text-[#AEBAC1]">To restore your original account on this PC, sign out of the linked session and choose Restore backup on the sign-in screen.</p>}<DomainRecovery/></section>
