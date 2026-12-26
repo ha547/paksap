@@ -1,3 +1,4 @@
+import {hasHiddenContact,type HiddenContactsLock} from '../services/hiddenContacts';
 import {voiceFile,type VoiceMeta} from '../services/voiceNote';
 import {holdAppUpdate,noteIncomingTransfer} from '../services/appUpdates';
 import {deviceTextPacketBudget,estimatedTextPacketBytes,textCapacityError,textFitsDevice} from '../services/longMessages';
@@ -924,7 +925,7 @@ export function usePaksapEngine() {
     const user=firebaseUser;
     if(!user)return {ok:false,error:'Clear call history on your signed-in primary device.'};
     try{
-      await updateOwnedWorkspace(user,w=>({...w,calls:callId?w.calls.filter(c=>c.id!==callId):[]}));
+      await updateOwnedWorkspace(user,w=>({...w,calls:callId?w.calls.filter(c=>c.id!==callId||hasHiddenContact(w.settings.hiddenContacts,c.peerUid)):w.calls.filter(c=>hasHiddenContact(w.settings.hiddenContacts,c.peerUid))}));
       return {ok:true};
     }catch(error){return {ok:false,error:error instanceof Error?error.message:'Could not clear call history.'};}
   };
@@ -1437,7 +1438,7 @@ export function usePaksapEngine() {
       }
       if(activeUidRef.current===ownerUid&&!isViewed){
         setUnreadByPeer(prev=>({...prev,[peerUid]:Math.min(999,(prev[peerUid]||0)+1)}));
-        if(deviceNotificationsEnabled()&&!contactsRef.current.find(c=>c.contactUid===peerUid)?.isMuted&&(!unknown||!existing&&latestContact.inbox==='request')){
+        if(deviceNotificationsEnabled()&&!hasHiddenContact(settingsRef.current?.hiddenContacts,peerUid)&&!contactsRef.current.find(c=>c.contactUid===peerUid)?.isMuted&&(!unknown||!existing&&latestContact.inbox==='request')){
           setLastAlert({peerUid,id:envelope.id});
           void notifyDevice('message');
         }
@@ -3892,6 +3893,17 @@ export function usePaksapEngine() {
   const updatePrivateSettings = async (updates:Partial<UserPrivateSettings>) => {
     if(firebaseUser&&privateSettings)await updateOwnedWorkspace(firebaseUser,w=>({...w,settings:{...w.settings,...updates,ownerId:w.settings.ownerId,email:w.settings.email}}));
   };
+  const saveHiddenContacts = async (expectedRevision:string|undefined,next:HiddenContactsLock):Promise<boolean> => {
+    const user=firebaseUser;
+    if(!user||!privateSettings||isAppLocked)throw Error('Open your primary device to manage private contacts.');
+    let saved=false;
+    await updateOwnedWorkspace(user,w=>{
+      if(w.settings.hiddenContacts?.revision!==expectedRevision)return w;
+      saved=true;
+      return {...w,settings:{...w.settings,hiddenContacts:next}};
+    });
+    return saved;
+  };
   const rotateMyIdentityKeys = async () => {
     throw new Error('Key rotation is unavailable until safe identity recovery and contact migration are verified.');
   };
@@ -4032,9 +4044,9 @@ export function usePaksapEngine() {
       // Encrypt workspace snapshot for the new PC using ECDH-derived AES-256-GCM key
       const snapshotData = {
         profile,
-        contacts,
-        blockedList,
-        callHistory,
+        contacts:contacts.filter(c=>!hasHiddenContact(privateSettings.hiddenContacts,c.contactUid)),
+        blockedList:blockedList.filter(c=>!hasHiddenContact(privateSettings.hiddenContacts,c.blockedUid)),
+        callHistory:callHistory.filter(c=>!hasHiddenContact(privateSettings.hiddenContacts,c.peerUid)),
         echoMessages,
         privateSettings: {
           ownerId: profile.uid,
@@ -4302,7 +4314,7 @@ export function usePaksapEngine() {
     updateProfileMedia,
     profileMediaShared:localProfileMedia?.uid===activeUid&&localProfileMedia.media.shared,
     updatePrivacy,
-    updatePrivateSettings,
+    updatePrivateSettings,saveHiddenContacts,
     rotateMyIdentityKeys,
     deleteContact,
     toggleContactVerified,
