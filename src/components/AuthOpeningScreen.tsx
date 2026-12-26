@@ -6,7 +6,7 @@ export const OPENING_STOP_MS=45_000;
 
 export function openingCopy(phase:OpeningPhase,elapsed:number){
   if(elapsed>=OPENING_STOP_MS)return {busy:false,title:phase==='sign-in'?'Sign-in is still waiting':'Connection is taking longer than expected',detail:phase==='sign-in'?'Return to sign-in and try again.':'Retry the connection. Your account and encrypted data are safe.'};
-  return {busy:true,title:phase==='sign-in'?'Confirming your sign-in':phase==='workspace'?'Restoring your secure workspace':'Checking your session',detail:phase==='sign-in'?'Checking your PAKSAP credentials. You can retry safely.':elapsed>=OPENING_HINT_MS?'Your connection is taking longer than usual. You can retry safely.':'Your sign-in will be available once the connection is checked.'};
+  return {busy:true,title:phase==='sign-in'?'Confirming your sign-in':phase==='workspace'?'Restoring your secure workspace':'Checking your session',detail:phase==='sign-in'?'Checking your PAKSAP credentials. You can retry safely.':elapsed>=OPENING_HINT_MS?'Your connection is taking longer than usual. You can retry safely.':'Opening your secure workspace.'};
 }
 
 /** A small, stationary status inside the sign-in page. No full-screen overlay,
@@ -24,4 +24,18 @@ export function AuthConnectionStatus({phase,onRetry}:{phase:OpeningPhase;onRetry
       {phase==='sign-in'?'Return to sign-in':'Retry connection'}
     </button>
   </section>;
+}
+
+/** Session restoration must never mount the public/sign-in screen. A quiet
+ * canvas covers normal short launches; only a genuinely slow launch offers
+ * visible recovery feedback. No minimum splash time or auth changes. */
+export function QuietAuthOpening({phase,onRetry}:{phase:'startup'|'workspace';onRetry:()=>void}){
+  const [slow,setSlow]=useState(false);
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>setSlow(true),OPENING_HINT_MS);
+    return()=>clearTimeout(timer);
+  },[]);
+  return <main data-auth-opening={phase} className="min-h-dvh bg-[var(--ps-canvas)] flex flex-col items-center justify-center px-4">
+    {slow?<AuthConnectionStatus phase={phase} onRetry={onRetry}/>:<span role="status" className="sr-only">Opening PAKSAP</span>}
+  </main>;
 }

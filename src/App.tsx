@@ -72,7 +72,7 @@ import type {DecryptedMessage} from './types/paksap';
 import {MessageReaction,ReactionPicker,QuickReactions} from './components/ReactionPicker';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {IntegratedDeviceDiscovery,EMPTY_DISCOVERY_STATE,discoveryLabel,type DiscoveryAvailability,type DiscoveryState,type DiscoveryContact} from './components/IntegratedDeviceDiscovery';
-import { AuthConnectionStatus } from './components/AuthOpeningScreen';
+import { QuietAuthOpening } from './components/AuthOpeningScreen';
 const AuthGate = lazy(() => import('./components/AuthGate').then(module => ({ default: module.AuthGate })));
 const AppLockScreen = lazy(() => import('./components/AppLockScreen').then(module => ({ default: module.AppLockScreen })));
 const CallOverlay = lazy(() => import('./components/CallOverlay').then(module => ({ default: module.CallOverlay })));
@@ -499,7 +499,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   ) {
     return (
       <>
-        <Suspense fallback={<main className="min-h-[100dvh] bg-[var(--ps-canvas)] p-6"><AuthConnectionStatus phase={openingPhase||'startup'} onRetry={()=>window.location.reload()}/></main>}><AuthGate
+        {openingPhase==='startup'||openingPhase==='workspace'?<QuietAuthOpening phase={openingPhase} onRetry={()=>window.location.reload()}/>:<Suspense fallback={<QuietAuthOpening phase="startup" onRetry={()=>window.location.reload()}/>}><AuthGate
           onOpenIndependentP2P={openIndependentP2P}
           independentDiscoveryStatus={discoveryLabel(independentState)}
           onSignInOwned={engine.signInOwned}
@@ -515,7 +515,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           onRecoverySignOut={engine.firebaseUser&&engine.authError?engine.signOut:undefined}
           signingIn={Boolean(openingPhase)}
           openingPhase={openingPhase}
-        /></Suspense>
+        /></Suspense>}
         {engine.activeCall && (
           <Suspense fallback={null}>
             <CallOverlay

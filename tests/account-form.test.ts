@@ -28,7 +28,7 @@ test('direct Drive consent only uses an explicit owner-configured client at its 
   assert.match(explainGoogleAuthError({message:'Error 400: origin_mismatch'}),/authorize this exact HTTPS origin/);
 });
 
-import {openingCopy,AuthConnectionStatus,OPENING_HINT_MS,OPENING_STOP_MS} from '../src/components/AuthOpeningScreen';
+import {openingCopy,AuthConnectionStatus,QuietAuthOpening,OPENING_HINT_MS,OPENING_STOP_MS} from '../src/components/AuthOpeningScreen';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 test('pending sign-in, startup, and workspace loaders become recoverable without resetting data',()=>{
@@ -59,5 +59,14 @@ test('guest credentials are random, valid for normal registration and not a shar
     assert.match(record.username,/^guest\.[a-f0-9]{24}$/);
     assert.equal(record.displayName,'Guest');
     assert.deepEqual(accountFieldErrors({...record,confirmPassword:record.password},true),{});
+  }
+});
+
+test('initial website startup and workspace restoration have no visible sign-in controls or connection message',()=>{
+  for(const phase of ['startup','workspace'] as const){
+    const markup=renderToStaticMarkup(createElement(QuietAuthOpening,{phase,onRetry:()=>{}}));
+    assert.match(markup,new RegExp('data-auth-opening="'+phase+'"'));
+    assert.match(markup,/sr-only/);
+    assert.doesNotMatch(markup,/sign-in|Sign In|Retry connection|connection is checked|data-auth-connection-status|<button|<form/);
   }
 });
