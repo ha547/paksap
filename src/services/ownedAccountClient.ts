@@ -1,3 +1,4 @@
+import {apiFetch} from './mobileTransport';
 import type { ContactEntry, BlockedEntry, CallRecord, UserPrivateSettings, UserPublicProfile } from '../types/paksap';
 import { readLocalMessages, saveLocalMessage, deleteLocalMessage } from './localEncryptedHistory';
 import { bytesToBase64Url, importEcdsaPrivate } from '../crypto/cryptoPrimitives';
@@ -45,7 +46,7 @@ export function isOwnedUser(user: unknown): user is OwnedUser { return user inst
 
 export class AccountHttpError extends Error { constructor(readonly status:number,message:string){super(message);} }
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response=await fetch('/api/account'+path, {...options,credentials:'same-origin',cache:'no-store',signal:options.signal??AbortSignal.timeout(15_000),
+  const response=await apiFetch('/api/account'+path, {...options,credentials:'same-origin',cache:'no-store',signal:options.signal??AbortSignal.timeout(15_000),
     headers:{...(options.body?{'Content-Type':'application/json'}:{}),...options.headers}});
   if (!response.ok) {const payload=await response.json().catch(()=>null) as {error?:string}|null;throw new AccountHttpError(response.status,payload?.error||'Account service is unavailable.');}
   const payload=await response.json() as T;

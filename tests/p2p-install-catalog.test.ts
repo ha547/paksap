@@ -41,9 +41,9 @@ test('website requires matching bytes, identity and version before linking publi
     const host='http://127.0.0.1:'+(server.address() as {port:number}).port;
     const catalog=async()=>await (await fetch(host+'/api/downloads/catalog')).json();
     put({...mobile,packageName:'com.paksap.messenger.preview'});
-    assert.deepEqual(await catalog(),{android:null,windows:null});
+    assert.deepEqual(await catalog(),{android:null,windows:null,ios:null});
     put(mobile);put(desktop);
-    assert.deepEqual(await catalog(),{android:mobile,windows:desktop});
+    assert.deepEqual(await catalog(),{android:mobile,windows:desktop,ios:null});
     const link=host+'/downloads/files/paksap-mobile.apk?build=100125';
     const redirect=await fetch(link,{redirect:'manual'});
     assert.equal(redirect.headers.get('location'),'https://github.com/ha547/paksap/releases/download/install-100125/paksap-mobile.apk');

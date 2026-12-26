@@ -296,6 +296,7 @@ jobs:
         run: |
           npx cap add ios
           npx cap sync ios
+          CAPACITOR_PLATFORM_NAME=ios node scripts/ios-call-window.mjs
           # iOS requires a user-facing purpose description before media permission requests.
           plist=ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription PAKSAP uses your camera for video calls and QR device linking." "$plist" || /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string PAKSAP uses your camera for video calls and QR device linking." "$plist"
@@ -313,6 +314,53 @@ jobs:
           swift --version
       - name: Build iOS simulator application
         run: xcodebuild -project ios/App/App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -configuration Debug -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build
+      - name: Verify the iOS application contains its own shell
+        run: |
+          set -euo pipefail
+          app=ios/build/Build/Products/Debug-iphonesimulator/App.app
+          test -f "$app/public/index.html"
+          test -f "$app/public/paksap-icon-192.png"
+          python3 - "$app" <<'PYTHON'
+          import json,sys,pathlib,re
+          root=pathlib.Path(sys.argv[1])
+          config=json.loads((root/'capacitor.config.json').read_text())
+          assert 'url' not in config.get('server',{}), 'A remote website is not an installed application'
+          html=(root/'public/index.html').read_text()
+          refs=re.findall(r'(?:src|href)="(/assets/[^"]+)"',html)
+          assert refs and all((root/'public'/ref.lstrip('/')).is_file() for ref in refs)
+          print('Bundled iOS app assets verified')
+          PYTHON
+      - name: Build iPhone and iPad device application
+        run: |
+          set -euo pipefail
+          BUILD=$((100000 + GITHUB_RUN_NUMBER))
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -destination 'generic/platform=iOS' -configuration Release -derivedDataPath ios/device-build CURRENT_PROJECT_VERSION="$BUILD" MARKETING_VERSION=2.8 CODE_SIGNING_ALLOWED=NO build
+          mkdir -p release-ios
+          ditto -c -k --keepParent ios/device-build/Build/Products/Release-iphoneos/App.app release-ios/PAKSAP-iOS-unsigned-device-build.zip
+      - name: Upload unsigned device build for inspection (not installable)
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-ios-unsigned-device-build
+          path: release-ios/PAKSAP-iOS-unsigned-device-build.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Sign and export the iOS App Store release when configured
+        id: signed_ios
+        if: github.ref == 'refs/heads/main' && github.repository == 'ha547/paksap'
+        env:
+          IOS_CERTIFICATE_B64: ${{ secrets.PAKSAP_IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.PAKSAP_IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROFILE_B64: ${{ secrets.PAKSAP_IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ vars.PAKSAP_IOS_TEAM_ID }}
+        run: bash scripts/sign-ios-release.sh
+      - name: Upload App Store signed IPA
+        if: steps.signed_ios.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paksap-ios-app-store-ipa
+          path: release-ios/PAKSAP-iOS.ipa
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload iOS simulator app
         uses: actions/upload-artifact@v4
         with:
@@ -367,8 +415,8 @@ jobs:
 
   public-downloads:
     # Only publish complete, tested main builds. Never distribute previews.
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.repository == 'ha547/paksap' && github.ref == 'refs/heads/main' && needs.verify.result == 'success' && needs.windows-desktop.result == 'success'
-    needs: [verify, windows-desktop, ios-simulator]
+    if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.repository == 'ha547/paksap' && github.ref == 'refs/heads/main' && (needs.verify.result == 'success' || needs.windows-desktop.result == 'success')
+    needs: [verify, windows-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -404,11 +452,12 @@ jobs:
         if: steps.current.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          ANDROID_PUBLIC_READY: ${{ needs.verify.outputs.android_release_ready }}
+          ANDROID_PUBLIC_READY: ${{ needs.verify.result == 'success' && needs.verify.outputs.android_release_ready == 'true' }}
+          WINDOWS_PUBLIC_READY: ${{ needs.windows-desktop.result == 'success' }}
         run: |
           set -euo pipefail
           mkdir -p release-files
-          cp windows-download/paksap-{windows.zip,setup.exe} release-files/
+          if [[ "$WINDOWS_PUBLIC_READY" == true ]]; then cp windows-download/paksap-{windows.zip,setup.exe} release-files/; fi
           if [[ "$ANDROID_PUBLIC_READY" == true ]]; then
             cp android-download/paksap-android.apk release-files/
             if [[ "$(cat android-bundle/ANDROID-PACKAGE-NAME.txt)" == com.paksap.mobile ]]; then
@@ -416,6 +465,7 @@ jobs:
             fi
             cp android-bundle/ANDROID-CERT-SHA256.txt release-files/
           fi
+          if ! compgen -G 'release-files/paksap-*' >/dev/null; then echo 'No production-signed package to publish.'; exit 0; fi
           (cd release-files && sha256sum paksap-*) > release-files/SHA256SUMS.txt
           tag="install-$((100000 + GITHUB_RUN_NUMBER))"
           # Immutable names keep old downloads valid while a newer build is staged.

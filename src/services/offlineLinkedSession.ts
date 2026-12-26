@@ -1,3 +1,4 @@
+import {apiFetch} from './mobileTransport';
 import type { DeviceIdentityBundle } from '../crypto/paksapCrypto';
 import type { LinkedPcSessionState, UserPublicProfile, UserPrivateSettings, ContactEntry, BlockedEntry, CallRecord } from '../types/paksap';
 import { readLocalMessages, saveLocalMessage } from './localEncryptedHistory';
@@ -28,7 +29,7 @@ export async function restoreOfflineLinked():Promise<OfflineLinkedSnapshot|null>
   }
   if(navigator.onLine){
     try{
-      const response=await fetch('/api/linked/session',{headers:{Authorization:'Bearer '+value.session.pcSessionToken},cache:'no-store',signal:AbortSignal.timeout(5000)});
+      const response=await apiFetch('/api/linked/session',{headers:{Authorization:'Bearer '+value.session.pcSessionToken},cache:'no-store',signal:AbortSignal.timeout(5000)});
       if(response.status<500){
         const verified=await response.json().catch(()=>null);
         if(!response.ok||!verified?.valid||verified.uid!==uid||verified.deviceId!==value.session.deviceId||verified.expiresAt!==value.session.sessionExpiresAt){forgetOfflineLinked();return null;}

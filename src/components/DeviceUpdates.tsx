@@ -9,21 +9,22 @@ export function DeviceUpdates(){
   const nativeOffer=useSyncExternalStore(subscribeWebUpdate,nativeUpdateOffer);
   if(!isInstalledApp())return null;
   const nativeAndroid=/PAKSAPAndroid\//.test(navigator.userAgent);
+  const nativeIos=/PAKSAPiOS\//.test(navigator.userAgent);
   const nativeDesktop=/PAKSAPDesktop\//.test(navigator.userAgent);
   const supported=!usesBundledShellOnly(navigator.userAgent,location.origin)&&window.isSecureContext&&'serviceWorker' in navigator;
-  const native=nativeAndroid||nativeDesktop;
+  const native=nativeAndroid||nativeDesktop||nativeIos;
   const nativeControl=native&&<div className="space-y-2">
     <p className="text-sm text-[var(--ps-muted)]">
-      {nativeAndroid?'Android package updates require Android’s installer. Update the same signed package without uninstalling.':'Windows package updates are separate from the app content. Keep your existing app profile.'} Keep a verified encrypted backup.
+      {nativeAndroid?'Android package updates require Android’s installer. Update the same signed package without uninstalling.':nativeIos?'iPhone and iPad updates use the App Store for signed builds.':'Windows package updates are separate from the app content. Keep your existing app profile.'} Keep a verified encrypted backup.
     </p>
     <button type="button" className="rounded-lg border border-[var(--ps-line)] px-3 py-2 text-sm" disabled={checking} onClick={async()=>{
       setChecking(true);
       try{setStatus(await checkForNativeUpdate()?'Package check complete.':'A package update could not be confirmed.');}
       finally{setChecking(false);}
     }}>{checking?'Checking…':'Check for an app package update'}</button>
-    {nativeOffer!==null&&<p role="status" className="text-sm">New package build {nativeOffer}. <a className="underline" href={'/downloads.html#'+(nativeAndroid?'android':'windows')}>Open in-place update instructions</a></p>}
+    {nativeOffer!==null&&<p role="status" className="text-sm">New package build {nativeOffer}. <a className="underline" href={(nativeIos?'https://paksap.com':'')+'/downloads.html#'+(nativeAndroid?'android':nativeIos?'ios':'windows')} target={nativeIos?'_blank':undefined} rel={nativeIos?'noopener':undefined}>Open in-place update instructions</a></p>}
   </div>;
-  if(nativeAndroid&&!supported)return <div aria-label="Updates on this device" className="space-y-2 border-t border-[var(--ps-line)] pt-3">
+  if(native&&!supported)return <div aria-label="Updates on this device" className="space-y-2 border-t border-[var(--ps-line)] pt-3">
     {nativeControl}<p role="status" className="text-xs text-[var(--ps-muted)]">{status}</p>
   </div>;
   if(!supported)return null;

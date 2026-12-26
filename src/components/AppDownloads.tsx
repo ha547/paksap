@@ -3,8 +3,8 @@ import {DeviceUpdates} from './DeviceUpdates';
 import {Download,Smartphone,Monitor,Laptop} from './PaksapIcons';
 
 const options=[
-  {id:'android',label:'Android',kind:'Install or update',icon:Smartphone},
-  {id:'ios',label:'iPhone & iPad',kind:'Add to Home Screen',icon:Smartphone},
+  {id:'android',label:'Android',kind:'Signed APK installation',icon:Smartphone},
+  {id:'ios',label:'iPhone & iPad',kind:'App Store installation',icon:Smartphone},
   {id:'windows',label:'Windows',kind:'Install on desktop',icon:Monitor},
   {id:'macos',label:'macOS',kind:'Add to Dock',icon:Laptop},
   {id:'linux',label:'Linux',kind:'Install web app',icon:Monitor},

@@ -11,10 +11,11 @@ if(!/<key>UIBackgroundModes<\/key>\s*<array>[^]*?<string>audio<\/string>/.test(i
 }
 if(!info.includes('<string>audio</string>'))throw Error('Cannot enable iOS background audio');
 writeFileSync(plist,info);
-// Calls and account APIs use same-origin sessions. Do not load them from capacitor://localhost.
+// Boot only the signed bundled public directory; API traffic is routed explicitly by mobileTransport.
 const config=JSON.parse(readFileSync(configFile,'utf8'));
-config.server={...config.server,url:'https://paksap.com',cleartext:false};
-config.ios={...config.ios,appendUserAgent:'PAKSAPiOS/1'};
+config.server={hostname:'localhost',iosScheme:'capacitor',cleartext:false};
+const build=String(100000+Number(process.env.GITHUB_RUN_NUMBER||0));
+config.ios={...config.ios,appendUserAgent:' PAKSAPiOS/2 PAKSAPiOSBuild/'+build};
 writeFileSync(configFile,JSON.stringify(config,null,2));
 const source=readFileSync(controller,'utf8');
 if(!source.includes('class PaksapCallController')){

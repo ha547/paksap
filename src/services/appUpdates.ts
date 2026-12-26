@@ -1,3 +1,4 @@
+import {apiFetch} from './mobileTransport';
 /** Only public application assets are updated. Device records are not part of this flow. */
 let guard:(manualDomainSwitch?:boolean)=>boolean=()=>false;
 let holds=0,lastTransferActivity=0;
@@ -170,7 +171,7 @@ export function nativeReleaseCode(userAgent:string):number|null {
   return Number.isSafeInteger(code)&&code>0?code:null;
 }
 export function usesBundledShellOnly(userAgent:string,origin:string):boolean {
-  return /PAKSAPAndroid\//.test(userAgent)&&(origin!==OFFICIAL_ORIGIN||nativePackageName(userAgent)!=='com.paksap.mobile');
+  return /PAKSAPiOS\//.test(userAgent)||(/PAKSAPAndroid\//.test(userAgent)&&(origin!==OFFICIAL_ORIGIN||nativePackageName(userAgent)!=='com.paksap.mobile'));
 }
 type AndroidPackage='com.paksap.app'|'com.paksap.messenger'|'com.paksap.mobile';
 export function nativePackageName(userAgent:string):AndroidPackage {
@@ -183,6 +184,16 @@ export function availableNativeUpdate(installed:number|null,release:unknown,pack
   return r.packageName===packageName&&Number.isSafeInteger(r.versionCode)&&Number(r.versionCode)>installed&&Number(r.versionCode)<=2100000000&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256)?Number(r.versionCode):null;
 }
 
+export function iosReleaseCode(userAgent:string):number|null {
+  const code=Number(userAgent.match(/\bPAKSAPiOSBuild\/(\d+)\b/)?.[1]);
+  return Number.isSafeInteger(code)&&code>0?code:null;
+}
+export function availableIosUpdate(installed:number|null,release:unknown):number|null {
+  if(installed===null||!release||typeof release!=='object')return null;
+  const r=release as Record<string,unknown>;
+  if(r.packageName!=='com.paksap.app'||!Number.isSafeInteger(r.versionCode)||Number(r.versionCode)<=installed||Number(r.versionCode)>2100000000||typeof r.storeUrl!=='string')return null;
+  try{const u=new URL(r.storeUrl);return u.origin==='https://apps.apple.com'&&!u.username&&!u.password&&!u.hash&&!u.search&&/^\/(?:[a-z]{2}\/)?app\/(?:[a-zA-Z0-9-]+\/)?id[0-9]+$/.test(u.pathname)?Number(r.versionCode):null;}catch{return null;}
+}
 export function desktopReleaseCode(userAgent:string):number|null {
   const code=Number(userAgent.match(/\bPAKSAPDesktop\/(\d+)\b/)?.[1]);
   return Number.isSafeInteger(code)&&code>0?code:null;
@@ -206,9 +217,9 @@ export const nativeUpdateOffer=()=>nativeOffer;
 export function checkForNativeUpdate():Promise<boolean>{return requestNativeCheck?.()??Promise.resolve(false);}
 export function installNativeReleaseChecks():void {
   const userAgent=navigator.userAgent;
-  const android=/PAKSAPAndroid\//.test(userAgent),desktop=/PAKSAPDesktop\//.test(userAgent);
-  if(!android&&!desktop)return;
-  const installed=android?nativeReleaseCode(userAgent):desktopReleaseCode(userAgent);
+  const android=/PAKSAPAndroid\//.test(userAgent),desktop=/PAKSAPDesktop\//.test(userAgent),ios=/PAKSAPiOS\//.test(userAgent);
+  if(!android&&!desktop&&!ios)return;
+  const installed=android?nativeReleaseCode(userAgent):ios?iosReleaseCode(userAgent):desktopReleaseCode(userAgent);
   if(installed===null)return;
   let last=-Infinity, inflight:Promise<boolean>|undefined;
   const check=(manual=false)=>{
@@ -219,11 +230,11 @@ export function installNativeReleaseChecks():void {
     inflight=(async()=>{
       let offer:number|null=null, ok=false;
       try{
-        const platform=android?(nativePackageName(userAgent)==='com.paksap.mobile'?'mobile':'android'):'windows';
-        const response=await fetch('/api/downloads/'+platform+'-release',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
+        const platform=android?(nativePackageName(userAgent)==='com.paksap.mobile'?'mobile':'android'):ios?'ios':'windows';
+        const response=await apiFetch('/api/downloads/'+platform+'-release',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
         if(response.ok){
           const release=await response.json();
-          offer=android?availableNativeUpdate(installed,release,nativePackageName(userAgent)):availableDesktopUpdate(installed,release);
+          offer=android?availableNativeUpdate(installed,release,nativePackageName(userAgent)):ios?availableIosUpdate(installed,release):availableDesktopUpdate(installed,release);
           ok=true;
         }
       }catch{/* The installed application and its data remain in place. */}

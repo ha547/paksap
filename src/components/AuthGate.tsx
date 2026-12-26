@@ -1,3 +1,4 @@
+import {apiFetch,signalingUrl} from '../services/mobileTransport';
 import {PublicHeader,PublicStories,PublicResources,PublicFooter} from './PublicLanding';
 import {useBeginSetup} from './StartupPermissions';
 import {DomainRecovery} from './DomainRecovery';
@@ -173,7 +174,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       if(generation!==pairingGeneration.current)return;
       const info = detectClientDeviceInfo();
 
-      const resp = await fetch('/api/pairing/create', {
+      const resp = await apiFetch('/api/pairing/create', {
         method: 'POST',cache:'no-store',signal:controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -227,10 +228,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setQrStatus('pending');
 
       // Open WebSocket listener for instant phone scan/approval notifications
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       // Polling remains the fallback if WebSocket construction is blocked.
       let ws:WebSocket;
-      try{ws = new WebSocket(`${protocol}//${window.location.host}/ws`);}catch{return;}
+      try{ws = new WebSocket(signalingUrl());}catch{return;}
       pairingWsRef.current = ws;
 
       ws.onopen = () => {
@@ -279,7 +279,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     const deadline=window.setTimeout(()=>controller.abort(),10000);
 
     try {
-      const resp = await fetch(`/api/pairing/poll?pid=${encodeURIComponent(sess.pairingId)}`, {
+      const resp = await apiFetch(`/api/pairing/poll?pid=${encodeURIComponent(sess.pairingId)}`, {
         cache:'no-store',signal:controller.signal,
         headers: {
           'X-Paksap-Bind': sess.browserBindToken,

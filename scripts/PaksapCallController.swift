@@ -26,8 +26,8 @@ private final class PaksapCallAudio: NSObject, WKScriptMessageHandler {
     private(set) var activeID: String?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
-              let url = message.frameInfo.request.url, url.scheme == "https",
-              url.host == "paksap.com", (url.port ?? 443) == 443,
+              let url = message.frameInfo.request.url, url.scheme == "capacitor",
+              url.host == "localhost", url.port == nil,
               url.path == "/" || url.path == "/index.html",
               let body = message.body as? [String: Any],
               let id = body["id"] as? String, !id.isEmpty, id.count <= 128,

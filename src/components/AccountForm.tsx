@@ -1,3 +1,4 @@
+import {apiFetch} from '../services/mobileTransport';
 import {ComfortControl} from './ComfortControls';
 import React,{useState,useRef,useEffect} from 'react';
 import {CheckCircle2,Eye,EyeOff,KeyRound,XCircle} from './PaksapIcons';
@@ -12,7 +13,7 @@ export function AccountForm({onSubmit,busy}:Props){
   const [submitError,setSubmitError]=useState('');
   const submitting=useRef(false);
   const [pending,setPending]=useState(false),[migrationAvailable,setMigrationAvailable]=useState(false),[migrate,setMigrate]=useState(false);
-  useEffect(()=>{const c=new AbortController();void fetch('/api/account/capability',{cache:'no-store',signal:c.signal}).then(r=>r.json()).then(cap=>{if(cap.legacyMigration===true)setMigrationAvailable(true);}).catch(()=>{});return()=>c.abort();},[]);
+  useEffect(()=>{const c=new AbortController();void apiFetch('/api/account/capability',{cache:'no-store',signal:c.signal}).then(r=>r.json()).then(cap=>{if(cap.legacyMigration===true)setMigrationAvailable(true);}).catch(()=>{});return()=>c.abort();},[]);
   const ref=useRef<HTMLFormElement|null>(null);
   const errors=accountFieldErrors(fields,register);
   const visible=(key:keyof AccountFields)=>Boolean((submitted||touched[key])&&errors[key]);

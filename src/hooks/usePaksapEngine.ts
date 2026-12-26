@@ -1,3 +1,4 @@
+import {apiFetch,signalingUrl} from '../services/mobileTransport';
 import {hasHiddenContact,type HiddenContactsLock} from '../services/hiddenContacts';
 import {voiceFile,type VoiceMeta} from '../services/voiceNote';
 import {holdAppUpdate,noteIncomingTransfer} from '../services/appUpdates';
@@ -387,7 +388,7 @@ export function usePaksapEngine() {
     const refresh = async () => {
       try {
         const token = firebaseUser ? await firebaseUser.getIdToken() : linkedPcSession?.pcSessionToken;
-        const response = await fetch('/api/ice-servers', {
+        const response = await apiFetch('/api/ice-servers', {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           cache: 'no-store',
         });
@@ -650,7 +651,7 @@ export function usePaksapEngine() {
         return;
       }
       headers.Authorization = `Bearer ${token}`;
-      const resp = await fetch('/api/devices', { headers });
+      const resp = await apiFetch('/api/devices', { headers });
       if (resp.status === 401 && linkedPcSession) {
         forgetOfflineLinked();setLinkedPcSession(null);
         setPcDeviceIdentity(null);
@@ -686,7 +687,7 @@ export function usePaksapEngine() {
     const syncPrimary = async () => {
       try {
         const idToken = await firebaseUser.getIdToken();
-        await fetch('/api/devices/register-primary', {
+        await apiFetch('/api/devices/register-primary', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -734,7 +735,7 @@ export function usePaksapEngine() {
     const heartbeat = async () => {
       if(!navigator.onLine)return;
       try {
-        const resp = await fetch('/api/linked/session', {
+        const resp = await apiFetch('/api/linked/session', {
           headers: { Authorization: `Bearer ${linkedPcSession.pcSessionToken}` },cache:'no-store',signal:AbortSignal.timeout(5000),
         });
         if (resp.status === 401) {
@@ -1472,8 +1473,7 @@ export function usePaksapEngine() {
 
   // Connect & maintain WebSocket signaling
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    const wsUrl = signalingUrl();
     let closedByUnmount = false;
     let reconnectTimer: number | null = null;
     let signalingGraceTimer: number | null = null;
@@ -3157,7 +3157,7 @@ export function usePaksapEngine() {
   const refreshCallIce=async()=>{
     try{
       const token=firebaseUser?await firebaseUser.getIdToken():linkedPcSession?.pcSessionToken;
-      const res=await fetch('/api/ice-servers',{headers:token?{Authorization:`Bearer ${token}`}:{},cache:'no-store',signal:AbortSignal.timeout(5000)});
+      const res=await apiFetch('/api/ice-servers',{headers:token?{Authorization:`Bearer ${token}`}:{},cache:'no-store',signal:AbortSignal.timeout(5000)});
       if(res.ok){
         const data=await res.json();
         if(Array.isArray(data.iceServers)&&data.iceServers.length){iceServersRef.current=data.iceServers;p2pTransportRef.current?.setIceServers(data.iceServers);}
@@ -4001,7 +4001,7 @@ export function usePaksapEngine() {
     }
     try {
       const idToken = await firebaseUser.getIdToken();
-      const resp = await fetch(
+      const resp = await apiFetch(
         `/api/pairing/inspect?pid=${encodeURIComponent(pid)}&ch=${encodeURIComponent(ch)}`,
         {
           headers: { Authorization: `Bearer ${idToken}` },
@@ -4079,7 +4079,7 @@ export function usePaksapEngine() {
         snapshot: snapshotData,
       });
 
-      const resp = await fetch('/api/pairing/approve', {
+      const resp = await apiFetch('/api/pairing/approve', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4119,7 +4119,7 @@ export function usePaksapEngine() {
     if (!firebaseUser) return;
     try {
       const idToken = await firebaseUser.getIdToken();
-      await fetch('/api/pairing/reject', {
+      await apiFetch('/api/pairing/reject', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4206,7 +4206,7 @@ export function usePaksapEngine() {
       setLinkedPcSession(session);
 
       // Fetch active linked devices using the new PC Bearer token
-      const devResp = await fetch('/api/devices', {
+      const devResp = await apiFetch('/api/devices', {
         headers: { Authorization: `Bearer ${payload.pcSessionToken}` },
       });
       if (devResp.ok) {
@@ -4226,7 +4226,7 @@ export function usePaksapEngine() {
     if (!firebaseUser) return;
     try {
       const idToken = await firebaseUser.getIdToken();
-      const response=await fetch('/api/devices/revoke', {
+      const response=await apiFetch('/api/devices/revoke', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4248,7 +4248,7 @@ export function usePaksapEngine() {
     forgetOfflineLinked();
     if (linkedPcSession) {
       try {
-        await fetch('/api/devices/logout', {
+        await apiFetch('/api/devices/logout', {
           method: 'POST',
           headers: { Authorization: `Bearer ${linkedPcSession.pcSessionToken}` },
         });

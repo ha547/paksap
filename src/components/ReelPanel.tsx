@@ -1,3 +1,4 @@
+import {apiFetch} from '../services/mobileTransport';
 import {parseReelsSponsor,sponsorBreakDue,type ReelsSponsor} from '../services/reelsSponsor';
 import React,{useEffect,useRef,useState} from 'react';
 import {ArrowDown,ArrowLeft,ArrowUp,Clapperboard,Volume2,VolumeX,X,Play,Pause,Plus,SlidersHorizontal,Trash2,CloudUpload,ExternalLink,Globe2,RotateCcw} from 'lucide-react';
@@ -17,7 +18,7 @@ function ReelViewer({reels,allowSponsors}:{reels:Reels;allowSponsors:boolean}){
   useEffect(()=>{
     if(!sponsorAllowed){setSponsor(null);setSponsorOpen(false);return;}
     const controller=new AbortController();
-    void fetch('/api/reels/sponsor',{cache:'no-store',signal:controller.signal}).then(async r=>{if(r.ok){const data=await r.json();if(!controller.signal.aborted)setSponsor(parseReelsSponsor(data.sponsor));}}).catch(()=>{});
+    void apiFetch('/api/reels/sponsor',{cache:'no-store',signal:controller.signal}).then(async r=>{if(r.ok){const data=await r.json();if(!controller.signal.aborted)setSponsor(parseReelsSponsor(data.sponsor));}}).catch(()=>{});
     return()=>controller.abort();
   },[sponsorAllowed,reels.owner]);
   const priorIndex=useRef(0),touch=useRef<number|undefined>(undefined),wheel=useRef(0),video=useRef<HTMLVideoElement>(null),closeButton=useRef<HTMLButtonElement>(null);

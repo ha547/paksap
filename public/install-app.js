@@ -9,7 +9,7 @@
   const platform = apple ? 'ios' : android ? 'android' : /Windows/i.test(ua) ? 'windows'
     : /Macintosh/i.test(ua) ? 'macos' : /CrOS/.test(ua) ? 'chromeos' : /Linux/.test(ua) ? 'linux' : 'web';
   const guidance = {
-    ios: 'On iPhone or iPad, install the web app from Safari using Share and Add to Home Screen.',
+    ios: 'Find the signed PAKSAP application for iPhone or iPad when it is released.',
     macos: 'Use Add to Dock in Safari or install the web app from Chrome.',
     android: 'Choose how to install PAKSAP on your Android device.',
     windows: 'Choose how to install PAKSAP on your Windows PC.',
@@ -30,6 +30,7 @@
     const button = $('install-web-app');
     if(button){
       button.disabled = installed || installing;
+      button.hidden = platform==='android'||platform==='ios';
       button.textContent = installed ? 'PAKSAP is installed' : installing ? 'Waiting for confirmation…' : apple ? 'How to add to Home Screen' : safariMac ? 'How to add to Dock' : 'Install web app';
     }
     const summary = $('device-summary');
@@ -94,13 +95,6 @@
     if(embedded&&event.target.closest('[data-native]')){
       event.preventDefault();
       showHelp('Open paksap.com/downloads.html in your device browser to download the app.');
-      return;
-    }
-    const ios=event.target.closest('#install-ios-app');
-    if(ios){
-      const list=$('install-ios-steps');
-      list.hidden=!list.hidden;ios.setAttribute('aria-expanded',String(!list.hidden));
-      ios.textContent=list.hidden?'Show iPhone installation steps':'Hide installation steps';
       return;
     }
     const installLink=event.target.closest('#install-web-app,[data-paksap-install]');
@@ -175,6 +169,22 @@
       info.append(details);
     }
   }
+  function renderIosRelease(release){
+    const button=$('download-ios'),info=$('ios-release-status');
+    if(!button||!info)return;
+    let url=null;
+    try{
+      const parsed=new URL(release?.storeUrl);
+      if(release.packageName==='com.paksap.app'&&Number.isSafeInteger(release.versionCode)&&release.versionCode>0&&release.versionCode<=2100000000&&parsed.origin==='https://apps.apple.com'&&!parsed.username&&!parsed.password&&!parsed.hash&&!parsed.search&&/^\/(?:[a-z]{2}\/)?app\/(?:[a-zA-Z0-9-]+\/)?id[0-9]+$/.test(parsed.pathname))url=parsed.href;
+    }catch{}
+    for(const link of platform==='ios'?[button,$('native-install')]:[button]){
+      if(!link)continue;link.hidden=!url;
+      if(url){link.href=url;link.textContent='Install from App Store';link.target='_blank';link.rel='noopener';}
+      else link.removeAttribute('href');
+    }
+    info.textContent=url?'Available through the App Store.':'The signed iOS release is not yet available.';
+    if(platform==='ios')$('native-info').textContent=info.textContent;
+  }
   async function nativeReleases(){
     if(!$('download-windows')||embedded)return;
     const serial=++request;
@@ -185,6 +195,8 @@
     }catch{/* The web installer remains usable offline. */}
     if(serial!==request)return;
     for(const os of ['android','windows'])renderRelease(os,catalog?.[os]);
+    renderIosRelease(catalog?.ios);
+    if(catalog&&!catalog.android){$('android-release-status').textContent='The signed Android release is not yet available.';if(platform==='android')$('native-info').textContent=$('android-release-status').textContent;}
     if(!catalog&&['android','windows'].includes(platform))$('native-info').textContent='Could not check app downloads. Reconnect to try again.';
   }
   function initialize(){

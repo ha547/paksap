@@ -1,5 +1,6 @@
 // Direct encrypted archive transfer over an ordered WebRTC data channel.
 // WebSocket only brokers SDP/ICE. The archive remains protected by its backup passphrase.
+import {signalingUrl} from './mobileTransport';
 import {MAX_BACKUP_BYTES} from './deviceBackup';
 export function newTransferCode(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');}
 export function transferCode(value:string){return value.trim().replace(/[\s-]/g,'').toLowerCase();}
@@ -11,7 +12,7 @@ export function transferBackup({code,file,signal,progress}:{code:string;file?:Fi
   return new Promise((resolve,reject)=>{
     const role=file?'sender':'receiver',pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
     let ws:WebSocket;
-    try{ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');}
+    try{ws=new WebSocket(signalingUrl());}
     catch(error){try{pc.close();}catch{/* already closed */}reject(error instanceof Error?error:Error('Could not initialize the transfer connection.'));return;}
     let channel:RTCDataChannel|undefined,finished=false,remoteReady=false,bytes=0,expected=0,name='paksap-transfer.paksap',chunks:ArrayBuffer[]=[],ice:RTCIceCandidateInit[]=[];
     let sentEnd=false,received:File|undefined,receiptTimer:ReturnType<typeof setTimeout>|undefined;

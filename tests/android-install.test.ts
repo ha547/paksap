@@ -24,7 +24,7 @@ test('Android exposes only verified native releases and an explicit web installa
 
 test('production release is gated on the verified persistent signing certificate',()=>{
   const ci=read('.github/workflows/ci.yml');
-  assert.match(ci,/ANDROID_PUBLIC_READY: \x24\{\{ needs\.verify\.outputs\.android_release_ready \}\}/);
+  assert.match(ci,/ANDROID_PUBLIC_READY: \x24\{\{ needs\.verify\.result == 'success' && needs\.verify\.outputs\.android_release_ready == 'true' \}\}/);
   assert.match(ci,/if \[\[ "\$ANDROID_PUBLIC_READY" == true \]\]; then\s+cp android-download\/paksap-android\.apk release-files\//);
   assert.doesNotMatch(ci,/PREVIEW="paksap-android-preview-/);
   assert.match(ci,/mv release-files\/paksap-\{android,mobile\}\.apk/);

@@ -50,9 +50,25 @@ async function storeVerified(dir:string,name:string,source:Readable,expected:str
   }finally{await rm(temp,{force:true}).catch(()=>{});}
 }
 
+/** App Store distribution is enabled only after the owner has released the
+ * signed iOS build. No unsigned archive or simulator file is installable. */
+export function iosStoreRelease(url=process.env.PAKSAP_IOS_APP_STORE_URL,build=process.env.PAKSAP_IOS_RELEASE_BUILD){
+  const versionCode=Number(build);
+  if(!url||!Number.isSafeInteger(versionCode)||versionCode<1||versionCode>2100000000)return null;
+  try{
+    const value=new URL(url);
+    if(value.origin!=='https://apps.apple.com'||value.username||value.password||value.hash||value.search||!/^\/(?:[a-z]{2}\/)?app\/(?:[a-zA-Z0-9-]+\/)?id[0-9]+$/.test(value.pathname))return null;
+    return {packageName:'com.paksap.app',versionCode,storeUrl:value.href};
+  }catch{return null;}
+}
 export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLUME_MOUNT_PATH){
+  app.get('/api/downloads/ios-release',(_req,res)=>{
+    res.set('Cache-Control','no-store');
+    const ios=iosStoreRelease();
+    return ios?res.json(ios):res.status(404).json({available:false});
+  });
   if(!volume){
-    app.get('/api/downloads/catalog',(_req,res)=>res.json({android:null,windows:null}));
+    app.get('/api/downloads/catalog',(_req,res)=>res.json({android:null,windows:null,ios:iosStoreRelease()}));
     return;
   }
   const dir=path.resolve(volume,'website-downloads');
@@ -88,7 +104,7 @@ export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLU
   app.get('/api/downloads/catalog',async(_req,res)=>{
     const [mobile,setup]=await Promise.all([release('paksap-mobile.apk'),release('paksap-setup.exe')]);
     const windows=setup??await release('paksap-windows.zip');
-    res.set('Cache-Control','public, max-age=60').json({android:mobile,windows});
+    res.set('Cache-Control','public, max-age=60').json({android:mobile,windows,ios:iosStoreRelease()});
   });
   app.get('/downloads/files/:file',async(req,res)=>{
     const file=req.params.file;

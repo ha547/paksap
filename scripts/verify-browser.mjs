@@ -320,7 +320,7 @@ try {
   // Verify the website installation path without downloading or launching an APK.
   await send('Page.navigate',{url:origin+'/downloads.html#android'});
   await waitUntil(()=>evaluate("document.readyState==='complete' && !!document.getElementById('install-web-app')"),'Android installation page');
-  const installLayout=await evaluate(`(()=>({noPackage:!document.querySelector('a[href*=".apk"]')&&!document.body.innerText.includes('APK'),fits:document.documentElement.scrollWidth<=innerWidth+1,button:!!document.getElementById('install-web-app'),fallbackHidden:document.getElementById('install-web-fallback').hidden}))()`);
+  const installLayout=await evaluate(`(()=>({noPackage:!document.querySelector('a[href*=".apk"]'),fits:document.documentElement.scrollWidth<=innerWidth+1,button:!!document.getElementById('install-web-app'),fallbackHidden:document.getElementById('install-web-fallback').hidden}))()`);
   if(!installLayout.noPackage||!installLayout.fits||!installLayout.button||!installLayout.fallbackHidden)throw new Error('Installation screen regression: '+JSON.stringify(installLayout));
   await evaluate("Object.defineProperty(navigator,'install',{configurable:true,value:undefined})");
   await evaluate("document.getElementById('install-web-app').click()");
@@ -331,9 +331,8 @@ try {
   if(simulatedInstall.automatic!==0||simulatedInstall.count!==1||!simulatedInstall.prevented||!simulatedInstall.status.includes('Installation requested'))throw new Error('User-initiated install prompt regression: '+JSON.stringify(simulatedInstall));
   await evaluate("window.dispatchEvent(new Event('appinstalled'))");
   await waitUntil(()=>evaluate("document.getElementById('install-web-app').disabled&&document.getElementById('install-web-status').textContent.includes('PAKSAP is installed')"),'installed state');
-  await evaluate("document.getElementById('install-ios-app').click()");
-  await waitUntil(()=>evaluate("!document.getElementById('install-ios-steps').hidden&&document.getElementById('install-ios-app').getAttribute('aria-expanded')==='true'"),'iOS install instructions');
-  console.log('320px downloads, Android install dialog and iOS guided install: PASS');
+  await waitUntil(()=>evaluate("document.getElementById('download-ios').hidden&&document.getElementById('ios-release-status').textContent.includes('not yet available')"),'iOS correctly withholds an unsigned package');
+  console.log('320px downloads, web install dialog and native iOS release gate: PASS');
 
   await send('Page.navigate',{url:origin+'/tests/browser-device-outbox.html'});
   await ready();
