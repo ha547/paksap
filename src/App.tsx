@@ -177,7 +177,9 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   },[appearance]);
   const [profileFocus,setProfileFocus]=useState(0);
   const openMyProfile=()=>{setShowWorkspaceMenu(false);setProfileFocus(v=>v+1);setNavTab('settings');};
-  const openProfilePhoto=()=>{setShowWorkspaceMenu(false);if(engine.firebaseUser&&hiddenLock?.profileShortcut!==false)openPrivate();else openMyProfile();};
+  // Keep the existing saved shortcut preference for compatibility with already-created PINs.
+  const logoShortcutAllowed=Boolean(engine.firebaseUser)&&hiddenLock?.profileShortcut!==false&&!engine.isAppLocked;
+  const openLogoPrivate=()=>{if(logoShortcutAllowed){setShowWorkspaceMenu(false);openPrivate();}};
   const [quickReact,setQuickReact]=useState<{id:string;x:number;y:number}|null>(null);
   const [quickAction,setQuickAction]=useState('');
   const [selectedMessageIds,setSelectedMessageIds]=useState<string[]>([]);
@@ -831,7 +833,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
       {/* Desktop Left Navigation Rail */}
       <aside className="paksap-desktop-rail hidden min-[960px]:flex w-[68px] shrink-0 bg-[#202C33] border-r border-[#2A3942] flex-col items-center justify-between py-4">
         <div className="flex flex-col items-center gap-4 w-full">
-          <img src="/paksap-icon-192.png" alt="PAKSAP" className="w-12 h-12 object-contain paksap-brand-mark"/>
+          {logoShortcutAllowed?<button type="button" aria-label="Paksap" onClick={openLogoPrivate} className="w-12 h-12 shrink-0 p-0 bg-transparent border-0 rounded-lg focus-visible:ring-2 focus-visible:ring-[#42dbc0]"><img src="/paksap-icon-192.png" alt="" className="w-12 h-12 object-contain paksap-brand-mark"/></button>:<img src="/paksap-icon-192.png" alt="PAKSAP" className="w-12 h-12 object-contain paksap-brand-mark"/>}
 
           <nav aria-label="Main navigation" className="paksap-desktop-nav flex flex-col items-center gap-2 w-full px-2">
             {navItems.map((item) => {
@@ -875,7 +877,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             </button>
           )}
           <button
-            onClick={openProfilePhoto}
+            onClick={openMyProfile}
             title={engine.profile.displayName}
             className="w-9 h-9 rounded-full bg-[#111B21] border border-[#2A3942] overflow-hidden flex items-center justify-center text-xs font-semibold text-[#E9EDEF]"
           >
@@ -904,7 +906,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         <Suspense fallback={<div className="flex-1 flex items-center justify-center text-[#AEBAC1]">Loading settings...</div>}>
           <SettingsView
           businessSettings={<BusinessProfileSettings promotions={promotions}/>}
-          locationSettings={<>{offlineNotice}{engine.firebaseUser&&<section className="rounded-xl border border-[var(--ps-line)] bg-[var(--ps-surface)] p-4 space-y-3"><h2 className="font-semibold flex gap-2 items-center"><Lock size={18}/> Private contacts</h2><button type="button" className="ps-social-secondary" onClick={()=>openPrivate()}>Open private contacts</button><button type="button" className="ps-social-secondary" onClick={()=>openPrivate(true)}>Profile picture shortcut: {hiddenLock?.profileShortcut===false?'Off':'On'}</button></section>}<StatusPrivacySettings social={publicSocial}/><button type="button" className="ps-social-secondary" onClick={()=>setNavTab('reels')}>Manage saved reels</button><PromotionPrivacySettings promotions={promotions}/><LocationSettings social={social} contactCount={engine.contacts.filter(c=>social.canShare(c.contactUid)).length}/></>}
+          locationSettings={<>{offlineNotice}{engine.firebaseUser&&<section className="rounded-xl border border-[var(--ps-line)] bg-[var(--ps-surface)] p-4 space-y-3"><h2 className="font-semibold flex gap-2 items-center"><Lock size={18}/> Private contacts</h2><button type="button" className="ps-social-secondary" onClick={()=>openPrivate()}>Open private contacts</button><button type="button" className="ps-social-secondary" onClick={()=>openPrivate(true)}>Paksap logo shortcut: {hiddenLock?.profileShortcut===false?'Off':'On'}</button></section>}<StatusPrivacySettings social={publicSocial}/><button type="button" className="ps-social-secondary" onClick={()=>setNavTab('reels')}>Manage saved reels</button><PromotionPrivacySettings promotions={promotions}/><LocationSettings social={social} contactCount={engine.contacts.filter(c=>social.canShare(c.contactUid)).length}/></>}
           profileFocus={profileFocus}
           appearance={appearance} onAppearanceChange={setAppearance} wallpaperImage={wallpaper.image} wallpaperLoading={wallpaper.loading} onWallpaperChange={wallpaper.change}
           profile={engine.profile}
@@ -938,7 +940,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           >
             <header className="paksap-workspace-header">
               <h1 className="paksap-workspace-title" title={navTab==='chats'?'Paksap':navTab==='calls'?'Encrypted Calls':navTab==='contacts'?'Contacts':'Blocked Contacts'}>
-                {navTab==='chats'?<><img src="/paksap-icon-192.png?v=3" alt="" className="paksap-workspace-logo"/><span>Paksap</span></>:
+                {navTab==='chats'?<>{logoShortcutAllowed?<button type="button" aria-label="Paksap" onClick={openLogoPrivate} className="inline-flex items-center justify-center shrink-0 p-0 bg-transparent border-0 rounded-md focus-visible:ring-2 focus-visible:ring-[#42dbc0]"><img src="/paksap-icon-192.png?v=3" alt="" className="paksap-workspace-logo"/></button>:<img src="/paksap-icon-192.png?v=3" alt="" className="paksap-workspace-logo"/>}<span>Paksap</span></>:
                   <span>{navTab==='calls'?'Encrypted Calls':navTab==='contacts'?'Contacts':'Blocked Contacts'}</span>}
               </h1>
 
@@ -963,7 +965,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               >
                 <UserPlus size={21}/>
               </button>
-              <button type="button" onClick={openProfilePhoto} aria-label="Open My Profile" title="My Profile" className="paksap-header-profile bg-[#183C37] text-[#9AF0CF] grid place-items-center overflow-hidden font-semibold focus-visible:ring-2 focus-visible:ring-[#42dbc0]">
+              <button type="button" onClick={openMyProfile} aria-label="Open My Profile" title="My Profile" className="paksap-header-profile bg-[#183C37] text-[#9AF0CF] grid place-items-center overflow-hidden font-semibold focus-visible:ring-2 focus-visible:ring-[#42dbc0]">
                 {engine.profile.photoUrl?<img src={engine.profile.photoUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer"/>:<MonogramAvatar name={engine.profile.displayName}/>}
               </button></div>
             </header>

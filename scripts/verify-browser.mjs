@@ -352,7 +352,7 @@ try {
     console.log('Responsive branded header '+width+'x'+height+': PASS');
   }
   await send('Emulation.setDeviceMetricsOverride',{width:320,height:640,deviceScaleFactor:1,mobile:false});
-  // The profile photo intentionally opens the private PIN flow until the owner disables it.
+  // The logo opens the private PIN flow until the owner disables it; profile always opens normally.
   const privateDialog = 'section[aria-labelledby="hidden-contacts-title"]';
   const enterPrivatePin = async (...values) => {
     await evaluate(`(()=>{const fields=[...document.querySelectorAll(${JSON.stringify(privateDialog+' input[type=password]')})];${JSON.stringify(values)}.forEach((value,i)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(fields[i],value);fields[i].dispatchEvent(new Event('input',{bubbles:true}));});})()`);
@@ -361,31 +361,42 @@ try {
   };
   const privateButton = async (label) => evaluate(`[...document.querySelectorAll(${JSON.stringify(privateDialog+' button')})].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   await evaluate(`document.querySelector('[aria-label="Open My Profile"]').click()`);
-  await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Create private PIN'`),'Private PIN setup from profile photo');
+  await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="My Profile"]')&&!document.querySelector('#hidden-contacts-title')`),'Profile photo always opens normal profile');
+  await evaluate(`Array.from(document.querySelectorAll('[data-nav="chats"]')).find(b=>b.getClientRects().length).click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('.paksap-workspace-title button[aria-label="Paksap"]')`),'Logo shortcut is visible');
+  await evaluate(`document.querySelector('.paksap-workspace-title button[aria-label="Paksap"]').click()`);
+  await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Create private PIN'`),'Private PIN setup from Paksap logo');
   await enterPrivatePin('0427','0427');
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Private contacts'`),'Four-digit PIN created');
   await privateButton('Lock and close');
-  await evaluate(`document.querySelector('[aria-label="Open My Profile"]').click()`);
+  await evaluate(`document.querySelector('.paksap-workspace-title button[aria-label="Paksap"]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Enter private PIN'`),'Private contacts relocked');
   await enterPrivatePin('1111');
   await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog+' [role=alert]')})?.textContent==='Incorrect PIN.'`),'Incorrect PIN rejected');
   await enterPrivatePin('0427');
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Private contacts'`),'Correct PIN unlocks');
   await evaluate(`document.querySelector(${JSON.stringify(privateDialog+' input[type=checkbox]')}).click()`);
-  await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog+' input[type=checkbox]')})?.checked===false`),'Profile picture shortcut disabled');
+  await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog+' input[type=checkbox]')})?.checked===false`),'Paksap logo shortcut disabled');
   await privateButton('Lock and close');
+  await waitUntil(()=>evaluate(`!document.querySelector('.paksap-workspace-title button[aria-label="Paksap"]')&&!!document.querySelector('.paksap-workspace-logo')`),'Disabled logo is an ordinary static image');
   await evaluate(`document.querySelector('[aria-label="Open My Profile"]').click()`);
-  await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="My Profile"]')&&document.activeElement===document.querySelector('[aria-label="My Profile"]')`),'My Profile quick access with shortcut disabled');
+  await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="My Profile"]')&&document.activeElement===document.querySelector('[aria-label="My Profile"]')&&!document.querySelector('#hidden-contacts-title')`),'My Profile quick access with shortcut disabled');
   await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open private contacts').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Enter private PIN'`),'Private contacts still accessible from Settings');
   await enterPrivatePin('0427');
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Private contacts'`),'Settings PIN unlock');
   await evaluate(`document.querySelector(${JSON.stringify(privateDialog+' input[type=checkbox]')}).click()`);
-  await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog+' input[type=checkbox]')})?.checked===true`),'Profile picture shortcut restored');
+  await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog+' input[type=checkbox]')})?.checked===true`),'Paksap logo shortcut restored');
   await privateButton('Lock and close');
   await evaluate(`Array.from(document.querySelectorAll('[data-nav="chats"]')).find(b=>b.getClientRects().length).click()`);
   await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="Open My Profile"]')`),'Back to chats');
-  console.log('Private PIN setup, wrong PIN rejection, relock, settings access and normal profile shortcut: PASS');
+  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+  await waitUntil(()=>evaluate(`document.querySelector('.paksap-desktop-rail button[aria-label="Paksap"]')?.getClientRects().length>0`),'Desktop logo shortcut');
+  await evaluate(`document.querySelector('.paksap-desktop-rail button[aria-label="Paksap"]').click()`);
+  await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Enter private PIN'`),'Desktop logo requests existing PIN');
+  await evaluate(`document.querySelector('[aria-label="Close and lock private contacts"]').click()`);
+  await send('Emulation.setDeviceMetricsOverride',{width:320,height:640,deviceScaleFactor:1,mobile:false});
+  console.log('Private PIN setup, wrong PIN rejection, relock, settings access, mobile and desktop logos, normal profile behavior: PASS');
   await evaluate(`(()=>{const input=document.querySelector('[aria-label="Search chats and contacts"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'not-a-real-contact-xyz');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await waitUntil(()=>evaluate(`document.querySelector('.paksap-inbox-empty')?.textContent.includes('No matching contacts')`),'Search empty state');
   await evaluate(`document.querySelector('[aria-label="Clear search"]').click()`);
@@ -437,7 +448,7 @@ try {
   await waitUntil(()=>evaluate(`!document.querySelector('[role="dialog"][aria-label="Exit PAKSAP"]')`),'Back cancels explicit exit');
   console.log('Contact photo custom/restore, nested dialog Back, browser/system Back, home protection and exit confirmation: PASS');
   console.log('Request inbox, spam move, decline without blocked-list entry and acceptance: PASS');
-  await evaluate(`document.querySelector('[aria-label="Open My Profile"]').click()`);
+  await evaluate(`document.querySelector('.paksap-workspace-title button[aria-label="Paksap"]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Enter private PIN'`),'Open private area for accepted contact');
   await enterPrivatePin('0427');
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Private contacts'`),'Unlock for hidden contact selection');
@@ -449,7 +460,7 @@ try {
   await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog)})?.textContent.includes('Accept request fixture')`),'Hidden contact listed under PIN');
   await privateButton('Lock and close');
   await waitUntil(()=>evaluate(`![...document.querySelectorAll('.paksap-inbox-row')].some(b=>b.textContent.includes('Accept request fixture'))`),'Hidden contact absent from ordinary inbox');
-  await evaluate(`document.querySelector('[aria-label="Open My Profile"]').click()`);
+  await evaluate(`document.querySelector('.paksap-workspace-title button[aria-label="Paksap"]').click()`);
   await waitUntil(()=>evaluate(`document.querySelector('#hidden-contacts-title')?.textContent==='Enter private PIN'`),'Reopen private area to unhide');
   await enterPrivatePin('0427');
   await waitUntil(()=>evaluate(`document.querySelector(${JSON.stringify(privateDialog)})?.textContent.includes('Accept request fixture')`),'Hidden contact remains saved');
