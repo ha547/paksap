@@ -61,7 +61,31 @@ export function iosStoreRelease(url=process.env.PAKSAP_IOS_APP_STORE_URL,build=p
     return {packageName:'com.paksap.app',versionCode,storeUrl:value.href};
   }catch{return null;}
 }
+// One frozen, independently installable preview. Never treat its disposable
+// signer as the production update signer or overwrite an installed app.
+const androidPreviewSha='6dce82e6308e0e81c9f2aa19b1a4888755cdb0c9824f6990950824f2b174319e';
+export function installIndependentAndroidPreview(app:Express,root=path.resolve(process.cwd(),'mobile-releases')){
+  const file=path.join(root,'PAKSAP-Android-Preview.apk');
+  let verified:{key:string;valid:Promise<boolean>}|undefined;
+  app.get('/downloads/android-independent-preview',async(_req,res)=>{
+    try{
+      const info=await stat(file);
+      if(!info.isFile()||info.size!==5073368)throw Error('Preview unavailable');
+      const key=[info.ino,info.mtimeMs,info.ctimeMs,info.size].join('/');
+      if(verified?.key!==key)verified={key,valid:(async()=>{
+        const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);
+        return hash.digest('hex')===androidPreviewSha;
+      })().catch(()=>false)};
+      if(!await verified.valid)throw Error('Preview integrity check failed');
+      res.setHeader('Cache-Control','public, max-age=300');
+      res.setHeader('X-Content-Type-Options','nosniff');
+      res.type('application/vnd.android.package-archive');
+      res.download(file,'PAKSAP-Android-Preview.apk',error=>{if(error&&!res.headersSent)res.sendStatus(404);});
+    }catch{if(!res.headersSent)res.status(404).send('The independent Android preview is unavailable.');}
+  });
+}
 export function installSiteDownloads(app:Express,volume=process.env.RAILWAY_VOLUME_MOUNT_PATH){
+  installIndependentAndroidPreview(app);
   app.get('/api/downloads/ios-release',(_req,res)=>{
     res.set('Cache-Control','no-store');
     const ios=iosStoreRelease();

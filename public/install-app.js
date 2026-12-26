@@ -182,7 +182,7 @@
       if(url){link.href=url;link.textContent='Install from App Store';link.target='_blank';link.rel='noopener';}
       else link.removeAttribute('href');
     }
-    info.textContent=url?'Available through the App Store.':'The signed iOS release is not yet available.';
+    info.textContent=url?'Available through the App Store.':'The signed iOS release is not yet available. Apple distribution signing is required.';
     if(platform==='ios')$('native-info').textContent=info.textContent;
   }
   async function nativeReleases(){
@@ -196,7 +196,7 @@
     if(serial!==request)return;
     for(const os of ['android','windows'])renderRelease(os,catalog?.[os]);
     renderIosRelease(catalog?.ios);
-    if(catalog&&!catalog.android){$('android-release-status').textContent='The signed Android release is not yet available.';if(platform==='android')$('native-info').textContent=$('android-release-status').textContent;}
+    if(catalog&&!catalog.android){$('android-release-status').textContent='The production-signed Android release is not yet available. An independent Android preview is available below.';if(platform==='android')$('native-info').textContent=$('android-release-status').textContent;}
     if(!catalog&&['android','windows'].includes(platform))$('native-info').textContent='Could not check app downloads. Reconnect to try again.';
   }
   function initialize(){
