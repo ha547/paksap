@@ -17,7 +17,8 @@ import {BusinessProfileSettings,PromotionPrivacySettings,PromotionDirectory} fro
 import {useGroupCallInvitations} from './hooks/useGroupCallInvitations';
 import {ComfortControl,QuickCallDialog} from './components/ComfortControls';
 import {CallContactPicker} from './components/CallContactPicker';
-import type {SavedGroup} from './services/managedGroups';
+import type {SavedGroup,ManagedGroup} from './services/managedGroups';
+import {useWorkspaceGroups,NewGroupDialog,GroupChatWorkspace} from './components/GroupChatWorkspace';
 import {useSocialFeatures} from './hooks/useSocialFeatures';
 import {ContactLocationPanel,ChatAttachmentMenu,ChatLocationMessages,LocationSettings,LocationCard,UpdatesView,StatusPrivacySettings} from './components/SocialPanels';
 import {parseCurrentLocation} from './services/socialProtocol';
@@ -301,6 +302,16 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const [showGroups,setShowGroups]=useState(Boolean(groupInvite));
   const [groupCallActive,setGroupCallActive]=useState(false);
   const [acceptedGroup,setAcceptedGroup]=useState<SavedGroup>();
+  const workspaceGroups=useWorkspaceGroups(engine.isAppLocked?'':engine.activeUid||'');
+  const [groupChatId,setGroupChatId]=useState('');
+  const [newGroupOpen,setNewGroupOpen]=useState(false);
+  const [groupInfoId,setGroupInfoId]=useState('');
+  const [groupNotice,setGroupNotice]=useState('');
+  const activeGroup=navTab==='chats'?workspaceGroups.find(g=>g.id===groupChatId):undefined;
+  useEffect(()=>{setGroupChatId('');setNewGroupOpen(false);setGroupInfoId('');setGroupNotice('');},[engine.activeUid,engine.isAppLocked]);
+  useEffect(()=>{if(navTab!=='chats')setGroupChatId('');},[navTab]);
+  useAppBackLayer(newGroupOpen,140,()=>{setNewGroupOpen(false);return true;});
+
   const [addCallContacts,setAddCallContacts]=useState(false);
   const [initialCallTargets,setInitialCallTargets]=useState<string[]>([]);
   const callContacts=publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}));
@@ -308,13 +319,13 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   useEffect(()=>{setAddCallContacts(false);},[engine.activeCall?.callId]);
   const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,contacts:ringContacts,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
   useEffect(()=>{if(engine.activeCall||groupRinging.incoming)setPrivatePanel(null);},[engine.activeCall?.callId,groupRinging.incoming]);
-  useEffect(()=>{if(!showGroups){setAcceptedGroup(undefined);setInitialCallTargets([]);}},[showGroups]);
+  useEffect(()=>{if(!showGroups){setAcceptedGroup(undefined);setInitialCallTargets([]);setGroupInfoId('');}},[showGroups]);
 
   useEffect(()=>{if(engine.isAppLocked||(!engine.activeUid&&!groupInvite))setShowGroups(false);},[engine.isAppLocked,engine.activeUid,groupInvite]);
   const [showLinkScanner, setShowLinkScanner] = useState(false);
   // A ready release may wait for a draft, call, encrypted transfer or a
   // settings workflow, but never erase in-memory work to refresh the UI.
-  useLayoutEffect(()=>setAppUpdateGuard((manualDomainSwitch)=>engine.authReady&&!engine.signingIn&&!engine.activeCall&&!groupCallActive&&!showGroups&&!groupRinging.incoming&&
+  useLayoutEffect(()=>setAppUpdateGuard((manualDomainSwitch)=>engine.authReady&&!engine.signingIn&&!engine.activeCall&&!groupCallActive&&!showGroups&&!groupRinging.incoming&&!newGroupOpen&&
     !isSending&&!isRecordingVoice&&!editingMessage&&!messageActionBusy&&!forwardBusy&&!bulkBusy&&!quickBackup&&!showChatExport&&!showLinkScanner&&
     !showLocation&&!attachMode&&(manualDomainSwitch||navTab!=='settings')&&navTab!=='updates'&&navTab!=='reels'&&
     !Object.values(draftsRef.current).some(text=>text.length>0)&&!Object.values(unsentTexts).some(items=>items.length>0)&&!Object.values(preparingTexts).some(n=>n>0)));
@@ -350,10 +361,10 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   useEffect(()=>{if(!mobileShowChat&&!wideLayout)setShowInfoDrawer(false);},[mobileShowChat,wideLayout]);
   useEffect(()=>{const query=matchMedia('(min-width: 960px)');const update=()=>setWideLayout(query.matches);query.addEventListener('change',update);return()=>query.removeEventListener('change',update);},[]);
   useEffect(()=>{
-    const update=()=>engine.setViewedPeer(!engine.isAppLocked&&!lockedHiddenPeer&&document.visibilityState==='visible'&&navTab!=='settings'&&navTab!=='updates'&&navTab!=='reels'&&(wideLayout||mobileShowChat)?engine.activePeerUid:'');
+    const update=()=>engine.setViewedPeer(!engine.isAppLocked&&!lockedHiddenPeer&&document.visibilityState==='visible'&&!groupChatId&&navTab!=='settings'&&navTab!=='updates'&&navTab!=='reels'&&(wideLayout||mobileShowChat)?engine.activePeerUid:'');
     const leave=()=>engine.setViewedPeer('');
     update();document.addEventListener('visibilitychange',update);window.addEventListener('pagehide',leave);return()=>{document.removeEventListener('visibilitychange',update);window.removeEventListener('pagehide',leave);};
-  },[engine.activePeerUid,engine.isAppLocked,lockedHiddenPeer,navTab,wideLayout,mobileShowChat,engine.setViewedPeer]);
+  },[engine.activePeerUid,engine.isAppLocked,lockedHiddenPeer,navTab,wideLayout,mobileShowChat,groupChatId,engine.setViewedPeer]);
   useEffect(()=>{if(!engine.lastAlert)return;const timer=window.setTimeout(engine.dismissAlert,6500);return()=>clearTimeout(timer);},[engine.lastAlert,engine.dismissAlert]);
   const unreadTotal=publicContacts.filter(c=>!isPendingContact(c)).reduce((sum,c)=>sum+Math.max(engine.unreadByPeer[c.contactUid]||0,c.manuallyUnread?1:0),0);
 
@@ -815,12 +826,12 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     <div className="paksap-workspace w-full bg-[#0B141A] text-[#E9EDEF] flex flex-col min-[960px]:flex-row overflow-hidden">
       {!engine.isAppLocked&&<ChatgptConnectionPanel key={engine.activeUid} user={isOwnedUser(engine.firebaseUser)?engine.firebaseUser:undefined} name={engine.profile.displayName}/>}
       {actionStatus&&<div role="status" className="fixed bottom-[max(100px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[80] w-max max-w-[90vw] rounded-xl bg-[#17383d] text-[#f1fffd] border border-[#396169] px-4 py-3 text-sm shadow-lg">{actionStatus}</div>}
-      {engine.lastAlert&&!hiddenIds.has(engine.lastAlert.peerUid)&&!engine.isAppLocked&&<div role="status" className="fixed z-[60] top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(92%,24rem)] bg-[#202C33] border border-[#34505b] rounded-xl shadow-xl flex items-center gap-2 p-3"><Bell className="w-5 h-5 shrink-0 text-[#00A884]"/><button className="flex-1 min-w-0 text-left text-sm" onClick={()=>{engine.setActivePeerUid(engine.lastAlert!.peerUid);setNavTab('chats');setMobileShowChat(true);engine.dismissAlert();}}>{engine.lastAlert.kind==='contact'?'New contact request':'New encrypted message'}</button><button className="text-xs text-[#AEBAC1] shrink-0" onClick={engine.dismissAlert}>Dismiss</button></div>}
+      {engine.lastAlert&&!hiddenIds.has(engine.lastAlert.peerUid)&&!engine.isAppLocked&&<div role="status" className="fixed z-[60] top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(92%,24rem)] bg-[#202C33] border border-[#34505b] rounded-xl shadow-xl flex items-center gap-2 p-3"><Bell className="w-5 h-5 shrink-0 text-[#00A884]"/><button className="flex-1 min-w-0 text-left text-sm" onClick={()=>{setGroupChatId('');engine.setActivePeerUid(engine.lastAlert!.peerUid);setNavTab('chats');setMobileShowChat(true);engine.dismissAlert();}}>{engine.lastAlert.kind==='contact'?'New contact request':'New encrypted message'}</button><button className="text-xs text-[#AEBAC1] shrink-0" onClick={engine.dismissAlert}>Dismiss</button></div>}
       {engine.authError&&<div role="alert" className="fixed z-[70] top-4 left-1/2 -translate-x-1/2 w-[min(90vw,32rem)] rounded-lg bg-[#44232A] border border-[#EA4335] px-4 py-3 text-sm shadow-xl flex gap-3 items-center"><span className="flex-1">{engine.authError}</span><button aria-label="Dismiss alert" onClick={engine.dismissAuthError} className="min-w-9 min-h-9 grid place-items-center shrink-0"><X size={19}/></button></div>}
       {exitControls}
       {privatePanel&&privatePanel.owner===engine.activeUid&&engine.firebaseUser&&!engine.isAppLocked&&<HiddenContactsPanel key={engine.activeUid} lock={hiddenLock} contacts={engine.contacts} blocked={engine.blockedUidSet} save={engine.saveHiddenContacts} preferenceOnly={privatePanel.preferences} onClose={closePrivate} onChat={peer=>{
         if(!hiddenIds.has(peer)||!engine.activeUid)return;
-        setPrivatePanel(null);setPrivateGrant({owner:engine.activeUid,peer});setNavTabState('chats');setMobileShowChatState(true);setSearchQuery('');setShowInfoDrawer(false);engine.setActivePeerUid(peer);
+        setPrivatePanel(null);setPrivateGrant({owner:engine.activeUid,peer});setNavTabState('chats');setMobileShowChatState(true);setSearchQuery('');setShowInfoDrawer(false);setGroupChatId('');engine.setActivePeerUid(peer);
       }}/>}
       {!engine.activeCall&&!groupCallActive&&engine.rejoinCandidate&&!hiddenIds.has(engine.rejoinCandidate.peerUid)&&engine.contacts.some(c=>c.contactUid===engine.rejoinCandidate?.peerUid)&&<section aria-label="Interrupted call" className="fixed z-[55] top-[max(8px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(94vw,26rem)] rounded-xl border border-[var(--ps-line)] bg-[var(--ps-surface)] text-[var(--ps-text)] p-3 shadow-xl"><div className="flex gap-2 items-start"><div className="min-w-0 flex-1"><p className="font-semibold text-sm">Interrupted {engine.rejoinCandidate.mediaType==='video'?'video':'voice'} call</p><p className="text-xs text-[var(--ps-muted)] break-words">{engine.contacts.find(c=>c.contactUid===engine.rejoinCandidate?.peerUid)?.alias} · {online&&!engine.canRejoin?'Connecting to Paksap…':engine.presenceMap[engine.rejoinCandidate.peerUid]?.online?'Available to rejoin':online?'Try again when your contact is available':'Reconnect to the internet to rejoin'}</p></div><button type="button" aria-label="Dismiss interrupted call" onClick={engine.dismissRejoin} className="min-w-10 min-h-10 grid place-items-center"><X size={18}/></button></div><button type="button" disabled={!online||!engine.canRejoin} onClick={()=>void engine.rejoinCall()} className="w-full mt-2 min-h-11 rounded-lg font-semibold bg-[var(--ps-primary)] text-[var(--ps-on-primary)] disabled:opacity-50">Rejoin call</button></section>}
       {voice.state&&<section role="region" aria-label="Ongoing voice playback" className="paksap-voice-dock">
@@ -831,7 +842,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         <button type="button" aria-label={'Playback speed '+voice.state.speed+'x; change speed'} title="Change playback speed" onClick={voice.changeSpeed} className="paksap-voice-speed">{voice.state.speed}×</button>
         <button type="button" aria-label="Stop voice playback" title="Stop voice playback" onClick={voice.stop} className="paksap-voice-stop"><X size={21}/></button>
       </section>}
-      {Object.entries(social.requests).filter(([peer,r])=>!hiddenIds.has(peer)&&r.direction==='incoming'&&!(peer===engine.activePeerUid&&navTab==='chats'&&(mobileShowChat||wideLayout)&&!showInfoDrawer)).slice(0,1).map(([peer])=><button key={peer} type="button" className="ps-location-alert" onClick={()=>{setNavTab('chats');engine.setActivePeerUid(peer);setMobileShowChat(true);requestAnimationFrame(scrollToLatest);}}><MapPin size={20}/><span className="flex-1 text-left">Location request from {engine.contacts.find(c=>c.contactUid===peer)?.alias||'a contact'}. View request.</span></button>)}
+      {Object.entries(social.requests).filter(([peer,r])=>!hiddenIds.has(peer)&&r.direction==='incoming'&&!(peer===engine.activePeerUid&&navTab==='chats'&&(mobileShowChat||wideLayout)&&!showInfoDrawer)).slice(0,1).map(([peer])=><button key={peer} type="button" className="ps-location-alert" onClick={()=>{setNavTab('chats');setGroupChatId('');engine.setActivePeerUid(peer);setMobileShowChat(true);requestAnimationFrame(scrollToLatest);}}><MapPin size={20}/><span className="flex-1 text-left">Location request from {engine.contacts.find(c=>c.contactUid===peer)?.alias||'a contact'}. View request.</span></button>)}
 
 
       {/* Desktop Left Navigation Rail */}
@@ -957,6 +968,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                 <button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);void handleCopyMyCode();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Copy size={17}/> Copy my ID</button>
                 <button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);void handleShareMyCode();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Share2 size={17}/> Share my ID</button>
                 {!engine.isLinkedPcSession&&<><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setQuickBackup('backup');}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><CloudUpload size={17}/> Back up</button><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setQuickBackup('restore');}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><CloudDownload size={17}/> Restore</button><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setShowLinkScanner(true);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Link2 size={17}/> Link device</button></>}
+                <button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setNewGroupOpen(true);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Users size={17}/> New group</button>
                 {(navTab==='contacts'||navTab==='chats')&&<button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setSelectingContacts(true);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Check size={17}/> Select contacts</button>}
                 <button role="menuitem" type="button" onClick={()=>{setSearchQuery('');setNavTab('blocked');setMobileShowChat(false);setShowWorkspaceMenu(false);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Ban size={17}/> Blocked contacts{publicBlocked.length>0?' ('+publicBlocked.length+')':''}</button>
                 <button role="menuitem" type="button" aria-label="Exit PAKSAP" onClick={()=>{setShowWorkspaceMenu(false);openExit();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><LogOut size={17}/> Exit Paksap</button>
@@ -972,7 +984,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               <div className="ps-inbox-intro-heading"><h2>{navTab==='chats'?'Your chats':navTab==='calls'?'Call someone':'Your contacts'}</h2><ComfortControl compact/></div>
               <div className="ps-quick-actions">
                 {navTab!=='calls'&&<button type="button" aria-label="Connect" title="Add a contact by their PAKSAP ID" onClick={()=>setShowAddModal(true)} className="ps-quick-action ps-quick-action-main"><span className="ps-quick-action-icon"><UserPlus size={22}/></span><span><strong>Add contact</strong><small>Connect by ID</small></span></button>}
-                <button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setQuickCallOpen(true)} className={'ps-quick-action '+(navTab==='calls'?'ps-quick-action-main':'')}><span className="ps-quick-action-icon"><PhoneCall size={22}/></span><span><strong>Make a call</strong><small>Voice or video</small></span></button>
+                {navTab==='chats'?<button type="button" onClick={()=>setNewGroupOpen(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>New group</strong><small>Choose contacts</small></span></button>:<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setQuickCallOpen(true)} className={'ps-quick-action '+(navTab==='calls'?'ps-quick-action-main':'')}><span className="ps-quick-action-icon"><PhoneCall size={22}/></span><span><strong>Make a call</strong><small>Voice or video</small></span></button>}
                 {navTab==='calls'&&<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setShowGroups(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>Group calls</strong><small>Call together</small></span></button>}
               </div>
             </div>}
@@ -995,7 +1007,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             </div>
 
             {navTab==='chats'&&<div className="paksap-inbox-filters p-3 space-y-2">
-              <div className="flex gap-2 flex-wrap" role="group" aria-label="Chat filters"><button type="button" aria-pressed={inboxFilter==='normal'&&!unreadOnly&&!archivedOnly} onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}} className={'min-h-9 rounded-full px-4 text-xs font-medium '+(inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>All</button><button type="button" aria-pressed={inboxFilter==='normal'&&unreadOnly&&!archivedOnly} onClick={()=>{setInboxFilter('normal');setUnreadOnly(true);setArchivedOnly(false);}} className={'min-h-9 rounded-full px-4 text-xs font-medium '+(inboxFilter==='normal'&&unreadOnly&&!archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Unread{unreadTotal>0?' ('+Math.min(unreadTotal,99)+')':''}</button><button type="button" aria-pressed={inboxFilter==='normal'&&archivedOnly} onClick={()=>{setInboxFilter('normal');setArchivedOnly(true);setUnreadOnly(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='normal'&&archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Archive</button><button type="button" disabled={Boolean(engine.activeCall)} onClick={()=>setShowGroups(true)} className="min-h-9 rounded-full px-3 text-xs font-medium bg-[#202C33] disabled:opacity-40">Group calls</button><button type="button" aria-pressed={inboxFilter==='request'} onClick={()=>{setInboxFilter('request');setMobileShowChat(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='request'?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')+(requestCount>0&&inboxFilter!=='request'?' paksap-request-pulse':'')}>Requests{requestCount?' ('+requestCount+')':''}</button><button type="button" aria-pressed={inboxFilter==='spam'} onClick={()=>{setInboxFilter('spam');setMobileShowChat(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='spam'?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Spam{spamCount?' ('+spamCount+')':''}</button></div>
+              <div className="flex gap-2 flex-wrap" role="group" aria-label="Chat filters"><button type="button" aria-pressed={inboxFilter==='normal'&&!unreadOnly&&!archivedOnly} onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}} className={'min-h-9 rounded-full px-4 text-xs font-medium '+(inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>All</button><button type="button" aria-pressed={inboxFilter==='normal'&&unreadOnly&&!archivedOnly} onClick={()=>{setInboxFilter('normal');setUnreadOnly(true);setArchivedOnly(false);}} className={'min-h-9 rounded-full px-4 text-xs font-medium '+(inboxFilter==='normal'&&unreadOnly&&!archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Unread{unreadTotal>0?' ('+Math.min(unreadTotal,99)+')':''}</button><button type="button" aria-pressed={inboxFilter==='normal'&&archivedOnly} onClick={()=>{setInboxFilter('normal');setArchivedOnly(true);setUnreadOnly(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='normal'&&archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Archive</button><button type="button" aria-pressed={inboxFilter==='request'} onClick={()=>{setInboxFilter('request');setMobileShowChat(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='request'?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')+(requestCount>0&&inboxFilter!=='request'?' paksap-request-pulse':'')}>Requests{requestCount?' ('+requestCount+')':''}</button><button type="button" aria-pressed={inboxFilter==='spam'} onClick={()=>{setInboxFilter('spam');setMobileShowChat(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='spam'?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Spam{spamCount?' ('+spamCount+')':''}</button></div>
             </div>}
             {(navTab==='chats'||navTab==='contacts')&&selectingContacts&&<div className="paksap-selection-bar px-3 py-2 flex flex-wrap items-center gap-2">
 
@@ -1006,10 +1018,11 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             </div>}
             {/* List Body */}
             <div className="paksap-inbox-list flex-1 min-h-0 overflow-y-auto">
-              {navTab==='chats'&&!filteredContacts.length&&<div className="paksap-inbox-empty"><MessageSquare size={28}/><p>{searchQuery?'No matching contacts.':inboxFilter==='spam'?'No spam conversations.':inboxFilter==='request'?'No pending message requests.':archivedOnly?'No archived chats.':unreadOnly?'No unread chats.':'No conversations yet.'}</p>{searchQuery?<button type="button" onClick={()=>setSearchQuery('')}>Reset search</button>:inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?<button type="button" onClick={()=>setShowAddModal(true)}><UserPlus size={17}/> Add your first contact</button>:<button type="button" onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}}>Show all chats</button>}</div>}
+              {navTab==='chats'&&inboxFilter==='normal'&&!archivedOnly&&!unreadOnly&&workspaceGroups.filter(g=>g.name.toLowerCase().includes(searchQuery.toLowerCase())).map(g=><button type="button" key={g.id} data-active-chat={activeGroup?.id===g.id} aria-label={'Open group '+g.name} disabled={selectingContacts} className="paksap-inbox-row ps-group-inbox-row w-full flex items-center text-left" onClick={()=>{if(selectingContacts)return;setGroupChatId(g.id);setGroupNotice('');setShowInfoDrawer(false);setMobileShowChat(true);engine.setViewedPeer('');}}><span className="ps-group-icon"><Users size={19}/></span><div className="flex-1 min-w-0"><span className="paksap-inbox-name block truncate">{g.name}</span><span className="text-xs block truncate">{g.members.length} members</span></div></button>)}
+              {navTab==='chats'&&!filteredContacts.length&&!workspaceGroups.some(g=>inboxFilter==='normal'&&!archivedOnly&&!unreadOnly&&g.name.toLowerCase().includes(searchQuery.toLowerCase()))&&<div className="paksap-inbox-empty"><MessageSquare size={28}/><p>{searchQuery?'No matching contacts.':inboxFilter==='spam'?'No spam conversations.':inboxFilter==='request'?'No pending message requests.':archivedOnly?'No archived chats.':unreadOnly?'No unread chats.':'No conversations yet.'}</p>{searchQuery?<button type="button" onClick={()=>setSearchQuery('')}>Reset search</button>:inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?<button type="button" onClick={()=>setShowAddModal(true)}><UserPlus size={17}/> Add your first contact</button>:<button type="button" onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}}>Show all chats</button>}</div>}
               {navTab === 'chats' &&
                 filteredContacts.map((c) => {
-                  const isSelected = activeContact?.contactUid === c.contactUid;
+                  const isSelected = !activeGroup&&activeContact?.contactUid === c.contactUid;
                   const blocked = engine.blockedUidSet.has(c.contactUid);
                   const masked = applyWhatsAppPrivacyMask({
                     profile: {
@@ -1039,7 +1052,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       data-active-chat={isSelected&&!selectingContacts}
                       onClick={() => {
                         if(selectingContacts){if(!c.isEchoBot)toggleSelected(c.contactUid);return;}
-                        engine.setActivePeerUid(c.contactUid);
+                        setGroupChatId('');engine.setActivePeerUid(c.contactUid);
                         if(c.manuallyUnread)void engine.updateChatOrganization(c,{manuallyUnread:false});
                         setMobileShowChat(true);
                       }}
@@ -1156,7 +1169,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             <button
                               disabled={blocked}
                               onClick={() => {
-                                engine.setActivePeerUid(call.peerUid);
+                                setGroupChatId('');engine.setActivePeerUid(call.peerUid);
                                 void engine.startCall('audio',call.peerUid);
                               }}
                               data-paksap-action="call" aria-label={`Voice call ${call.peerName}`}
@@ -1167,7 +1180,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             <button
                               disabled={blocked}
                               onClick={() => {
-                                engine.setActivePeerUid(call.peerUid);
+                                setGroupChatId('');engine.setActivePeerUid(call.peerUid);
                                 void engine.startCall('video',call.peerUid);
                               }}
                               data-paksap-action="call" aria-label={`Video call ${call.peerName}`}
@@ -1225,7 +1238,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                         aria-pressed={selectingContacts?selectedContacts.includes(c.contactUid):undefined}
                         onClick={() => {
                           if(selectingContacts){if(!c.isEchoBot)toggleSelected(c.contactUid);return;}
-                          engine.setActivePeerUid(c.contactUid);
+                          setGroupChatId('');engine.setActivePeerUid(c.contactUid);
                           setNavTab('chats');
                           setMobileShowChat(true);
                         }}
@@ -1285,7 +1298,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               mobileShowChat ? 'flex' : 'hidden min-[960px]:flex'
             } paksap-main-chat flex-1 flex-col min-w-0 min-h-0 bg-[#0B141A] relative`}
           >
-            {activeContact ? (
+            {activeGroup&&engine.activeUid?<GroupChatWorkspace key={activeGroup.id} group={activeGroup} owner={engine.activeUid} contacts={callContacts} blockedOrHidden={new Set([...engine.blockedUidSet,...hiddenIds])} queueText={engine.sendGroupText} notice={groupNotice} onBack={()=>setMobileShowChat(false)} onInfo={()=>{setGroupInfoId(activeGroup.id);setShowGroups(true);}} callBusy={!!engine.activeCall||groupCallActive} onCall={()=>{setInitialCallTargets(activeGroup.members.filter(m=>m.uid!==engine.activeUid&&callContacts.some(c=>c.uid===m.uid)).map(m=>m.uid));setAcceptedGroup(activeGroup);setShowGroups(true);}}/>:activeContact ? (
               <>
                 {/* Chat Top Bar */}
                 <header className="paksap-chat-header px-2 sm:px-4 py-2.5 bg-[#202C33] border-b border-[#2A3942] flex items-center justify-between gap-1 sm:gap-4 shrink-0 min-w-0">
@@ -1709,7 +1722,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           </main>
 
           {/* Right Slide-Over Contact Info & Blocking Drawer */}
-          {activeContact && showInfoDrawer && (
+          {!activeGroup && activeContact && showInfoDrawer && (
             <Suspense fallback={<aside className="paksap-contact-drawer bg-[#111B21] p-4 text-sm"><button className="min-h-11 px-2 rounded-lg bg-[#202C33]" onClick={()=>setShowInfoDrawer(false)}>Back to chat</button><p className="mt-4" role="status">Loading contact info…</p></aside>}>
               <ContactInfoDrawer
               isOpen={showInfoDrawer}
@@ -1770,6 +1783,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         </nav>
       )}
 
+      {newGroupOpen&&engine.activeUid&&!engine.isAppLocked&&<NewGroupDialog owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={callContacts} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} onClose={()=>setNewGroupOpen(false)} onCreated={(g:ManagedGroup,failed:number)=>{setNewGroupOpen(false);setNavTab('chats');setSearchQuery('');setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);setGroupChatId(g.id);setMobileShowChat(true);setGroupNotice(failed?failed+' invitations could not be queued. Open group information to sync again.':'Group created. Invitations queued for encrypted delivery.');}}/>}
       {quickCallOpen&&!engine.isAppLocked&&!engine.activeCall&&!groupCallActive&&<QuickCallDialog contacts={publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)&&!isPendingContact(c)).map(c=>({uid:c.contactUid,name:c.alias}))} onClose={()=>setQuickCallOpen(false)} onAdd={()=>{setQuickCallOpen(false);setShowAddModal(true);}} onCall={(uid,kind)=>{setQuickCallOpen(false);void engine.startCall(kind,uid);}}/>}
       {previewMessage&&engine.messages.some(m=>m.id===previewMessage.id)&&previewMessage.verifiedSignature&&activeContact&&!engine.isAppLocked&&!isPending&&!isBlockedByMe&&(previewMessage.senderUid===activeContact.contactUid||previewMessage.recipientUid===activeContact.contactUid)&&<AttachmentViewer key={previewMessage.id} descriptor={previewMessage.plaintext} sender={previewMessage.senderUid} recipient={previewMessage.recipientUid} name={parseFileMessagePayload(previewMessage.plaintext)?.name||'Attachment'} onClose={()=>setPreviewMessage(null)} onDownload={()=>void handleFileDownload(previewMessage.plaintext)}/>}
       {forwardTexts&&!lockedHiddenPeer&&<div className="fixed inset-0 z-[93] bg-black/70 flex items-center justify-center p-4"><section role="dialog" aria-modal="true" aria-label="Forward messages" className="w-full max-w-md max-h-[85dvh] overflow-auto bg-[#111B21] border border-[#34505b] rounded-xl p-4">
@@ -1852,12 +1866,11 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           <button type="button" onClick={()=>{const group=groupRinging.accept();if(group){setAcceptedGroup(group);setShowGroups(true);}}} className="flex-1 min-h-12 rounded-xl bg-[var(--ps-primary)] text-[var(--ps-on-primary)] font-semibold flex items-center justify-center gap-2"><PhoneIncoming size={19}/> Accept</button></div>
         </section>
       </div>}
-      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
+      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} initialSettingsId={groupInfoId} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
 
       {addCallContacts&&engine.activeCall?.status==='connected'&&<CallContactPicker transition contacts={callContacts} exclude={[engine.activeUid||'',engine.activeCall.peerUid]} onClose={()=>setAddCallContacts(false)} onInvite={uids=>{
         const peer=engine.activeCall?.peerUid;if(!peer)return;
         const targets=[...new Set([peer,...uids])];
-        if(targets.length>256){window.alert('Please select fewer contacts for the initial invitation; more can be invited in the group call.');return;}
         const id='grp_'+crypto.randomUUID().replaceAll('-','');
         setAddCallContacts(false);setInitialCallTargets(targets);setAcceptedGroup({id,name:'Group call'});setShowGroups(true);engine.hangupCall();
       }}/>}
@@ -1879,7 +1892,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         onUpgradeToVideo={() => void engine.upgradeToVideo()}
         onAddParticipants={!privateCall&&callContacts.some(c=>c.uid===engine.activeCall?.peerUid)?()=>setAddCallContacts(true):undefined}
         onOpenChat={!privateCall&&engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid)?()=>{
-          flushSync(()=>{if(privateChat)setNavTabState('chats');else setNavTab('chats');setMobileShowChat(true);setShowInfoDrawer(false);engine.setActivePeerUid(engine.activeCall!.peerUid);});
+          flushSync(()=>{if(privateChat)setNavTabState('chats');else setNavTab('chats');setMobileShowChat(true);setShowInfoDrawer(false);setGroupChatId('');engine.setActivePeerUid(engine.activeCall!.peerUid);});
           composerInputRef.current?.focus({preventScroll:true});
         }:undefined}
       />

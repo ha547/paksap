@@ -79,6 +79,8 @@ import { OwnedUser, isOwnedUser, restoreOwnedUser, authenticateOwned, logoutOwne
   updateOwnedProfile, syncDeviceRouting, signOwnedSocketChallenge, lookupOwnedPeer, requestOwnedContact, getOwnedContactRequests, acknowledgeOwnedContactRequests, loadOwnedIdentity, saveOwnedIdentity, recoverOwnedIdentity, loadPendingRecovery, savePendingRecovery, clearPendingRecovery, loadOwnedWorkspace, mutateOwnedWorkspace, type OwnedWorkspace, type WorkspaceOwner } from '../services/ownedAccountClient';
 import {getConversationRetention,setConversationRetention,publishBurnNotice,getBurnNotices} from '../services/ownedAccountClient';
 import {GROUP_UPDATE_PREFIX,groupTicketPayload,receiveGroupUpdate,type ManagedGroup,type GroupUpdate} from '../services/managedGroups';
+import {loadSavedGroups} from '../services/managedGroups';
+import {encodeGroupText,parseGroupText,mayExchangeGroupText,receiveGroupText,type GroupTextPacket} from '../services/groupChat';
 import { isPendingDelivery, applyDeliveryReceipt, completeQueuedFile, type PaksapLocalMessage } from '../services/deviceOutbox';
 
 type PaksapP2PPacket =
@@ -1389,7 +1391,8 @@ export function usePaksapEngine() {
         receipt(envelope.id,'delivered');return;
       }
       if(envelope.msgType==='group_update'){
-        if(await receiveGroupUpdate(ownerUid,peerUid,decrypted.plaintext)){
+        const groupText=parseGroupText(decrypted.plaintext);
+        if(groupText?await receiveGroupText(ownerUid,peerUid,groupText):await receiveGroupUpdate(ownerUid,peerUid,decrypted.plaintext)){
           receipt(envelope.id,'delivered');
           if(document.visibilityState!=='visible')void notifyDevice('message');
         }
@@ -2690,6 +2693,15 @@ export function usePaksapEngine() {
       update={kind:'snapshot',group:{...update.group,ticket:await signGroupTicket(update.group.roomId,targetUid),leaveRequests:undefined,removedNotices:undefined,left:undefined,removed:undefined}};
     }else if(update.kind==='removed'&&update.adminUid!==activeUid||update.kind==='leave'&&update.memberUid!==activeUid)return {ok:false,error:'Invalid group permission.'};
     return await sendMessage(GROUP_UPDATE_PREFIX+JSON.stringify(update),'group_update',targetUid);
+  };
+
+  const sendGroupText=async(targetUid:string,packet:GroupTextPacket)=>{
+    if(!activeUid||sendSessionRef.current.locked)return {ok:false,error:'Sign in to send group messages.'};
+    const decoded=parseGroupText(encodeGroupText(packet));
+    if(!decoded)return {ok:false,error:'Invalid group message.'};
+    const group=(await loadSavedGroups(activeUid)).find(g=>g.id===decoded.groupId);
+    if(!mayExchangeGroupText(group,decoded,activeUid,targetUid))return {ok:false,error:'Group membership changed. Open the group again.'};
+    return sendMessage(encodeGroupText(decoded),'group_update',targetUid);
   };
 
   const transmitStoredFileChunks = async (
@@ -4301,7 +4313,7 @@ export function usePaksapEngine() {
     acceptIncomingCall,
     declineIncomingCall,
     hangupCall,callReconnectNotice,rejoinCall,dismissRejoin,canRejoin:!!authenticatedSocket(wsRef.current,registeredWsRef.current),rejoinCandidate:rejoinCandidate&&activeUid&&validCallRejoin(rejoinCandidate,activeUid)&&!blockedUidSetRef.current.has(rejoinCandidate.peerUid)&&!deletedPeerRef.current.has(rejoinCandidate.peerUid)?rejoinCandidate:null,
-    startDirectRoom,subscribeGroupEvents,sendGroupSignal,groupIceServers,refreshCallIce,signGroupTicket,sendManagedGroupUpdate,
+    startDirectRoom,subscribeGroupEvents,sendGroupSignal,groupIceServers,refreshCallIce,signGroupTicket,sendManagedGroupUpdate,sendGroupText,
     toggleMic,
     toggleCamera,
     switchCamera,toggleDualCamera,dualCamera,cameraFacing,cameraSwitching,cameraNotice,

@@ -335,3 +335,45 @@
  :root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters [role=group]{gap:2px}
  :root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters button{padding-inline:5px;font-size:10.5px}
 }
+
+/* Groups are conversations, not a separate product. Match the compact
+   workspace while preserving distinct PAKSAP typography and controls. */
+.ps-group-icon{width:35px;height:35px;flex:none;display:grid;place-items:center;border-radius:10px;background:var(--ps-selected);color:var(--ps-accent)}
+.ps-group-inbox-row .ps-group-icon{margin-right:0}
+.ps-group-contact-list{overflow:auto;max-height:45dvh;min-height:0}
+.ps-group-contact-list label{display:flex;align-items:center;gap:9px;padding:6px;border-bottom:1px solid var(--ps-line);min-height:44px;font-size:14px;cursor:pointer}
+.ps-group-contact-list label>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+.ps-group-contact-list input{width:18px;height:18px;accent-color:var(--ps-primary)}
+.ps-group-contact-list p{padding:12px;color:var(--ps-muted);font-size:13px}
+.ps-group-main-button{display:flex;align-items:center;justify-content:center;min-height:42px;padding:8px 12px;border-radius:9px;background:var(--ps-primary);color:var(--ps-on-primary);font-size:14px;font-weight:700}
+.ps-group-main-button:disabled{opacity:.45}
+.ps-group-name-actions{display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.ps-group-name-actions>button:first-child{min-height:42px;padding:7px 13px;border-radius:9px;background:var(--ps-control)}
+.ps-group-create [role=alert]{color:var(--ps-danger);font-size:13px}
+.ps-group-chat-header{display:flex;align-items:center;justify-content:space-between;flex:none;border-bottom:1px solid var(--ps-line)}
+.ps-group-chat-title{display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left}
+.ps-group-chat-title>span:nth-child(2){min-width:0}
+.ps-group-chat-title h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-group-chat-title p{color:var(--ps-muted)}
+.ps-group-icon-button{min-width:40px;min-height:40px;display:grid;place-items:center;flex:none;border-radius:9px;color:var(--ps-accent);background:var(--ps-control)}
+.ps-group-icon-button:disabled{opacity:.4}
+@media(min-width:960px){.ps-group-chat-header>button:first-child{display:none}}
+.ps-group-messages{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px;background:var(--ps-canvas)}
+.ps-group-security{align-self:center;display:flex;align-items:center;gap:5px;padding:5px 10px;color:var(--ps-muted);border-radius:8px;background:var(--ps-surface);border:1px solid var(--ps-line);font-size:12px}
+.ps-group-notice{align-self:center;max-width:100%;padding:7px 9px;color:var(--ps-muted);font-size:12px;text-align:center;overflow-wrap:anywhere}
+.ps-group-message{max-width:min(86%,650px);padding:8px 10px;display:grid;gap:3px;border:1px solid var(--ps-line);background:var(--ps-surface);color:var(--ps-text);border-radius:12px 12px 12px 3px}
+.ps-group-message.is-own{align-self:flex-end;background:var(--ps-selected);border-radius:12px 12px 3px 12px}
+.ps-group-message strong{font-size:12px;color:var(--ps-accent)}
+.ps-group-message p{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.ps-group-message small{font-size:10px;text-align:right;color:var(--ps-muted)}
+.ps-group-composer{flex:none;display:flex;padding:5px 8px;align-items:center;border-top:1px solid var(--ps-line)}
+.ps-group-composer textarea{flex:1;min-width:0;resize:none;color:var(--ps-text);background:var(--ps-control)}
+:root[data-paksap-comfort=large] .ps-group-message p{font-size:20px}
+:root[data-paksap-comfort=large] .ps-group-contact-list label{font-size:17px}
+[data-group-live=true] .paksap-group-stage{touch-action:pan-y}
+[data-group-live=true] .paksap-group-stage[data-count="4"]{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+[data-group-live=true] .ps-group-page-nav{position:fixed!important;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));top:auto;margin:0!important;z-index:25!important;display:flex;align-items:center;gap:8px;background:#071421e8!important;color:white;border:1px solid #ffffff35!important;border-radius:12px;padding:3px 6px!important;white-space:nowrap}
+.ps-group-page-nav button{display:grid;place-items:center;min-width:40px;min-height:40px;border-radius:8px;background:#ffffff18;font-size:26px;line-height:1}
+.ps-group-page-nav button:disabled{opacity:.25}
+.ps-group-page-nav span{font-size:12px;font-weight:650}
+html[data-paksap-native-pip=true] .ps-group-page-nav{display:none!important}

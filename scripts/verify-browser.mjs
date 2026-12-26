@@ -156,6 +156,8 @@ try {
         console.log(await evaluate('relayCallTest('+JSON.stringify(transport)+','+JSON.stringify(media)+','+reverse+')'));
     }finally{await evaluate('closeRelayFixture()');}
   }
+  console.log(await evaluate('groupPagingUiTest()'));
+  console.log(await evaluate('groupChatUiTest()'));
   console.log(await evaluate('groupCallTest()'));
   console.log(await evaluate('dualCameraTest()'));
   console.log(await evaluate('backupTest()'));
@@ -653,7 +655,10 @@ try {
   console.log('Call log individual and clear-all deletion, light/dark setting and narrow-screen lock alignment: PASS');
   // Create a persistent group without requesting the microphone or entering a call.
   await evaluate(`document.querySelector('.paksap-mobile-nav [data-nav=chats]').click()`);
-  await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Group calls').click()`);
+  await evaluate(`document.querySelector('.ps-quick-actions button:nth-child(2)').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="New group"]')`),'Integrated new-group contact picker');
+  await evaluate(`document.querySelector('[aria-label="Close new group"]').click();document.querySelector('.paksap-mobile-nav [data-nav=calls]').click()`);
+  await evaluate(`Array.from(document.querySelectorAll('.ps-quick-actions button')).find(b=>b.textContent.includes('Group calls')).click()`);
   await waitUntil(()=>evaluate(`!!document.getElementById('new-group-name')`),'Group creation screen');
   await evaluate(`(()=>{const input=document.getElementById('new-group-name');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Mobile group fixture');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await waitUntil(()=>evaluate(`!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Create group').disabled`),'Group name entered');
@@ -665,6 +670,11 @@ try {
   if(!groupSaved)throw Error('Creator group data not saved locally');
   await evaluate(`document.querySelector('[aria-label="Close group calls"]').click()`);
   console.log('Managed group creation, local admin role and settings, no implicit microphone capture: PASS');
+  await evaluate(`document.querySelector('.paksap-mobile-nav [data-nav=chats]').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="Open group Mobile group fixture"]')`),'Saved group in main inbox');
+  await evaluate(`document.querySelector('[aria-label="Open group Mobile group fixture"]').click()`);
+  await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="Type a group message"]')`),'Group conversation opens from inbox');
+  await evaluate(`document.querySelector('[aria-label="Back to chats"]').click()`);
   await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Paksap Echo Vault')).click()`);
   await waitUntil(()=>evaluate(`!!document.querySelector('[aria-label="Start encrypted video call"]')`),'Echo conversation selected');
   // Start a real local Echo video call, share a synthetic test stream, and

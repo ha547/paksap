@@ -14,6 +14,11 @@ import {ReactionPicker,MessageReaction} from '../src/components/ReactionPicker.t
 import {isCustomReaction} from '../src/services/customReactions.ts';
 import {composeCameraTracks,replaceCameraFeed} from '../src/services/dualCamera.ts';
 import {GroupCallsPanel} from '../src/components/GroupCallsPanel.tsx';
+import {NewGroupDialog,GroupChatWorkspace} from '../src/components/GroupChatWorkspace.tsx';
+import {receiveGroupText,loadGroupTexts} from '../src/services/groupChat.ts';
+import {saveSavedGroup} from '../src/services/managedGroups.ts';
+import '../src/theme.css';
+import '../src/comfort.css';
 import {GROUP_UPDATE_PREFIX,groupTicketPayload,newGroupRoomId,receiveGroupUpdate,loadSavedGroups} from '../src/services/managedGroups.ts';
 import {signCallPayload} from '../src/crypto/paksapCallCrypto.ts';
 import {GroupCallRooms} from '../src/server/groupCallRooms.ts';
@@ -407,10 +412,10 @@ window.groupCallTest=async()=>{
     clients[0].host.querySelector('[aria-label="Turn camera on"]').click();
     await wait(()=>clients.slice(1).every(c=>[...c.host.querySelectorAll('.paksap-group-remote video')].some(v=>v.muted&&v.videoWidth>0&&v.readyState>=2)),'Group remote video did not render');
     await wait(()=>clients.every(c=>{
-      const outputs=[...c.host.querySelectorAll('.paksap-group-remote audio')];
+      const outputs=[...c.host.querySelectorAll('.ps-group-peer-audio')];
       return outputs.length===2&&outputs.every(a=>!a.muted&&!a.paused&&a.srcObject?.getAudioTracks().some(t=>t.readyState==='live'));
     }),'Remote audio missing or duplicated after group rejoin');
-    const speaker=clients[1].host.querySelector('.paksap-group-remote audio');
+    const speaker=clients[1].host.querySelector('.ps-group-peer-audio');
     const existing=speaker.srcObject;
     speaker.pause();
     document.dispatchEvent(new Event('resume'));
@@ -418,6 +423,89 @@ window.groupCallTest=async()=>{
     [...clients[2].host.querySelectorAll('button')].find(b=>b.textContent.includes('Leave')).click();
     await wait(()=>clients.slice(0,2).every(c=>c.host.textContent.includes('2 participants')),'Group leave did not update member count');
     return 'Three real WebRTC group participants, remote video, leave and membership updates: PASS';
+  }finally{for(const c of clients){c.root.unmount();registry.leave(c);c.host.remove();await clearLocalHistory('local-groups:'+c.uid,c.uid);}}
+};
+// Isolated UI test of pagination independent of an actual ICE route. The
+// fixture uses fake peers and real media elements; it is not a call load test.
+window.groupPagingUiTest=async()=>{
+  const uid='paging_ui_owner',id='grp_'+'c'.repeat(32),host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  const NativePC=window.RTCPeerConnection;let listener,stream;
+  const wait=async(fn,label)=>{for(let i=0;i<160;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,40));}throw Error(label);};
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+    class MockPeer {
+      connectionState='connected';iceConnectionState='connected';signalingState='stable';
+      addTrack(){} addTransceiver(){return {sender:{track:null,replaceTrack:async()=>{}}};}
+      async createOffer(){return {type:'offer',sdp:'fixture'};}
+      async setLocalDescription(d){this.localDescription=d;queueMicrotask(()=>{this.ontrack?.({track:stream.getAudioTracks()[0]});this.onconnectionstatechange?.();});}
+      async getStats(){return new Map();} getSenders(){return [];} close(){}
+    }
+    window.RTCPeerConnection=MockPeer;
+    root.render(React.createElement(GroupCallsPanel,{owner:uid,ownerName:'Owner',contacts:[],signTicket:async()=>'',queueUpdate:async()=>({ok:false}),initialInvite:id,onClose:()=>{},send:m=>{if(m.type==='group:join')queueMicrotask(()=>listener?.({type:'group:joined',roomId:id,peers:Array.from({length:9},(_,i)=>({uid:'p'+i,name:'Peer '+i}))}));return true;},subscribe:fn=>{listener=fn;return()=>{}},iceServers:()=>[]}));
+    const button=await wait(()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Join call'&&!b.disabled),'Join button unavailable');button.click();
+    await wait(()=>host.querySelectorAll('.paksap-group-remote').length===4&&host.querySelectorAll('.ps-group-peer-audio').length===9,'Four videos and nine audio elements expected');
+    const audio=[...host.querySelectorAll('.ps-group-peer-audio')];
+    await wait(()=>audio.every(a=>a.srcObject?.getAudioTracks().length),'Audio streams missing');
+    host.querySelector('[aria-label="Next participants"]').click();
+    await wait(()=>host.textContent.includes('Page 2 / 3'),'Second page unavailable');
+    check(host.querySelectorAll('.paksap-group-remote').length===4&&audio.every(a=>a.isConnected),'Page change remounted audio or videos exceeded page size');
+    const stage=host.querySelector('.paksap-group-stage'),tile=stage.querySelector('.paksap-group-remote');
+    // Dispatch a real touch gesture where TouchEvent is supported.
+    if(typeof Touch==='function'){
+      tile.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[new Touch({identifier:1,target:tile,clientX:290,clientY:190})]}));
+      tile.dispatchEvent(new TouchEvent('touchend',{bubbles:true,changedTouches:[new Touch({identifier:1,target:tile,clientX:80,clientY:190})]}));
+    }else host.querySelector('[aria-label="Next participants"]').click();
+    await wait(()=>host.textContent.includes('Page 3 / 3')&&host.querySelectorAll('.paksap-group-remote').length===1,'Swipe did not go to final page');
+    check(audio.every(a=>a.isConnected),'Swiping detached remote audio');
+    host.querySelector('[aria-label="Previous participants"]').click();await wait(()=>host.querySelectorAll('.paksap-group-remote').length===4,'Previous page failed');
+    return 'Nine simulated remote peers, four-video pages, swipe, buttons and persistent audio elements: PASS';
+  }finally{root.unmount();window.RTCPeerConnection=NativePC;stream?.getTracks().forEach(t=>t.stop());host.remove();await clearLocalHistory('local-groups:'+uid,uid);}
+};
+window.groupChatUiTest=async()=>{
+  const owner='new_group_owner',contacts=[{uid:'new_group_friend',name:'Friend'}],host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+  let created,data;const wait=async(fn,label)=>{for(let i=0;i<120;i++){const r=fn();if(r)return r;await new Promise(r=>setTimeout(r,40));}throw Error(label);};
+  try{
+    root.render(React.createElement(NewGroupDialog,{owner,ownerName:'Owner',contacts,signTicket:async()=> 'a'.repeat(32),queueUpdate:async()=>({ok:true}),onClose:()=>{},onCreated:g=>{created=g;}}));
+    (await wait(()=>host.querySelector('[type=checkbox]'),'Contact picker missing')).click();
+    (await wait(()=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes('Next')&&!b.disabled),'Next missing')).click();
+    const input=await wait(()=>host.querySelector('[aria-label="New group name"]'),'Name missing');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Test group');input.dispatchEvent(new Event('input',{bubbles:true}));
+    (await wait(()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Create group'&&!b.disabled),'Create unavailable')).click();
+    await wait(()=>created,'Group not created');check((await loadSavedGroups(owner)).some(g=>g.id===created.id),'Group not saved');
+    root.render(React.createElement(GroupChatWorkspace,{group:created,owner,contacts,blockedOrHidden:new Set(),queueText:async(uid,packet)=>{data={uid,packet};return {ok:true};},onBack:()=>{},onInfo:()=>{},onCall:()=>{},callBusy:false}));
+    const area=await wait(()=>host.querySelector('textarea'),'Composer missing');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(area,'Hello everyone');area.dispatchEvent(new Event('input',{bubbles:true}));
+    (await wait(()=>host.querySelector('[aria-label="Send group message"]:not(:disabled)'),'Send missing')).click();
+    await wait(()=>host.textContent.includes('Queued 1/1'),'Queued result not visible');check(data.uid===contacts[0].uid,'Wrong recipient');
+    await saveSavedGroup(contacts[0].uid,created);
+    check(await receiveGroupText(contacts[0].uid,owner,data.packet),'Valid incoming group message rejected');
+    check(await receiveGroupText(contacts[0].uid,owner,data.packet),'Retry not acknowledged');
+    check((await loadGroupTexts(contacts[0].uid,created.id)).length===1,'Duplicate stored');
+    check(!await receiveGroupText(contacts[0].uid,'unknown',data.packet),'Unauthorized sender accepted');
+    return 'Contact selection, group creation, chat composer, queue result and encrypted local group-text deduplication: PASS';
+  }finally{root.unmount();host.remove();if(created)for(const u of [owner,contacts[0].uid]){await clearLocalHistory('local-groups:'+u,u);await clearLocalHistory('group-text:'+u+':'+created.id,u);}}
+};
+// Six participants exercise two pages using the actual room and WebRTC code.
+window.groupPagingTest=async()=>{
+  const id='grp_'+'b'.repeat(32),registry=new GroupCallRooms((client,message)=>queueMicrotask(()=>client.listener?.(message)),()=>false),clients=[];
+  const wait=async(fn,label,limit=30000)=>{const end=Date.now()+limit;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw Error(label);};
+  try{
+    for(let i=0;i<6;i++){
+      const uid='page_member_'+i,name='Page member '+i,host=document.createElement('div');document.body.append(host);const root=createRoot(host),client={uid,host,root,listener:null};clients.push(client);
+      const send=m=>{if(m.type==='group:join')registry.join(client,uid,name,m.roomId);else if(m.type==='group:leave')registry.leave(client);else if(m.type==='group:signal')registry.signal(client,uid,m.roomId,m.targetUid,m.signal);return true;};
+      root.render(React.createElement(GroupCallsPanel,{owner:uid,ownerName:name,contacts:[],signTicket:async()=>'',queueUpdate:async()=>({ok:false}),initialInvite:id,onClose:()=>{},send,subscribe:listener=>{client.listener=listener;return()=>{client.listener=null}},iceServers:()=>[]}));
+      const button=()=>[...host.querySelectorAll('button')].find(b=>b.textContent==='Join call'&&!b.disabled);await wait(button,'Join button missing');button().click();await wait(()=>host.textContent.includes('participants'),'Join failed');
+    }
+    const host=clients[0].host;
+    await wait(()=>host.textContent.includes('6 participants')&&host.querySelectorAll('.paksap-group-remote').length===4&&host.querySelectorAll('.ps-group-peer-audio').length===5,'Four tiles and five audio elements expected');
+    const audio=[...host.querySelectorAll('.ps-group-peer-audio')];
+    await wait(()=>audio.every(a=>!a.muted&&!a.paused&&a.srcObject?.getAudioTracks().some(t=>t.readyState==='live')),'Audio did not connect');
+    host.querySelector('[aria-label="Next participants"]').click();
+    await wait(()=>host.textContent.includes('Page 2 / 2')&&host.querySelectorAll('.paksap-group-remote').length===1,'Second page missing');
+    check(audio.every(a=>a.isConnected&&!a.paused),'Paging interrupted remote audio');
+    host.querySelector('[aria-label="Previous participants"]').click();await wait(()=>host.querySelectorAll('.paksap-group-remote').length===4,'First page failed');
+    check(audio.every(a=>a.isConnected),'Returning to first page recreated audio');
+    return 'Six real WebRTC participants, four-video pages and continuous independent audio: PASS';
   }finally{for(const c of clients){c.root.unmount();registry.leave(c);c.host.remove();await clearLocalHistory('local-groups:'+c.uid,c.uid);}}
 };
 // Real WebRTC validates that both colored source halves reach one receiver.
