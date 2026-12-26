@@ -28,6 +28,7 @@ export interface UserPrivateSettings {
   securityNotifications: boolean;
   blockUnknownMessages?: boolean;
   hideContactPictures?:boolean;
+  hiddenContacts?:import('../services/hiddenContacts').HiddenContactsLock;
   defaultDisappearingSeconds: number;
   appLockEnabled: boolean;
   appLockPinHash: string;

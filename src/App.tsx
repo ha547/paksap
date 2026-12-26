@@ -1,3 +1,5 @@
+import {HiddenContactsPanel} from './components/HiddenContactsPanel';
+import {hiddenContactIds} from './services/hiddenContacts';
 import {VoiceComposer,type VoiceHandle} from './components/VoiceComposer';
 import {VoiceMessage,DeleteVoice} from './components/VoicePlayer';
 import {voiceFile} from './services/voiceNote';
@@ -124,14 +126,40 @@ function formatFileSize(bytes: number): string {
 
 function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independentState}:{onOpenIndependent:(contact?:DiscoveryContact)=>void;onIndependentAvailability:(state:DiscoveryAvailability)=>void;independentState:DiscoveryState}) {
   const engine = usePaksapEngine();
+  const hiddenLock=engine.privateSettings?.hiddenContacts;
+  const hiddenIds=useMemo(()=>hiddenContactIds(hiddenLock),[hiddenLock]);
+  const publicContacts=useMemo(()=>engine.contacts.filter(c=>!hiddenIds.has(c.contactUid)),[engine.contacts,hiddenIds]);
+  const publicCallHistory=engine.callHistory.filter(c=>!hiddenIds.has(c.peerUid));
+  const publicBlocked=engine.blockedList.filter(c=>!hiddenIds.has(c.blockedUid));
+  const [privateGrant,setPrivateGrant]=useState<{owner:string;peer:string}|null>(null);
+  const [privatePanel,setPrivatePanel]=useState<{owner:string;preferences:boolean}|null>(null);
+  const [navTab,setNavTabState]=useState<NavTab>('chats');
+  const setNavTab=(next:NavTab)=>{setPrivateGrant(null);setNavTabState(next);};
+  const privateChat=!!privateGrant&&!engine.isAppLocked&&privateGrant.owner===engine.activeUid&&privateGrant.peer===engine.activePeerUid&&navTab==='chats'&&hiddenIds.has(privateGrant.peer);
+  const lockedHiddenPeer=hiddenIds.has(engine.activePeerUid)&&!privateChat;
+  const privateCall=!!engine.activeCall&&hiddenIds.has(engine.activeCall.peerUid)&&!(privateChat&&privateGrant?.peer===engine.activeCall.peerUid);
+  const closePrivate=()=>{setPrivatePanel(null);setPrivateGrant(null);};
+  const openPrivate=(preferences=false)=>{if(engine.activeUid&&engine.firebaseUser&&!engine.isAppLocked){setPrivateGrant(null);setPrivatePanel({owner:engine.activeUid,preferences});}};
+  useEffect(()=>{closePrivate();},[engine.activeUid,engine.isAppLocked]);
+  useEffect(()=>{
+    const lock=()=>{if(document.visibilityState!=='visible')closePrivate();};
+    document.addEventListener('visibilitychange',lock);window.addEventListener('pagehide',closePrivate);
+    return()=>{document.removeEventListener('visibilitychange',lock);window.removeEventListener('pagehide',closePrivate);};
+  },[]);
+  useEffect(()=>{
+    if(lockedHiddenPeer){engine.setViewedPeer('');engine.setActivePeerUid('echo_vault_bot');}
+    if(privateGrant&&privateGrant.peer!==engine.activePeerUid)setPrivateGrant(null);
+  },[lockedHiddenPeer,engine.activePeerUid,privateGrant]);
+  useAppBackLayer(Boolean(privatePanel),180,()=>{closePrivate();return true;});
   const beginSetup = useBeginSetup();
   useEffect(()=>{
     if(engine.activeUid||engine.recoveryOwnerId)beginSetup();
   },[beginSetup,engine.activeUid,engine.recoveryOwnerId]);
-  const voice=useVoicePlayback(engine.activeUid||'',engine.activePeerUid||'',engine.isAppLocked,engine.messages);
+  const voice=useVoicePlayback(engine.activeUid||'',engine.activePeerUid||'',engine.isAppLocked||lockedHiddenPeer,engine.messages);
   const online=useConnectivity();
   const offlineNotice=!online?<div role="status" className="ps-offline-notice"><span aria-hidden="true"/> Offline · saved data is available. New deliveries wait for internet.</div>:null;
   const social=useSocialFeatures({owner:engine.activeUid&&engine.profile&&engine.privateSettings&&!engine.isAppLocked?engine.activeUid:'',contacts:engine.contacts,blocked:engine.blockedUidSet,presence:engine.presenceMap,send:engine.sendSocial,subscribe:engine.subscribeSocial,connectionEpoch:engine.statusConnectionEpoch,discovery:engine.statusDiscovery,discoverPublic:engine.discoverPublicStatuses,announcePublic:engine.announcePublicStatus,registerIncomingStatusFile:engine.registerIncomingStatusFile,transmitStatusFile:engine.transmitStatusFile,downloadFile:engine.downloadFile});
+  const publicSocial={...social,statuses:social.statuses.filter(([peer])=>!hiddenIds.has(peer)),statusContacts:social.statusContacts.filter(c=>!hiddenIds.has(c.contactUid))};
   const promotions=usePromotions(!engine.isAppLocked&&engine.activeUid&&engine.profile&&isOwnedUser(engine.firebaseUser)?engine.firebaseUser:undefined,online);
   const reels=useReels({owner:engine.activeUid&&engine.profile&&engine.privateSettings&&!engine.isAppLocked?engine.activeUid:'',name:engine.profile?.displayName||'',ready:!!engine.privateSettings&&!engine.isLinkedPcSession,online,policy:{audience:'contacts'},viewPolicy:'everyone',contacts:engine.contacts,blocked:engine.blockedUidSet,connectionEpoch:engine.statusConnectionEpoch,discovery:engine.reelDiscovery,send:engine.sendSocial,subscribe:engine.subscribeSocial,announce:engine.announceReel,authorReady:engine.reelAuthorReady,discover:engine.discoverReels,check:engine.checkReels,stop:engine.stopReels,registerIncoming:engine.registerIncomingReelFile,transmit:engine.transmitStatusFile});
   const [showLocation,setShowLocation]=useState(false);
@@ -147,9 +175,9 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     apply();persistThemePreference(appearance);media.addEventListener('change',apply);
     return()=>media.removeEventListener('change',apply);
   },[appearance]);
-  const [navTab, setNavTab] = useState<NavTab>('chats');
   const [profileFocus,setProfileFocus]=useState(0);
   const openMyProfile=()=>{setShowWorkspaceMenu(false);setProfileFocus(v=>v+1);setNavTab('settings');};
+  const openProfilePhoto=()=>{setShowWorkspaceMenu(false);if(engine.firebaseUser&&hiddenLock?.profileShortcut!==false)openPrivate();else openMyProfile();};
   const [quickReact,setQuickReact]=useState<{id:string;x:number;y:number}|null>(null);
   const [quickAction,setQuickAction]=useState('');
   const [selectedMessageIds,setSelectedMessageIds]=useState<string[]>([]);
@@ -193,6 +221,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     if(inviteAttempt.current===key)return;
     inviteAttempt.current=key;
     const existing=engine.contacts.find(c=>c.paksapCode===inviteCode&&!c.isEchoBot);
+    if(existing&&hiddenIds.has(existing.contactUid)){setInviteCode('');setActionStatus('Open the contact from your private area.');return;}
     const connect=existing?(engine.setActivePeerUid(existing.contactUid),Promise.resolve({ok:true,error:undefined})):engine.addContactByCode(inviteCode);
     void connect.then(result=>{
       if(result.ok){setNavTab('chats');setMobileShowChat(true);setInviteCode('');const hash=new URLSearchParams(location.hash.slice(1));hash.delete('connect');history.replaceState(history.state,'',location.pathname+location.search+(hash.size?'#'+hash.toString():''));}
@@ -255,7 +284,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   useEffect(()=>setEmojiOpen(false),[draftKey,engine.isAppLocked]);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const recorderControl=useRef<VoiceHandle>(null);
-  const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [mobileShowChat,setMobileShowChatState]=useState(false);
+  const setMobileShowChat=(show:boolean)=>{if(!show)setPrivateGrant(null);setMobileShowChatState(show);};
 
   const [showInfoDrawer, setShowInfoDrawer] = useState(false);
   useEffect(()=>{setShowInfoDrawer(false);},[engine.activePeerUid,navTab,engine.isAppLocked]);
@@ -267,9 +297,11 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const [acceptedGroup,setAcceptedGroup]=useState<SavedGroup>();
   const [addCallContacts,setAddCallContacts]=useState(false);
   const [initialCallTargets,setInitialCallTargets]=useState<string[]>([]);
-  const callContacts=engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}));
+  const callContacts=publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}));
+  const ringContacts=engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:hiddenIds.has(c.contactUid)?'Private contact':c.alias}));
   useEffect(()=>{setAddCallContacts(false);},[engine.activeCall?.callId]);
-  const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,contacts:callContacts,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
+  const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,contacts:ringContacts,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
+  useEffect(()=>{if(engine.activeCall||groupRinging.incoming)setPrivatePanel(null);},[engine.activeCall?.callId,groupRinging.incoming]);
   useEffect(()=>{if(!showGroups){setAcceptedGroup(undefined);setInitialCallTargets([]);}},[showGroups]);
 
   useEffect(()=>{if(engine.isAppLocked||(!engine.activeUid&&!groupInvite))setShowGroups(false);},[engine.isAppLocked,engine.activeUid,groupInvite]);
@@ -312,12 +344,12 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   useEffect(()=>{if(!mobileShowChat&&!wideLayout)setShowInfoDrawer(false);},[mobileShowChat,wideLayout]);
   useEffect(()=>{const query=matchMedia('(min-width: 960px)');const update=()=>setWideLayout(query.matches);query.addEventListener('change',update);return()=>query.removeEventListener('change',update);},[]);
   useEffect(()=>{
-    const update=()=>engine.setViewedPeer(!engine.isAppLocked&&document.visibilityState==='visible'&&navTab!=='settings'&&navTab!=='updates'&&navTab!=='reels'&&(wideLayout||mobileShowChat)?engine.activePeerUid:'');
+    const update=()=>engine.setViewedPeer(!engine.isAppLocked&&!lockedHiddenPeer&&document.visibilityState==='visible'&&navTab!=='settings'&&navTab!=='updates'&&navTab!=='reels'&&(wideLayout||mobileShowChat)?engine.activePeerUid:'');
     const leave=()=>engine.setViewedPeer('');
     update();document.addEventListener('visibilitychange',update);window.addEventListener('pagehide',leave);return()=>{document.removeEventListener('visibilitychange',update);window.removeEventListener('pagehide',leave);};
-  },[engine.activePeerUid,engine.isAppLocked,navTab,wideLayout,mobileShowChat,engine.setViewedPeer]);
+  },[engine.activePeerUid,engine.isAppLocked,lockedHiddenPeer,navTab,wideLayout,mobileShowChat,engine.setViewedPeer]);
   useEffect(()=>{if(!engine.lastAlert)return;const timer=window.setTimeout(engine.dismissAlert,6500);return()=>clearTimeout(timer);},[engine.lastAlert,engine.dismissAlert]);
-  const unreadTotal=engine.contacts.filter(c=>!isPendingContact(c)).reduce((sum,c)=>sum+Math.max(engine.unreadByPeer[c.contactUid]||0,c.manuallyUnread?1:0),0);
+  const unreadTotal=publicContacts.filter(c=>!isPendingContact(c)).reduce((sum,c)=>sum+Math.max(engine.unreadByPeer[c.contactUid]||0,c.manuallyUnread?1:0),0);
 
 
   useLayoutEffect(() => {
@@ -407,6 +439,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     if(navTab==='reels'){setNavTab('settings');return true;}
     if(navTab==='settings'){resetHome();return true;}
     if(isRecordingVoice){recorderControl.current?.review();setActionStatus('Review, send or delete your voice note before leaving.');return true;}
+    if(privateChat){closePrivate();setMobileShowChat(false);return true;}
     if(mobileShowChat){setMobileShowChat(false);return true;}
     if(navTab!=='chats'||inboxFilter!=='normal'||unreadOnly||archivedOnly||searchQuery){resetHome();return true;}
     return false;
@@ -434,7 +467,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     }
     return true;
   };
-  const openIndependentP2P=()=>{if(canOpenIndependent())onOpenIndependent();};
+  const openIndependentP2P=()=>{if(canOpenIndependent()){closePrivate();onOpenIndependent();}};
 
   const openingPhase = engine.signingIn ? 'sign-in' : !engine.authReady ? 'startup' :
     engine.firebaseUser && (!engine.profile || !engine.privateSettings) && !engine.authError ? 'workspace' : null;
@@ -501,14 +534,14 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         expectedHash={engine.privateSettings.appLockPinHash}
         onUnlock={() => engine.setIsAppLocked(false)}
         onSignOut={() => void engine.signOut()}
-      /></Suspense>{engine.activeCall&&<Suspense fallback={null}><CallOverlay call={engine.activeCall} localStream={engine.localStream} remoteStream={engine.remoteStream} callStats={engine.callStats} onAcceptCall={v=>void engine.acceptIncomingCall(v)} onDeclineCall={engine.declineIncomingCall} onHangup={engine.hangupCall} reconnectNotice={engine.callReconnectNotice} onRejoin={engine.activeCall?.startedAtMs&&engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid&&!c.isEchoBot)?()=>void engine.rejoinCall():undefined} onToggleMic={engine.toggleMic} onToggleCamera={engine.toggleCamera} onToggleSpeaker={engine.toggleSpeaker} onToggleScreenShare={()=>void engine.toggleScreenShare()} onUpgradeToVideo={()=>void engine.upgradeToVideo()}/></Suspense>}</>
+      /></Suspense>{engine.activeCall&&<Suspense fallback={null}><CallOverlay call={privateCall?{...engine.activeCall,peerName:'Private contact',peerPhoto:''}:engine.activeCall} localStream={engine.localStream} remoteStream={engine.remoteStream} callStats={engine.callStats} onAcceptCall={v=>void engine.acceptIncomingCall(v)} onDeclineCall={engine.declineIncomingCall} onHangup={engine.hangupCall} reconnectNotice={engine.callReconnectNotice} onRejoin={engine.activeCall?.startedAtMs&&engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid&&!c.isEchoBot)?()=>void engine.rejoinCall():undefined} onToggleMic={engine.toggleMic} onToggleCamera={engine.toggleCamera} onToggleSpeaker={engine.toggleSpeaker} onToggleScreenShare={()=>void engine.toggleScreenShare()} onUpgradeToVideo={()=>void engine.upgradeToVideo()}/></Suspense>}</>
     );
   }
 
-  const activeContact = engine.selectedContact;
+  const activeContact = lockedHiddenPeer?undefined:engine.selectedContact;
   const isPending=Boolean(activeContact?.inbox);
-  const requestCount=engine.contacts.filter(c=>c.inbox==='request').length;
-  const spamCount=engine.contacts.filter(c=>c.inbox==='spam').length;
+  const requestCount=publicContacts.filter(c=>c.inbox==='request').length;
+  const spamCount=publicContacts.filter(c=>c.inbox==='spam').length;
   const isBlockedByMe = activeContact ? engine.blockedUidSet.has(activeContact.contactUid) : false;
 
   const maskedActive = applyWhatsAppPrivacyMask({
@@ -567,7 +600,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const currentMessages=conversationHistory.filter(m=>!isPollVoteMessage(m));
   const visibleMessages=currentMessages.filter(m=>!chatSearch.trim()||messageSearchText(m).toLocaleLowerCase().includes(chatSearch.trim().toLocaleLowerCase()));
   const copyMessage=async (text:string)=>{try{await copyChatText(text);setActionStatus('Copied to clipboard.');}catch{setActionStatus('Clipboard unavailable. Select the message text to copy it.');}};
-  const filteredContacts = engine.contacts.filter(
+  const filteredContacts = publicContacts.filter(
     (c) =>
       (navTab==='chats'?(inboxFilter==='normal'?!c.inbox:c.inbox===inboxFilter):!c.inbox) &&
       (navTab!=='chats'||inboxFilter!=='normal'||Boolean(c.isArchived)===archivedOnly) &&
@@ -577,7 +610,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   ).sort((a,b)=>Number(Boolean(b.isPinned))-Number(Boolean(a.isPinned)));
 
   const selectable=filteredContacts.filter(c=>!c.isEchoBot&&!c.inbox);
-  const picked=engine.contacts.filter(c=>selectedContacts.includes(c.contactUid)&&!c.isEchoBot);
+  const picked=publicContacts.filter(c=>selectedContacts.includes(c.contactUid)&&!c.isEchoBot);
   const toggleSelected=(uid:string)=>setSelectedContacts(prev=>prev.includes(uid)?prev.filter(x=>x!==uid):[...prev,uid]);
   const sharedContactsText=()=>picked.map(c=>c.alias+' · '+c.paksapCode+'\n'+publicOrigin(location.origin)+'/#connect='+encodeURIComponent(c.paksapCode)).join('\n\n');
   const bulkDelete=async()=>{
@@ -605,7 +638,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     if(action==='ignore')setMobileShowChat(false);
     setActionStatus(action==='accept'?'Message request accepted.':action==='spam'?'Moved to spam.':'Future messages declined.');
   };
-  const filteredCalls = engine.callHistory.filter(call=>callFilter==='all'||(callFilter==='missed'?['missed','declined','silenced'].includes(call.outcome):call.direction===callFilter)).filter((call) =>
+  const filteredCalls = publicCallHistory.filter(call=>callFilter==='all'||(callFilter==='missed'?['missed','declined','silenced'].includes(call.outcome):call.direction===callFilter)).filter((call) =>
     call.peerName.toLowerCase().includes(searchQuery.trim().toLowerCase())
   );
 
@@ -776,10 +809,14 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
     <div className="paksap-workspace w-full bg-[#0B141A] text-[#E9EDEF] flex flex-col min-[960px]:flex-row overflow-hidden">
       {!engine.isAppLocked&&<ChatgptConnectionPanel key={engine.activeUid} user={isOwnedUser(engine.firebaseUser)?engine.firebaseUser:undefined} name={engine.profile.displayName}/>}
       {actionStatus&&<div role="status" className="fixed bottom-[max(100px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[80] w-max max-w-[90vw] rounded-xl bg-[#17383d] text-[#f1fffd] border border-[#396169] px-4 py-3 text-sm shadow-lg">{actionStatus}</div>}
-      {engine.lastAlert&&!engine.isAppLocked&&<div role="status" className="fixed z-[60] top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(92%,24rem)] bg-[#202C33] border border-[#34505b] rounded-xl shadow-xl flex items-center gap-2 p-3"><Bell className="w-5 h-5 shrink-0 text-[#00A884]"/><button className="flex-1 min-w-0 text-left text-sm" onClick={()=>{engine.setActivePeerUid(engine.lastAlert!.peerUid);setNavTab('chats');setMobileShowChat(true);engine.dismissAlert();}}>{engine.lastAlert.kind==='contact'?'New contact request':'New encrypted message'}</button><button className="text-xs text-[#AEBAC1] shrink-0" onClick={engine.dismissAlert}>Dismiss</button></div>}
+      {engine.lastAlert&&!hiddenIds.has(engine.lastAlert.peerUid)&&!engine.isAppLocked&&<div role="status" className="fixed z-[60] top-[max(12px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(92%,24rem)] bg-[#202C33] border border-[#34505b] rounded-xl shadow-xl flex items-center gap-2 p-3"><Bell className="w-5 h-5 shrink-0 text-[#00A884]"/><button className="flex-1 min-w-0 text-left text-sm" onClick={()=>{engine.setActivePeerUid(engine.lastAlert!.peerUid);setNavTab('chats');setMobileShowChat(true);engine.dismissAlert();}}>{engine.lastAlert.kind==='contact'?'New contact request':'New encrypted message'}</button><button className="text-xs text-[#AEBAC1] shrink-0" onClick={engine.dismissAlert}>Dismiss</button></div>}
       {engine.authError&&<div role="alert" className="fixed z-[70] top-4 left-1/2 -translate-x-1/2 w-[min(90vw,32rem)] rounded-lg bg-[#44232A] border border-[#EA4335] px-4 py-3 text-sm shadow-xl flex gap-3 items-center"><span className="flex-1">{engine.authError}</span><button aria-label="Dismiss alert" onClick={engine.dismissAuthError} className="min-w-9 min-h-9 grid place-items-center shrink-0"><X size={19}/></button></div>}
       {exitControls}
-      {!engine.activeCall&&!groupCallActive&&engine.rejoinCandidate&&engine.contacts.some(c=>c.contactUid===engine.rejoinCandidate?.peerUid)&&<section aria-label="Interrupted call" className="fixed z-[55] top-[max(8px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(94vw,26rem)] rounded-xl border border-[var(--ps-line)] bg-[var(--ps-surface)] text-[var(--ps-text)] p-3 shadow-xl"><div className="flex gap-2 items-start"><div className="min-w-0 flex-1"><p className="font-semibold text-sm">Interrupted {engine.rejoinCandidate.mediaType==='video'?'video':'voice'} call</p><p className="text-xs text-[var(--ps-muted)] break-words">{engine.contacts.find(c=>c.contactUid===engine.rejoinCandidate?.peerUid)?.alias} · {online&&!engine.canRejoin?'Connecting to Paksap…':engine.presenceMap[engine.rejoinCandidate.peerUid]?.online?'Available to rejoin':online?'Try again when your contact is available':'Reconnect to the internet to rejoin'}</p></div><button type="button" aria-label="Dismiss interrupted call" onClick={engine.dismissRejoin} className="min-w-10 min-h-10 grid place-items-center"><X size={18}/></button></div><button type="button" disabled={!online||!engine.canRejoin} onClick={()=>void engine.rejoinCall()} className="w-full mt-2 min-h-11 rounded-lg font-semibold bg-[var(--ps-primary)] text-[var(--ps-on-primary)] disabled:opacity-50">Rejoin call</button></section>}
+      {privatePanel&&privatePanel.owner===engine.activeUid&&engine.firebaseUser&&!engine.isAppLocked&&<HiddenContactsPanel key={engine.activeUid} lock={hiddenLock} contacts={engine.contacts} blocked={engine.blockedUidSet} save={engine.saveHiddenContacts} preferenceOnly={privatePanel.preferences} onClose={closePrivate} onChat={peer=>{
+        if(!hiddenIds.has(peer)||!engine.activeUid)return;
+        setPrivatePanel(null);setPrivateGrant({owner:engine.activeUid,peer});setNavTabState('chats');setMobileShowChatState(true);setSearchQuery('');setShowInfoDrawer(false);engine.setActivePeerUid(peer);
+      }}/>}
+      {!engine.activeCall&&!groupCallActive&&engine.rejoinCandidate&&!hiddenIds.has(engine.rejoinCandidate.peerUid)&&engine.contacts.some(c=>c.contactUid===engine.rejoinCandidate?.peerUid)&&<section aria-label="Interrupted call" className="fixed z-[55] top-[max(8px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 w-[min(94vw,26rem)] rounded-xl border border-[var(--ps-line)] bg-[var(--ps-surface)] text-[var(--ps-text)] p-3 shadow-xl"><div className="flex gap-2 items-start"><div className="min-w-0 flex-1"><p className="font-semibold text-sm">Interrupted {engine.rejoinCandidate.mediaType==='video'?'video':'voice'} call</p><p className="text-xs text-[var(--ps-muted)] break-words">{engine.contacts.find(c=>c.contactUid===engine.rejoinCandidate?.peerUid)?.alias} · {online&&!engine.canRejoin?'Connecting to Paksap…':engine.presenceMap[engine.rejoinCandidate.peerUid]?.online?'Available to rejoin':online?'Try again when your contact is available':'Reconnect to the internet to rejoin'}</p></div><button type="button" aria-label="Dismiss interrupted call" onClick={engine.dismissRejoin} className="min-w-10 min-h-10 grid place-items-center"><X size={18}/></button></div><button type="button" disabled={!online||!engine.canRejoin} onClick={()=>void engine.rejoinCall()} className="w-full mt-2 min-h-11 rounded-lg font-semibold bg-[var(--ps-primary)] text-[var(--ps-on-primary)] disabled:opacity-50">Rejoin call</button></section>}
       {voice.state&&<section role="region" aria-label="Ongoing voice playback" className="paksap-voice-dock">
         <button type="button" aria-label={voice.state.playing?'Pause voice playback':'Resume voice playback'} onClick={voice.toggle} className="paksap-voice-play">{voice.state.playing?<Pause size={20}/>:<Play size={20}/>}</button>
         <div className="paksap-voice-track"><div className="paksap-voice-time"><span>Voice note</span><span>{formatPlaybackTime(voice.state.elapsed)}{voice.state.duration>0?' / '+formatPlaybackTime(voice.state.duration):''}</span></div>
@@ -788,7 +825,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         <button type="button" aria-label={'Playback speed '+voice.state.speed+'x; change speed'} title="Change playback speed" onClick={voice.changeSpeed} className="paksap-voice-speed">{voice.state.speed}×</button>
         <button type="button" aria-label="Stop voice playback" title="Stop voice playback" onClick={voice.stop} className="paksap-voice-stop"><X size={21}/></button>
       </section>}
-      {Object.entries(social.requests).filter(([peer,r])=>r.direction==='incoming'&&!(peer===engine.activePeerUid&&navTab==='chats'&&(mobileShowChat||wideLayout)&&!showInfoDrawer)).slice(0,1).map(([peer])=><button key={peer} type="button" className="ps-location-alert" onClick={()=>{setNavTab('chats');engine.setActivePeerUid(peer);setMobileShowChat(true);requestAnimationFrame(scrollToLatest);}}><MapPin size={20}/><span className="flex-1 text-left">Location request from {engine.contacts.find(c=>c.contactUid===peer)?.alias||'a contact'}. View request.</span></button>)}
+      {Object.entries(social.requests).filter(([peer,r])=>!hiddenIds.has(peer)&&r.direction==='incoming'&&!(peer===engine.activePeerUid&&navTab==='chats'&&(mobileShowChat||wideLayout)&&!showInfoDrawer)).slice(0,1).map(([peer])=><button key={peer} type="button" className="ps-location-alert" onClick={()=>{setNavTab('chats');engine.setActivePeerUid(peer);setMobileShowChat(true);requestAnimationFrame(scrollToLatest);}}><MapPin size={20}/><span className="flex-1 text-left">Location request from {engine.contacts.find(c=>c.contactUid===peer)?.alias||'a contact'}. View request.</span></button>)}
 
 
       {/* Desktop Left Navigation Rail */}
@@ -838,7 +875,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             </button>
           )}
           <button
-            onClick={() => setNavTab('settings')}
+            onClick={openProfilePhoto}
             title={engine.profile.displayName}
             className="w-9 h-9 rounded-full bg-[#111B21] border border-[#2A3942] overflow-hidden flex items-center justify-center text-xs font-semibold text-[#E9EDEF]"
           >
@@ -857,7 +894,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
       </aside>
 
       {/* Main Content Area */}
-      {navTab === 'reels' ? <ReelPanel reels={reels} onBack={()=>setNavTab('settings')} allowSponsors={promotions.settings?.view.scope==='worldwide'}/> : navTab === 'updates' ? <UpdatesView social={social} contacts={engine.contacts} name={engine.profile.displayName} photo={engine.profile.photoUrl} offlineNotice={offlineNotice} promotionSection={<><a href="https://chatgpt.com/" target="_blank" rel="noreferrer" className="ps-social-secondary">Open ChatGPT (your own account)</a><PromotionDirectory promotions={promotions} blocked={engine.blockedUidSet} onProfile={openMyProfile} onContact={async listing=>{
+      {navTab === 'reels' ? <ReelPanel reels={{...reels,results:reels.results.filter(r=>!hiddenIds.has(r.uid))}} onBack={()=>setNavTab('settings')} allowSponsors={promotions.settings?.view.scope==='worldwide'}/> : navTab === 'updates' ? <UpdatesView social={publicSocial} contacts={publicContacts} name={engine.profile.displayName} photo={engine.profile.photoUrl} offlineNotice={offlineNotice} promotionSection={<><a href="https://chatgpt.com/" target="_blank" rel="noreferrer" className="ps-social-secondary">Open ChatGPT (your own account)</a><PromotionDirectory promotions={promotions} blocked={new Set([...engine.blockedUidSet,...hiddenIds])} onProfile={openMyProfile} onContact={async listing=>{
+        if(hiddenIds.has(listing.uid))return {ok:false,error:'Open this contact from your private area.'};
         if(engine.blockedUidSet.has(listing.uid))return {ok:false,error:'Unblock this contact before opening the chat.'};
         const existing=engine.contacts.find(c=>c.contactUid===listing.uid);
         const result=existing?(engine.setActivePeerUid(existing.contactUid),{ok:true}):await engine.addContactByCode(listing.code);
@@ -866,12 +904,12 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         <Suspense fallback={<div className="flex-1 flex items-center justify-center text-[#AEBAC1]">Loading settings...</div>}>
           <SettingsView
           businessSettings={<BusinessProfileSettings promotions={promotions}/>}
-          locationSettings={<>{offlineNotice}<StatusPrivacySettings social={social}/><button type="button" className="ps-social-secondary" onClick={()=>setNavTab('reels')}>Manage saved reels</button><PromotionPrivacySettings promotions={promotions}/><LocationSettings social={social} contactCount={engine.contacts.filter(c=>social.canShare(c.contactUid)).length}/></>}
+          locationSettings={<>{offlineNotice}{engine.firebaseUser&&<section className="rounded-xl border border-[var(--ps-line)] bg-[var(--ps-surface)] p-4 space-y-3"><h2 className="font-semibold flex gap-2 items-center"><Lock size={18}/> Private contacts</h2><button type="button" className="ps-social-secondary" onClick={()=>openPrivate()}>Open private contacts</button><button type="button" className="ps-social-secondary" onClick={()=>openPrivate(true)}>Profile picture shortcut: {hiddenLock?.profileShortcut===false?'Off':'On'}</button></section>}<StatusPrivacySettings social={publicSocial}/><button type="button" className="ps-social-secondary" onClick={()=>setNavTab('reels')}>Manage saved reels</button><PromotionPrivacySettings promotions={promotions}/><LocationSettings social={social} contactCount={engine.contacts.filter(c=>social.canShare(c.contactUid)).length}/></>}
           profileFocus={profileFocus}
           appearance={appearance} onAppearanceChange={setAppearance} wallpaperImage={wallpaper.image} wallpaperLoading={wallpaper.loading} onWallpaperChange={wallpaper.change}
           profile={engine.profile}
           privateSettings={engine.privateSettings}
-          blockedList={engine.blockedList}
+          blockedList={publicBlocked}
           linkedDevices={engine.linkedDevices}
           isLinkedPcSession={engine.isLinkedPcSession}
           pcSessionExpiresAt={engine.linkedPcSession?.sessionExpiresAt}
@@ -914,7 +952,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                 <button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);void handleShareMyCode();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Share2 size={17}/> Share my ID</button>
                 {!engine.isLinkedPcSession&&<><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setQuickBackup('backup');}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><CloudUpload size={17}/> Back up</button><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setQuickBackup('restore');}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><CloudDownload size={17}/> Restore</button><button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setShowLinkScanner(true);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Link2 size={17}/> Link device</button></>}
                 {(navTab==='contacts'||navTab==='chats')&&<button role="menuitem" type="button" onClick={()=>{setShowWorkspaceMenu(false);setSelectingContacts(true);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Check size={17}/> Select contacts</button>}
-                <button role="menuitem" type="button" onClick={()=>{setSearchQuery('');setNavTab('blocked');setMobileShowChat(false);setShowWorkspaceMenu(false);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Ban size={17}/> Blocked contacts{engine.blockedList.length>0?' ('+engine.blockedList.length+')':''}</button>
+                <button role="menuitem" type="button" onClick={()=>{setSearchQuery('');setNavTab('blocked');setMobileShowChat(false);setShowWorkspaceMenu(false);}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><Ban size={17}/> Blocked contacts{publicBlocked.length>0?' ('+publicBlocked.length+')':''}</button>
                 <button role="menuitem" type="button" aria-label="Exit PAKSAP" onClick={()=>{setShowWorkspaceMenu(false);openExit();}} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><LogOut size={17}/> Exit Paksap</button>
                 <button role="menuitem" type="button" onClick={()=>setShowWorkspaceMenu(false)} className="w-full flex gap-2 text-left items-center p-3 rounded-lg hover:bg-[#2A3942]"><X size={17}/> Close</button>
               </div>}
@@ -925,7 +963,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               >
                 <UserPlus size={21}/>
               </button>
-              <button type="button" onClick={openMyProfile} aria-label="Open My Profile" title="My Profile" className="paksap-header-profile bg-[#183C37] text-[#9AF0CF] grid place-items-center overflow-hidden font-semibold focus-visible:ring-2 focus-visible:ring-[#42dbc0]">
+              <button type="button" onClick={openProfilePhoto} aria-label="Open My Profile" title="My Profile" className="paksap-header-profile bg-[#183C37] text-[#9AF0CF] grid place-items-center overflow-hidden font-semibold focus-visible:ring-2 focus-visible:ring-[#42dbc0]">
                 {engine.profile.photoUrl?<img src={engine.profile.photoUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer"/>:<MonogramAvatar name={engine.profile.displayName}/>}
               </button></div>
             </header>
@@ -1050,8 +1088,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                   <button id="paksap-device-calls" type="button" onClick={openIndependentP2P} className="mx-3 mt-3 p-3 rounded-xl border border-blue-400/40 text-[var(--ps-text)] flex items-center gap-3 text-left"><ShieldCheck size={22}/><span><strong className="block">Independent device calls</strong><small>{discoveryLabel(independentState)} · Use device IDs for direct audio and video</small></span></button>
                   <div className="px-3 pt-3 pb-2 border-b border-[#2A3942] space-y-2">
                     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter call history">{(['all','missed','incoming','outgoing'] as const).map(filter=><button key={filter} type="button" aria-pressed={callFilter===filter} onClick={()=>setCallFilter(filter)} className={`rounded-full px-3 py-2 text-xs capitalize border ${callFilter===filter?'bg-[#183C37] border-[#327B69] text-[#9AF0CF]':'bg-[#202C33] border-[#2A3942] text-[#AEBAC1]'}`}>{filter}</button>)}</div>
-                    {!engine.isLinkedPcSession&&engine.callHistory.length>0&&<button type="button" disabled={callDeleteBusy} onClick={async()=>{
-                      if(!window.confirm('Clear all call history on this device? Chats and contacts will not be deleted.'))return;
+                    {!engine.isLinkedPcSession&&publicCallHistory.length>0&&<button type="button" disabled={callDeleteBusy} onClick={async()=>{
+                      if(!window.confirm('Clear visible call history on this device? Private call history, chats and contacts will not be deleted.'))return;
                       setCallDeleteBusy(true);try{const result=await engine.removeCallHistory();setCallHistoryNotice(result.ok?'Call history cleared.':result.error||'Unable to clear history.');}finally{setCallDeleteBusy(false);}
                     }} className="w-full py-2.5 inline-flex items-center justify-center gap-2 rounded-lg border border-red-400/30 text-[#EA4335] text-xs font-medium"><Trash2 size={16}/> Clear call history</button>}
                     {callHistoryNotice&&<p role="status" className="text-xs text-[#AEBAC1]">{callHistoryNotice}</p>}
@@ -1060,10 +1098,10 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                   {filteredCalls.length === 0 ? (
                     <div className="p-6 text-center space-y-3">
                       <p className="text-xs text-[#8696A0]">
-                        {engine.callHistory.length?'No calls match this filter.':'No call history on this device yet.'}
+                        {publicCallHistory.length?'No calls match this filter.':'No call history on this device yet.'}
                       </p>
                       <button
-                        onClick={() => void engine.startCall('video')}
+                        onClick={() => void engine.startCall('video','echo_vault_bot')}
                         className="inline-flex items-center gap-2 px-4 py-2 bg-[#00A884] text-[#0B141A] text-xs font-semibold rounded-lg hover:bg-[#06CF9C]"
                       >
                         <Video className="w-3.5 h-3.5" />
@@ -1202,12 +1240,12 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
               {navTab === 'blocked' && (
                 <div className="p-4 space-y-3">
-                  {engine.blockedList.filter(b=>b.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 ? (
+                  {publicBlocked.filter(b=>b.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase())).length === 0 ? (
                     <div className="p-6 text-center text-xs text-[#8696A0] border border-dashed border-[#2A3942] rounded-lg">
                       {searchQuery?'No matching blocked contacts.':'No blocked contacts.'}
                     </div>
                   ) : (
-                    engine.blockedList.filter(b=>b.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((b) => (
+                    publicBlocked.filter(b=>b.displayName.toLowerCase().includes(searchQuery.trim().toLowerCase())).map((b) => (
                       <div
                         key={b.blockedUid}
                         className="p-3 bg-[#0B141A] border border-[#2A3942] rounded-lg flex items-center justify-between gap-3"
@@ -1246,6 +1284,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                 {/* Chat Top Bar */}
                 <header className="paksap-chat-header px-2 sm:px-4 py-2.5 bg-[#202C33] border-b border-[#2A3942] flex items-center justify-between gap-1 sm:gap-4 shrink-0 min-w-0">
                   <div className="flex-1 flex items-center gap-1.5 sm:gap-3 min-w-0">
+                    {privateChat&&<button type="button" className="min-w-10 min-h-10 grid place-items-center" aria-label="Lock private chat" title="Lock private chat" onClick={()=>{closePrivate();setMobileShowChat(false);}}><Lock size={18}/></button>}
                     <button
                       onClick={() => {if(isRecordingVoice){recorderControl.current?.review();setActionStatus('Review, send or delete your voice note before leaving.');}else setMobileShowChat(false);}}
                       data-paksap-action="back" aria-label="Back to chats"
@@ -1576,7 +1615,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                     </section>}
                     {attachMode&&<section aria-label="Attachment options" onKeyDown={e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)e.preventDefault();if(e.key==='Escape'){e.stopPropagation();closeAttach();}}} className="absolute bottom-full left-2 right-2 sm:right-auto sm:w-[min(420px,95%)] z-40 rounded-2xl border border-[var(--ps-line)] bg-[var(--ps-surface)] text-[var(--ps-text)] p-3 shadow-xl max-h-[55dvh] overflow-y-auto">
                       <div className="flex items-center justify-between mb-2"><h3 className="font-semibold text-sm">{attachMode==='contact'?'Share a contact':attachMode==='poll'?'Create a poll':attachMode==='camera'?'Take a photo':'Create an event'}</h3><button type="button" aria-label="Close attachment options" className="min-w-10 min-h-10 grid place-items-center" onClick={closeAttach}><X size={20}/></button></div>
-                      {attachMode==='camera'?<div className="space-y-2"><video ref={cameraVideo} autoPlay muted playsInline className="w-full max-h-48 rounded-xl bg-black object-contain"/><button type="button" disabled={!cameraReady||isSending} onClick={captureAttachmentPhoto} className="w-full min-h-11 rounded-lg bg-[var(--ps-primary)] text-[var(--ps-on-primary)] disabled:opacity-40">Take and send photo</button><button type="button" className="w-full min-h-10 underline text-sm" onClick={()=>chooseAttachment('image/*,video/*')}>Choose a photo or video instead</button></div>:attachMode==='contact'?<div className="space-y-1">{engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=><button key={c.contactUid} type="button" disabled={isSending} className="w-full text-left rounded-lg border border-[var(--ps-line)] p-2.5" onClick={()=>void sendAttachmentText(c.alias+' · '+c.paksapCode+'\n'+publicOrigin(location.origin)+'/#connect='+encodeURIComponent(c.paksapCode))}><strong className="block text-sm">{c.alias}</strong><span className="text-xs text-[var(--ps-muted)]">{c.paksapCode}</span></button>)}{!engine.contacts.some(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid))&&<p className="text-sm">No contacts to share yet.</p>}</div>:<div className="space-y-2">
+                      {attachMode==='camera'?<div className="space-y-2"><video ref={cameraVideo} autoPlay muted playsInline className="w-full max-h-48 rounded-xl bg-black object-contain"/><button type="button" disabled={!cameraReady||isSending} onClick={captureAttachmentPhoto} className="w-full min-h-11 rounded-lg bg-[var(--ps-primary)] text-[var(--ps-on-primary)] disabled:opacity-40">Take and send photo</button><button type="button" className="w-full min-h-10 underline text-sm" onClick={()=>chooseAttachment('image/*,video/*')}>Choose a photo or video instead</button></div>:attachMode==='contact'?<div className="space-y-1">{publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=><button key={c.contactUid} type="button" disabled={isSending} className="w-full text-left rounded-lg border border-[var(--ps-line)] p-2.5" onClick={()=>void sendAttachmentText(c.alias+' · '+c.paksapCode+'\n'+publicOrigin(location.origin)+'/#connect='+encodeURIComponent(c.paksapCode))}><strong className="block text-sm">{c.alias}</strong><span className="text-xs text-[var(--ps-muted)]">{c.paksapCode}</span></button>)}{!publicContacts.some(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid))&&<p className="text-sm">No contacts to share yet.</p>}</div>:<div className="space-y-2">
                         <input aria-label={attachMode==='poll'?'Poll question':'Event name'} placeholder={attachMode==='poll'?'Ask a question':'Event name'} maxLength={150} value={attachTitle} onChange={e=>setAttachTitle(e.target.value)} className="w-full min-h-11 rounded-lg border border-[var(--ps-line)] bg-[var(--ps-canvas)] px-3 text-sm"/>
                         {attachMode==='poll'?<>{attachOptions.map((choice,i)=><input key={i} aria-label={'Option '+(i+1)} placeholder={'Option '+(i+1)} maxLength={100} value={choice} onChange={e=>setAttachOptions(v=>v.map((x,j)=>i===j?e.target.value:x))} className="w-full min-h-10 rounded-lg border border-[var(--ps-line)] bg-[var(--ps-canvas)] px-3 text-sm"/>)}{attachOptions.length<6&&<button type="button" className="text-sm underline" onClick={()=>setAttachOptions(v=>[...v,''])}>Add option</button>}</>:<><label className="block text-xs">Date and time (your time zone)<input aria-label="Event date and time" type="datetime-local" value={attachDate} onChange={e=>setAttachDate(e.target.value)} className="w-full min-h-11 rounded-lg border border-[var(--ps-line)] bg-[var(--ps-canvas)] px-3 text-sm"/></label><input aria-label="Event location" placeholder="Location (optional)" maxLength={150} value={attachPlace} onChange={e=>setAttachPlace(e.target.value)} className="w-full min-h-10 rounded-lg border border-[var(--ps-line)] bg-[var(--ps-canvas)] px-3 text-sm"/></>}
                         <button type="button" disabled={isSending||!attachTitle.trim()||(attachMode==='poll'?attachOptions.filter(v=>v.trim()).length<2||new Set(attachOptions.filter(v=>v.trim()).map(v=>v.trim().toLowerCase())).size!==attachOptions.filter(v=>v.trim()).length:!attachDate||!Number.isFinite(Date.parse(attachDate)))} className="w-full min-h-11 rounded-lg bg-[var(--ps-primary)] text-[var(--ps-on-primary)] font-semibold disabled:opacity-40" onClick={()=>void sendAttachmentText(attachMode==='poll'?'Poll: '+attachTitle.trim()+'\n'+attachOptions.filter(v=>v.trim()).map((v,i)=>(i+1)+'. '+v.trim()).join('\n'):'Event: '+attachTitle.trim()+'\nWhen: '+new Date(attachDate).toLocaleString(undefined,{timeZoneName:'short'})+'\nUTC: '+new Date(attachDate).toISOString()+(attachPlace.trim()?'\nWhere: '+attachPlace.trim():''))}>Send {attachMode}</button>
@@ -1730,14 +1769,14 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
       )}
 
       {previewMessage&&engine.messages.some(m=>m.id===previewMessage.id)&&previewMessage.verifiedSignature&&activeContact&&!engine.isAppLocked&&!isPending&&!isBlockedByMe&&(previewMessage.senderUid===activeContact.contactUid||previewMessage.recipientUid===activeContact.contactUid)&&<AttachmentViewer key={previewMessage.id} descriptor={previewMessage.plaintext} sender={previewMessage.senderUid} recipient={previewMessage.recipientUid} name={parseFileMessagePayload(previewMessage.plaintext)?.name||'Attachment'} onClose={()=>setPreviewMessage(null)} onDownload={()=>void handleFileDownload(previewMessage.plaintext)}/>}
-      {forwardTexts&&<div className="fixed inset-0 z-[93] bg-black/70 flex items-center justify-center p-4"><section role="dialog" aria-modal="true" aria-label="Forward messages" className="w-full max-w-md max-h-[85dvh] overflow-auto bg-[#111B21] border border-[#34505b] rounded-xl p-4">
+      {forwardTexts&&!lockedHiddenPeer&&<div className="fixed inset-0 z-[93] bg-black/70 flex items-center justify-center p-4"><section role="dialog" aria-modal="true" aria-label="Forward messages" className="w-full max-w-md max-h-[85dvh] overflow-auto bg-[#111B21] border border-[#34505b] rounded-xl p-4">
         <header className="flex justify-between gap-2 items-center"><h2 className="font-semibold">Forward {forwardTexts.length} text messages</h2><button type="button" disabled={forwardBusy} aria-label="Close forward messages" onClick={()=>setForwardTexts(null)} className="p-2"><X/></button></header>
         <p className="text-xs text-[#AEBAC1] my-2">New encrypted messages will be sent to the selected contacts.</p>
-        {engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=><label key={c.contactUid} className="flex items-center gap-3 p-3 border-b border-[#34505b]"><input type="checkbox" checked={forwardTargets.includes(c.contactUid)} disabled={forwardBusy} onChange={()=>setForwardTargets(v=>v.includes(c.contactUid)?v.filter(x=>x!==c.contactUid):[...v,c.contactUid])} className="w-5 h-5 accent-[#00A884]"/><span className="min-w-0 break-words">{c.alias}</span></label>)}
+        {publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=><label key={c.contactUid} className="flex items-center gap-3 p-3 border-b border-[#34505b]"><input type="checkbox" checked={forwardTargets.includes(c.contactUid)} disabled={forwardBusy} onChange={()=>setForwardTargets(v=>v.includes(c.contactUid)?v.filter(x=>x!==c.contactUid):[...v,c.contactUid])} className="w-5 h-5 accent-[#00A884]"/><span className="min-w-0 break-words">{c.alias}</span></label>)}
         {forwardError&&<p role="alert" className="rounded-lg bg-[var(--ps-danger-surface)] text-[var(--ps-danger)] p-3 text-sm">{forwardError}</p>}
         <button type="button" disabled={forwardBusy||!forwardTargets.length||!forwardTexts.length} onClick={async()=>{const rejected=forwardTexts.map(text=>evaluateMessageSafety(text)).find(decision=>decision!=='allow');if(rejected){setForwardError(safetyNotice(rejected));return;}setForwardBusy(true);let success=0;let lastError='';const total=forwardTexts.length*forwardTargets.length;try{for(const target of forwardTargets)for(const text of forwardTexts){const r=await engine.sendMessage('Forwarded:\n'+text,'text',target);if(r.ok)success++;else lastError=r.error||'A message could not be sent.';}setActionStatus(success+' of '+total+' messages queued.'+(lastError?' '+lastError:''));setForwardTexts(null);setSelectingMessages(false);setSelectedMessageIds([]);}finally{setForwardBusy(false);}}} className="mt-3 min-h-11 w-full rounded-lg bg-[#00A884] text-[#0B141A] font-semibold disabled:opacity-40">{forwardBusy?'Queuing…':'Forward to '+forwardTargets.length+' contacts'}</button>
       </section></div>}
-      {forwardContacts&&<div className="fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-4"><section role="dialog" aria-label="Forward contacts" className="w-full max-w-md max-h-[85dvh] overflow-auto bg-[#111B21] border border-[#34505b] rounded-xl p-4"><header className="flex items-center justify-between mb-2"><h2 className="font-semibold">Forward {picked.length} contacts</h2><button type="button" aria-label="Close forward contacts" onClick={()=>setForwardContacts(false)} className="p-2"><X/></button></header>{engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=><button type="button" disabled={bulkBusy} key={c.contactUid} onClick={()=>void forwardSelected(c.contactUid)} className="w-full p-3 text-left border-b border-[#34505b] rounded-lg hover:bg-[#202C33]">{c.alias}</button>)}</section></div>}
+      {forwardContacts&&<div className="fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-4"><section role="dialog" aria-label="Forward contacts" className="w-full max-w-md max-h-[85dvh] overflow-auto bg-[#111B21] border border-[#34505b] rounded-xl p-4"><header className="flex items-center justify-between mb-2"><h2 className="font-semibold">Forward {picked.length} contacts</h2><button type="button" aria-label="Close forward contacts" onClick={()=>setForwardContacts(false)} className="p-2"><X/></button></header>{publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=><button type="button" disabled={bulkBusy} key={c.contactUid} onClick={()=>void forwardSelected(c.contactUid)} className="w-full p-3 text-left border-b border-[#34505b] rounded-lg hover:bg-[#202C33]">{c.alias}</button>)}</section></div>}
       {quickBackup&&!engine.isLinkedPcSession&&!engine.isAppLocked&&<Suspense fallback={null}><QuickBackupPanel ownerId={engine.profile.uid} initialMode={quickBackup} onClose={()=>setQuickBackup(null)}/></Suspense>}
       {showChatExport&&activeContact&&!engine.isAppLocked&&<Suspense fallback={null}><ChatExportDialog messages={currentMessages} me={engine.activeUid} peer={activeContact.contactUid} name={activeContact.alias} onClose={()=>setShowChatExport(false)}/></Suspense>}
       {/* Modals & Live Call Viewport */}
@@ -1782,6 +1821,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                 if(!canOpenIndependent()||independentState.busy||independentState.active||independentState.ringing)return {ok:false,error:'Finish your current activity before opening this device contact.'};
                 onOpenIndependent({id:code.trim().toLowerCase(),alias});return {ok:true};
               }
+              if(engine.contacts.some(c=>hiddenIds.has(c.contactUid)&&c.paksapCode.toUpperCase()===code.trim().toUpperCase()))return {ok:false,error:'Open this contact from your private area.'};
               const result=await engine.addContactByCode(code,alias);if(result.ok){setNavTab('chats');setMobileShowChat(true);}return result;}}
             onStartDirectRoom={(roomId, mediaType) =>
               void engine.startDirectRoom(roomId, mediaType)
@@ -1809,7 +1849,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
           <button type="button" onClick={()=>{const group=groupRinging.accept();if(group){setAcceptedGroup(group);setShowGroups(true);}}} className="flex-1 min-h-12 rounded-xl bg-[var(--ps-primary)] text-[var(--ps-on-primary)] font-semibold flex items-center justify-center gap-2"><PhoneIncoming size={19}/> Accept</button></div>
         </section>
       </div>}
-      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
+      {showGroups&&engine.activeUid&&!engine.isAppLocked&&!engine.activeCall&&<Suspense fallback={null}><GroupCallsPanel onCallActiveChange={setGroupCallActive} key={engine.activeUid} owner={engine.activeUid} ownerName={engine.profile.displayName} contacts={publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}))} signTicket={engine.signGroupTicket} queueUpdate={engine.sendManagedGroupUpdate} initialInvite={groupInvite} acceptedGroup={acceptedGroup} initialTargets={initialCallTargets} onClose={()=>setShowGroups(false)} send={engine.sendGroupSignal} subscribe={engine.subscribeGroupEvents} iceServers={engine.groupIceServers} refreshIceServers={engine.refreshCallIce}/></Suspense>}
 
       {addCallContacts&&engine.activeCall?.status==='connected'&&<CallContactPicker transition contacts={callContacts} exclude={[engine.activeUid||'',engine.activeCall.peerUid]} onClose={()=>setAddCallContacts(false)} onInvite={uids=>{
         const peer=engine.activeCall?.peerUid;if(!peer)return;
@@ -1821,7 +1861,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
       {engine.activeCall && (
           <Suspense fallback={null}>
             <CallOverlay
-        call={{...engine.activeCall,peerPhoto:(()=>{const c=engine.contacts.find(x=>x.contactUid===engine.activeCall?.peerUid);return c?contactPicture(c,c.isEchoBot?'/paksap-icon-192.png?v=3':applyWhatsAppPrivacyMask({profile:{uid:c.contactUid,displayName:c.alias,paksapCode:c.paksapCode,about:c.about||'',photoUrl:c.photoUrl||'',identityKeyPub:c.identityKeyPub||'',ecdhKeyPub:c.ecdhKeyPub||'',keyFingerprint:c.verifiedFingerprint,privacyLastSeen:c.privacyLastSeen||'everyone',privacyPhoto:c.privacyPhoto||'everyone',privacyAbout:c.privacyAbout||'everyone',privacyCalls:c.privacyCalls||'everyone',readReceipts:c.readReceipts??true},isBlocked:engine.blockedUidSet.has(c.contactUid),viewerIsKnownContact:!c.inbox}).photoUrl,Boolean(engine.privateSettings?.hideContactPictures),engine.blockedUidSet.has(c.contactUid)):'';})()}}
+        call={{...engine.activeCall,peerName:privateCall?'Private contact':engine.activeCall.peerName,peerPhoto:privateCall?'':(()=>{const c=engine.contacts.find(x=>x.contactUid===engine.activeCall?.peerUid);return c?contactPicture(c,c.isEchoBot?'/paksap-icon-192.png?v=3':applyWhatsAppPrivacyMask({profile:{uid:c.contactUid,displayName:c.alias,paksapCode:c.paksapCode,about:c.about||'',photoUrl:c.photoUrl||'',identityKeyPub:c.identityKeyPub||'',ecdhKeyPub:c.ecdhKeyPub||'',keyFingerprint:c.verifiedFingerprint,privacyLastSeen:c.privacyLastSeen||'everyone',privacyPhoto:c.privacyPhoto||'everyone',privacyAbout:c.privacyAbout||'everyone',privacyCalls:c.privacyCalls||'everyone',readReceipts:c.readReceipts??true},isBlocked:engine.blockedUidSet.has(c.contactUid),viewerIsKnownContact:!c.inbox}).photoUrl,Boolean(engine.privateSettings?.hideContactPictures),engine.blockedUidSet.has(c.contactUid)):'';})()}}
         localStream={engine.localStream}
         remoteStream={engine.remoteStream}
         callStats={engine.callStats}
@@ -1834,9 +1874,9 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
         onToggleSpeaker={engine.toggleSpeaker}
         onToggleScreenShare={() => void engine.toggleScreenShare()} screenSharePending={engine.screenSharePending} screenShareFeedback={engine.screenShareNotice}
         onUpgradeToVideo={() => void engine.upgradeToVideo()}
-        onAddParticipants={callContacts.some(c=>c.uid===engine.activeCall?.peerUid)?()=>setAddCallContacts(true):undefined}
-        onOpenChat={engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid)?()=>{
-          flushSync(()=>{setNavTab('chats');setMobileShowChat(true);setShowInfoDrawer(false);engine.setActivePeerUid(engine.activeCall!.peerUid);});
+        onAddParticipants={!privateCall&&callContacts.some(c=>c.uid===engine.activeCall?.peerUid)?()=>setAddCallContacts(true):undefined}
+        onOpenChat={!privateCall&&engine.contacts.some(c=>c.contactUid===engine.activeCall?.peerUid)?()=>{
+          flushSync(()=>{if(privateChat)setNavTabState('chats');else setNavTab('chats');setMobileShowChat(true);setShowInfoDrawer(false);engine.setActivePeerUid(engine.activeCall!.peerUid);});
           composerInputRef.current?.focus({preventScroll:true});
         }:undefined}
       />
