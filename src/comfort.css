@@ -185,3 +185,153 @@
   :root[data-paksap-comfort=large] .paksap-workspace .paksap-composer:not(:has(.vn-panel)) :is(.ps-tool-label,.ps-send-label){display:inline;font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){.ps-quick-action,.ps-comfort-toggle{transition:none;transform:none}}
+
+/* Compact interface. Keep the visual footprint small while maintaining
+   useful touch targets, keyboard focus and a separately opt-in large mode.
+   This is a layout-only layer: native controls, permissions and data are untouched. */
+.paksap-inbox-search-wrap{display:flex;align-items:center;gap:6px}
+.paksap-inbox-search-wrap .paksap-inbox-search{flex:1;min-width:0}
+.ps-select-shortcut{display:flex;justify-content:center;align-items:center;gap:5px;min-height:44px;flex:none;padding:0 8px;border:1px solid var(--ps-everyday-border);background:var(--ps-everyday-surface);color:var(--ps-accent);border-radius:10px;font-size:12px;font-weight:650}
+.ps-select-shortcut:disabled{opacity:.4;cursor:not-allowed}
+
+:root:not([data-paksap-comfort=large]){
+  --ps-compact-radius:9px;
+  --ps-compact-gap:6px;
+  --ps-compact-target:40px;
+}
+:root:not([data-paksap-comfort=large]) .paksap-workspace{
+  --elite-lift:none;
+  --ps-everyday-shadow:0 3px 14px #142c4c12;
+}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-workspace-header{min-height:56px;padding:6px 10px;gap:6px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-workspace-title{font-size:19px;font-weight:750;letter-spacing:-.035em}
+:root:not([data-paksap-comfort=large]) .paksap-workspace-logo{width:29px;height:29px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-header-actions{gap:4px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-header-actions>:is(a,button){height:36px;min-height:var(--ps-compact-target);min-width:36px;border-radius:var(--ps-compact-radius)}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-header-profile{width:36px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-header-actions>:is(a,button) svg{width:17px;height:17px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-desktop-rail{width:64px;padding-block:10px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-desktop-nav .paksap-desktop-nav-button{width:48px;min-height:46px;border-radius:10px;gap:2px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-desktop-nav-label{font-size:10px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-desktop-nav-button svg{width:19px;height:19px}
+@media(min-width:960px){:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-sidebar{width:clamp(290px,26vw,350px)}}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-mobile-nav{box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-mobile-nav :is([data-nav],.paksap-reels-nav){min-height:50px;padding:3px 1px;gap:1px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-mobile-nav .paksap-nav-glyph{min-height:25px;padding:3px 8px;border-radius:8px;box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-mobile-nav svg{width:19px;height:19px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-mobile-nav :is(button,.paksap-reels-nav)>span:last-child{font-size:10px;font-weight:600;line-height:1.2}
+
+/* One slim command bar, not two rows of oversized promotional cards. */
+:root:not([data-paksap-comfort=large]) .ps-inbox-intro{display:flex;align-items:center;gap:5px;padding:8px 10px 2px}
+:root:not([data-paksap-comfort=large]) .ps-inbox-intro-heading{order:2;flex:none}
+:root:not([data-paksap-comfort=large]) .ps-inbox-intro-heading h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:root:not([data-paksap-comfort=large]) .ps-inbox-intro .ps-comfort-compact{width:40px;min-height:40px;justify-content:center;padding:0;border-radius:var(--ps-compact-radius);background:transparent}
+:root:not([data-paksap-comfort=large]) .ps-inbox-intro .ps-comfort-compact>span:nth-child(2){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:root:not([data-paksap-comfort=large]) .ps-quick-actions{flex:1;min-width:0;gap:5px}
+:root:not([data-paksap-comfort=large]) .ps-quick-action{min-height:40px;padding:4px 6px;gap:5px;border-radius:var(--ps-compact-radius);box-shadow:none;white-space:nowrap;justify-content:center}
+:root:not([data-paksap-comfort=large]) .ps-quick-action-icon{width:23px;height:23px;background:transparent;color:inherit;border-radius:5px}
+:root:not([data-paksap-comfort=large]) .ps-quick-action-icon svg{width:17px;height:17px}
+:root:not([data-paksap-comfort=large]) .ps-quick-action-main .ps-quick-action-icon{background:transparent}
+:root:not([data-paksap-comfort=large]) .ps-quick-action strong{font-size:12px;font-weight:680;letter-spacing:0}
+:root:not([data-paksap-comfort=large]) .ps-quick-action small{display:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-search-wrap{padding:6px 10px 4px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-search{min-height:40px;padding:4px 9px;border-radius:var(--ps-compact-radius);box-shadow:none;gap:7px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-search input{font-size:14px}
+:root:not([data-paksap-comfort=large]) .ps-select-shortcut{min-height:40px;padding-inline:7px;border-radius:var(--ps-compact-radius)}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters{padding:3px 10px 7px}
+:root:not([data-paksap-comfort=large]) .paksap-inbox-filters [role=group]{flex-wrap:nowrap;overflow-x:auto;gap:4px;scrollbar-width:thin;padding-bottom:3px;scroll-padding-inline:2px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters button{flex:none;white-space:nowrap;min-height:33px;padding:5px 8px;font-size:11.5px;font-weight:650;border-radius:8px;background:transparent;border-color:transparent}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters button[aria-pressed=true]{background:var(--ps-selected);color:var(--ps-accent);border-color:var(--ps-accent-line)}
+:root:not([data-paksap-comfort=large]) .paksap-workspace [aria-label="Filter call history"] button{min-height:34px;padding:5px 8px;font-size:12px;border-radius:8px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-selection-bar{padding:4px 10px;gap:5px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-list{padding:3px 8px 8px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-row{min-height:58px;padding:7px 8px;gap:9px;border-radius:9px;margin-bottom:1px;box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-row[data-active-chat=true]{box-shadow:inset 2px 0 var(--elite-action);border-color:transparent}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-row .paksap-inbox-name{font-size:14px;font-weight:700}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-row .paksap-inbox-code{font-size:10px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-row .text-xs{font-size:12px;line-height:1.3}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-row>div:first-of-type:not(.flex-1){width:36px;height:36px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-empty{padding:14px 12px;font-size:14px;border-radius:12px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-empty button{min-height:40px;font-size:13px}
+
+/* Keep everyday conversations on one line at the bottom, even on small phones. */
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-header{min-height:55px;padding:5px 8px;gap:5px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-header h2{font-size:14px;line-height:1.2}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-header p{font-size:11px;line-height:1.2;margin-top:2px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-header button[data-paksap-action=call],:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-header button[aria-label="Verify security code"]{min-height:40px;min-width:36px;padding:3px;border-radius:8px;gap:1px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-header button[data-paksap-action=call] svg{width:17px;height:17px}
+:root:not([data-paksap-comfort=large]) .ps-call-label{font-size:9px;line-height:1.1}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-tools{padding-block:4px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-chat-tools>div:first-child>button{min-height:32px;padding:4px 8px;font-size:12px;border-radius:8px;gap:4px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-message-canvas .paksap-message-bubble{font-size:14px;line-height:1.5;border-radius:12px 12px 12px 4px;box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-message-canvas .paksap-message-bubble[data-direction=outgoing]{border-radius:12px 12px 4px 12px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-composer:not(:has(.vn-panel)){flex-wrap:nowrap;justify-content:initial;padding:5px 6px;gap:4px;box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-composer:not(:has(.vn-panel))>textarea{order:0;flex:1 1 0;width:0;min-height:40px;padding:8px 10px;border-radius:10px;font-size:14px;line-height:1.45}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-composer:not(:has(.vn-panel))>.paksap-composer-tool{width:36px;min-width:36px;min-height:40px;height:40px;flex:0 0 36px;display:inline-flex;align-items:center;justify-content:center;padding:3px;border-radius:9px;box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-composer:not(:has(.vn-panel))>.paksap-composer-tool svg{width:18px;height:18px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-composer:not(:has(.vn-panel)) :is(.ps-tool-label,.ps-send-label){display:none}
+:root:not([data-paksap-comfort=large]) .ps-empty-chat-card{max-width:360px;background:transparent;border:0;box-shadow:none;padding:10px 16px;gap:8px}
+:root:not([data-paksap-comfort=large]) .ps-empty-chat-card h2{font-size:20px}
+:root:not([data-paksap-comfort=large]) .ps-empty-chat-card p{font-size:13px;line-height:1.5}
+:root:not([data-paksap-comfort=large]) .ps-empty-chat-card button{min-height:40px;padding:8px 14px;font-size:13px;border-radius:9px}
+:root:not([data-paksap-comfort=large]) .ps-empty-chat-card>span{font-size:11px}
+:root:not([data-paksap-comfort=large]) .ps-empty-chat-card~img,:root:not([data-paksap-comfort=large]) .paksap-chat-wallpaper>.paksap-brand-mark{width:56px;height:56px}
+
+/* Dialogs and secondary surfaces share the same visual scale. */
+:root:not([data-paksap-comfort=large]) .ps-easy-dialog{width:min(100%,440px);gap:10px;padding:14px;border-radius:14px}
+:root:not([data-paksap-comfort=large]) .ps-easy-dialog h2{font-size:19px}
+:root:not([data-paksap-comfort=large]) .ps-easy-dialog header p{font-size:13px;margin-top:3px}
+:root:not([data-paksap-comfort=large]) .ps-easy-close{min-height:40px;min-width:40px;border-radius:8px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-search{min-height:40px;padding-inline:8px;border-radius:9px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-search input{font-size:14px;padding:8px 0}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-person{grid-template-columns:34px minmax(0,1fr) auto;gap:7px;padding:6px;border-radius:9px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-avatar{width:34px;height:34px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-person strong{font-size:14px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-actions{grid-column:3;display:flex;gap:4px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-actions button{min-height:40px;padding:4px 7px;font-size:12px;gap:4px;border-radius:8px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-actions button svg{width:16px;height:16px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-empty{padding:12px 4px;gap:8px;font-size:13px}
+:root:not([data-paksap-comfort=large]) .ps-quick-call-empty button{min-height:40px;padding:7px 12px;border-radius:9px;font-size:13px}
+:root:not([data-paksap-comfort=large]) .ps-add-dialog{border-radius:14px;padding:14px}
+:root:not([data-paksap-comfort=large]) .ps-add-dialog h2{font-size:18px}
+:root:not([data-paksap-comfort=large]) .ps-add-dialog label{font-size:13px}
+:root:not([data-paksap-comfort=large]) .ps-add-dialog :is(input,button){min-height:40px;font-size:14px}
+:root:not([data-paksap-comfort=large]) .ps-account-title h2{font-size:18px}
+:root:not([data-paksap-comfort=large]) #paksap-account-form{border-radius:14px;padding:14px;--tw-space-y-reverse:0}
+:root:not([data-paksap-comfort=large]) #paksap-account-form> :not(:last-child){margin-bottom:10px}
+:root:not([data-paksap-comfort=large]) #paksap-account-form label{font-size:13px}
+:root:not([data-paksap-comfort=large]) #paksap-account-form input:not([type=checkbox]){font-size:14px;min-height:42px;border-radius:9px}
+:root:not([data-paksap-comfort=large]) #paksap-account-form button[type=submit]{min-height:42px;padding-block:8px;border-radius:9px;font-size:14px}
+:root:not([data-paksap-comfort=large]) #paksap-account-form #paksap-continue-guest{min-height:42px;padding-block:7px}
+:root:not([data-paksap-comfort=large]) #paksap-account-form p.text-xs{font-size:12px;line-height:1.45}
+:root:not([data-paksap-comfort=large]) .ps-account-title .ps-comfort-compact{min-height:38px;font-size:11px;padding:4px 6px;border-radius:8px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace :is(.paksap-settings-heading,.ps-updates-header,.ps-reel-page-header) h1{font-size:21px;letter-spacing:-.035em}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-heading{padding-bottom:10px;gap:7px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-jump{gap:5px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-jump button{min-height:42px;font-size:12px;padding:5px;gap:4px;border-radius:9px;box-shadow:none;flex-direction:row}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-jump button svg{width:17px;height:17px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-content>section,:root:not([data-paksap-comfort=large]) .paksap-workspace :is(.ps-social-card,.ps-status-card){padding:12px;border-radius:11px;box-shadow:none}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-content :is(input:not([type=checkbox]):not([type=range]):not([type=radio]),select){font-size:14px;min-height:40px}
+:root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-settings-content .ps-comfort-toggle{min-height:40px;font-size:13px;border-radius:9px}
+:root:not([data-paksap-comfort=large]) .paksap-call-overlay .ps-call-primary button:has(.ps-dock-label){min-width:42px;min-height:46px;padding:4px;gap:2px}
+:root:not([data-paksap-comfort=large]) .paksap-call-overlay[data-video-stage=true] .ps-call-primary button:has(.ps-dock-label){height:46px;min-height:46px}
+:root:not([data-paksap-comfort=large]) .paksap-call-overlay .ps-dock-label{font-size:9px}
+@media(max-width:340px){
+ :root:not([data-paksap-comfort=large]) .ps-quick-action-icon{width:17px}
+ :root:not([data-paksap-comfort=large]) .ps-quick-action{gap:3px;padding-inline:4px}
+ :root:not([data-paksap-comfort=large]) .ps-quick-action strong{font-size:11px}
+ :root:not([data-paksap-comfort=large]) .ps-select-shortcut>span{display:none}
+ :root:not([data-paksap-comfort=large]) .ps-select-shortcut{min-width:40px}
+ :root:not([data-paksap-comfort=large]) .ps-quick-call-person{grid-template-columns:34px minmax(0,1fr)}
+ :root:not([data-paksap-comfort=large]) .ps-quick-call-actions{grid-column:1/-1}
+}
+@media (pointer:coarse){
+ :root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-composer:not(:has(.vn-panel))>.paksap-composer-tool{height:44px;min-height:44px}
+ :root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters button{min-height:36px}
+}
+/* Keep all six everyday filters visible on narrow columns at normal counts.
+   Long unread/request counters remain reachable by horizontal scrolling. */
+@container(max-width:345px){
+ :root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters [role=group]{gap:2px}
+ :root:not([data-paksap-comfort=large]) .paksap-workspace .paksap-inbox-filters button{padding-inline:5px;font-size:10.5px}
+}

@@ -14,7 +14,7 @@ function subscribeComfort(fn:()=>void){window.addEventListener(EVENT,fn);return(
 export function ComfortControl({compact=false}:{compact?:boolean}){
   const large=useSyncExternalStore(subscribeComfort,getComfort,()=>false);
   const toggle=()=>{const next=!large;applyComfort(next);try{localStorage.setItem(KEY,next?'large':'standard');}catch{}window.dispatchEvent(new Event(EVENT));};
-  return <button type="button" className={'ps-comfort-toggle'+(compact?' ps-comfort-compact':'')} aria-label="Larger text" aria-pressed={large} onClick={toggle}>
+  return <button type="button" className={'ps-comfort-toggle'+(compact?' ps-comfort-compact':'')} aria-label="Larger text" title={large?'Switch to compact text':'Use larger text'} aria-pressed={large} onClick={toggle}>
     <span aria-hidden="true" className="ps-comfort-icon">Aa</span>
     <span>{large?'Larger text on':'Larger text'}</span>
     {!compact&&<span className="ps-comfort-switch" aria-hidden="true"><i/></span>}
