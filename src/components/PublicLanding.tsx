@@ -185,6 +185,18 @@ function Business(){
   </section>;
 }
 
+function Founder(){
+  return <section className="site-split" id="founder" aria-labelledby="founder-name" style={{background:'var(--soft)'}}>
+    <div className="site-copy">
+      <h2 id="founder-name">Hamid Ali</h2>
+      <p>Founder &amp; Owner of Paksap</p>
+    </div>
+    <div className="flex justify-center px-6 py-6">
+      <img src="/hamid-ali-founder.webp" alt="Hamid Ali, founder and owner of Paksap" width={1152} height={1536} loading="lazy" decoding="async" className="block w-full max-w-[280px] h-auto rounded-2xl"/>
+    </div>
+  </section>;
+}
+
 export function PublicStories({onLogin,signedOutApp=false}: LoginProps & {signedOutApp?:boolean}){
   return <div className="site-stories">
     {!signedOutApp&&<CityHero onLogin={onLogin}/>}
@@ -193,6 +205,7 @@ export function PublicStories({onLogin,signedOutApp=false}: LoginProps & {signed
     <div className="site-pair"><GroupPreview/><StatusPreview/></div>
     <Privacy/>
     <Business/>
+    <Founder/>
   </div>;
 }
 
@@ -242,7 +255,7 @@ export function PublicFooter({onLogin,onRestore}:LoginProps & {onRestore?:()=>vo
   return <footer className="site-footer">
     <div>
       <div><Brand/><Install/></div>
-      <nav aria-label="Explore"><h3>Explore</h3>{sections.slice(0,3).map(([id,label])=><a key={id} href={'#'+id}>{label}</a>)}<a href="#business">For Business</a></nav>
+      <nav aria-label="Explore"><h3>Explore</h3>{sections.slice(0,3).map(([id,label])=><a key={id} href={'#'+id}>{label}</a>)}<a href="#business">For Business</a><a href="#founder">Founder</a></nav>
       <nav aria-label="Use Paksap"><h3>Use Paksap</h3><button onClick={onLogin}>Log in</button><a href="#apps">Apps</a><a href="#calls">Calls</a><a href="#groups">Groups</a></nav>
       <nav aria-label="Support"><h3>Support</h3><a href="#help">Help Center</a><a href="/downloads.html">Installation help</a>{onRestore&&<button id="paksap-restore-backup" onClick={onRestore}>Restore backup</button>}<a href="mailto:infopaksap@gmail.com">Contact us</a></nav>
     </div>
