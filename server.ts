@@ -202,6 +202,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', reelPlayer?'strict-origin-when-cross-origin':'no-referrer');
     res.setHeader('X-Frame-Options', reelPlayer||deviceDiscovery?'SAMEORIGIN':'DENY');
+    if (['/welcome','/welcome/','/index.html','/offline.html','/exit.html','/youtube-player.html','/device-discovery.html','/device-p2p.html','/404.html'].includes(req.path)) res.setHeader('X-Robots-Tag', 'noindex, follow');
     if(deviceDiscovery)res.setHeader('Content-Security-Policy',"frame-ancestors 'self'");
     next();
   });
@@ -1125,8 +1126,10 @@ async function startServer() {
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distPath, { dotfiles: 'deny', index: false }));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', (req, res) => {
+      if (['/', '/welcome', '/welcome/'].includes(req.path)) return res.sendFile(path.join(distPath, 'index.html'));
+      res.setHeader('X-Robots-Tag', 'noindex');
+      return res.status(404).sendFile(path.join(distPath, '404.html'));
     });
   }
 

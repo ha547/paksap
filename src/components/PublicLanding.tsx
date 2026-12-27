@@ -84,7 +84,7 @@ function CityHero({onLogin}: LoginProps){
       <h1 id="site-headline">Keep your<br/>people <em>close.<svg aria-hidden viewBox="0 0 230 21" preserveAspectRatio="none">
         <path d="M3 16C67 1 174 -1 226 11C174 7 65 13 7 20Z" fill="currentColor"/>
       </svg></em></h1>
-      <p>Private chats, voice notes and video calls for the everyday moments you want to share.</p>
+      <p>Private messaging, voice notes, group chats and video calls for the everyday moments you want to share.</p>
       <div className="site-actions"><Install/><button type="button" className="site-open" onClick={onLogin}>Open web app <ArrowUpRight size={19}/></button></div>
       <a className="site-assurance" href="#privacy"><LockKeyhole size={16}/> End-to-end encrypted messages</a>
     </div>
@@ -238,6 +238,15 @@ export function PublicResources({showRecovery=true}:{showRecovery?:boolean}){
       </div>
       <AppDownloads/>
     </section>
+    <section className="site-journal" aria-labelledby="service-guides-heading">
+      <div className="site-copy"><h2 id="service-guides-heading">Explore PAKSAP</h2><p>Practical guides to messaging, calling and staying connected.</p><a className="site-link" href="/guides.html">All guides <ArrowRight/></a></div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {[
+          ['private-messaging','Private messaging'],['video-calls','Video and voice calls'],['group-chat','Group chats and calls'],['voice-notes','Voice messages'],
+          ['privacy','Privacy and security'],['business','Business messaging'],['random-video-chat-safety','Random video chat safety (18+)'],['help','Help and troubleshooting'],
+        ].map(([slug,label])=><a key={slug} href={'/guides/'+slug+'.html'} className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 font-semibold text-[var(--ink)] hover:border-blue-500">{label}<ArrowRight size={16} aria-hidden/></a>)}
+      </div>
+    </section>
     <section className="site-journal" id="blog">
       <div className="site-copy"><span className="site-eyebrow">Paksap blog</span><h2>Quick reads</h2></div>
       <div>{articles.map(([title,body],i)=><details key={title} id={i===0?"backup-guide":undefined}>
@@ -256,7 +265,7 @@ export function PublicFooter({onLogin,onRestore}:LoginProps & {onRestore?:()=>vo
     <div>
       <div><Brand/><Install/></div>
       <nav aria-label="Explore"><h3>Explore</h3>{sections.slice(0,3).map(([id,label])=><a key={id} href={'#'+id}>{label}</a>)}<a href="#business">For Business</a><a href="#founder">Founder</a></nav>
-      <nav aria-label="Use Paksap"><h3>Use Paksap</h3><button onClick={onLogin}>Log in</button><a href="#apps">Apps</a><a href="#calls">Calls</a><a href="#groups">Groups</a><a href="/random">Random video chat</a></nav>
+      <nav aria-label="Use Paksap"><h3>Use Paksap</h3><button onClick={onLogin}>Log in</button><a href="#apps">Apps</a><a href="#calls">Calls</a><a href="#groups">Groups</a><a href="/random.html">Random video chat</a><a href="/guides.html">Service guides</a></nav>
       <nav aria-label="Support"><h3>Support</h3><a href="#help">Help Center</a><a href="/downloads.html">Installation help</a>{onRestore&&<button id="paksap-restore-backup" onClick={onRestore}>Restore backup</button>}<a href="mailto:infopaksap@gmail.com">Contact us</a></nav>
     </div>
     <div className="site-colophon"><span>© {new Date().getFullYear()} Paksap</span><a href="#top">Back to top ↑</a></div>
