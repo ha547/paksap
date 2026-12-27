@@ -76,3 +76,45 @@ test('direct peer queues candidates until SDP, rejects raw media and closes reso
  await assert.rejects(peer.acceptSignal({type:'offer',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111'}));
  peer.close();assert.equal(Peer.instance.closed,true);
 });
+
+test('private beta needs invitation and explicit unmoderated consent, permits same-network direct calls only',async()=>{
+ const code='diagnostic-fixture-only-123456';const app=express();app.set('trust proxy',1);app.use(express.json());app.use('/api/random',createRandomChatRouter(false,Date.now,code));const server=app.listen(0);await once(server,'listening');
+ try{
+  const base='http://127.0.0.1:'+(server.address() as {port:number}).port+'/api/random/';
+  const post=(path:string,ip:string,token='',body:unknown={})=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Forwarded-For':ip,...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});
+  const ip='192.0.2.20',c={beta:true,betaCode:code,adult:true,consent:true,unmoderatedConsent:true,preference:'any'};
+  const status=await(await fetch(base+'status')).json();assert.equal(status.betaEnabled,true);assert.equal(status.enabled,false);assert.equal(status.mediaRelay,false);assert.ok(!JSON.stringify(status).includes(code));
+  assert.equal((await post('start',ip,'',{...c,beta:false})).status,503);
+  assert.equal((await post('start',ip,'',{...c,unmoderatedConsent:false})).status,400);
+  assert.equal((await post('start',ip,'',{...c,betaCode:'wrong'})).status,403);
+  const a=(await(await post('start',ip,'',{...c,gender:'man'})).json()).token,b=(await(await post('start',ip,'',{...c,gender:'woman'})).json()).token;
+  const match=await(await post('poll',ip,b)).json();assert.equal(match.matched,true);assert.equal(match.initiator,true);
+  const offer={room:match.room,signal:{type:'offer',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'}};
+  assert.equal((await post('signal',ip,b,offer)).status,204);assert.equal((await post('signal',ip,b,offer)).status,409);
+  assert.equal((await(await post('poll',ip,a)).json()).signals[0].type,'offer');
+  assert.equal((await post('frame',ip,b,{image:'anything'})).status,410);
+  assert.equal((await post('leave',ip,b)).status,204);assert.equal((await(await post('poll',ip,a)).json()).matched,false);
+ }finally{server.close();}
+});
+test('beta peer uses direct tracks, queues ICE before SDP and releases connection',async()=>{
+ const {createBetaCall}=await import('../public/random-beta.js');
+ class Peer {
+  static instance:Peer; tracks:any[]=[]; candidates:any[]=[]; remoteDescription:any;localDescription:any;closed=false;
+  constructor(readonly config:any){Peer.instance=this;}
+  addTrack(t:any,s:any){this.tracks.push([t,s]);}
+  async setRemoteDescription(s:any){this.remoteDescription=s;}
+  async setLocalDescription(s:any){this.localDescription=s;}
+  async createAnswer(){return {type:'answer',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111'};}
+  async addIceCandidate(c:any){this.candidates.push(c);}
+  close(){this.closed=true;}
+ }
+ const signals:any[]=[];const stream={getTracks:()=>['audio','video']};
+ const call=createBetaCall({stream,room:'room',initiator:false,signal:async(_room:any,s:any)=>{signals.push(s);},onRemote:()=>{},onState:()=>{},Peer:Peer as any});
+ assert.equal(Peer.instance.tracks.length,2);
+ assert.ok(Peer.instance.config.iceServers.every((s:any)=>s.urls.startsWith('stun:')));
+ await call.receive({type:'ice',candidate:'candidate:test',sdpMid:'0',sdpMLineIndex:0});
+ assert.equal(Peer.instance.candidates.length,0);
+ await call.receive({type:'offer',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111'});
+ assert.equal(Peer.instance.candidates.length,1);assert.equal(signals[0].type,'answer');
+ call.close();assert.equal(Peer.instance.closed,true);
+});
