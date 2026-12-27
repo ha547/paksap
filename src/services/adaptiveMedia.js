@@ -108,7 +108,7 @@ function mediaBudgetTier(availableKbps){
  return tier;
 }
 /** @param {number|null} [peerLimit] */
-function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),peerLimit=null,now=Date.now()){
+function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),peerLimit=null,now=Date.now(),timing={}){
  const o=observation||{},max=Math.min(clampTier(policy.maxTier),peerLimit===null?5:clampTier(peerLimit));
  const s={...previous,tier:Math.min(clampTier(previous.tier),max),receiveTier:Math.min(clampTier(previous.receiveTier),clampTier(policy.receiveTier))};
  adaptUplink(s,o,now);
@@ -137,7 +137,7 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
  }else if(bad&&s.tier>0&&(severe||s.weak>=2)){
    const drop=overloaded?Math.max(0,s.tier-1):network===null?Math.max(0,s.tier-1):Math.min(s.tier-1,network);
    s.tier=Math.max(0,drop-(audioBad&&s.tier>2?1:0));s.lastChange=now;s.weak=0;s.good=0;
- }else if(s.mode==='normal'&&s.good>=5&&s.tier<max&&now-s.lastChange>=12000){
+ }else if(s.mode==='normal'&&s.good>=(timing.goodSamples??5)&&s.tier<max&&now-s.lastChange>=(timing.upshiftMs??12000)){
    s.tier++;s.lastChange=now;s.good=0;s.weak=0;
  }
  // A low-end receiver asks its authenticated peer to lower the video stream.

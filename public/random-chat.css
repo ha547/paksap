@@ -4,3 +4,33 @@
 #beta-code{min-height:44px;width:min(100%,400px);border-radius:9px;border:1px solid #49645e;background:#213735;padding:10px;color:#fff;font:inherit;margin:6px 0 12px}.beta-consent{display:flex!important;align-items:flex-start;gap:8px;line-height:1.5}.beta-consent input{width:18px;height:18px;flex:none;accent-color:#a5e9ce} [hidden]{display:none!important}
 
 .device-check .checks{margin:12px 0 2px}.device-check .checks label{display:flex;align-items:flex-start;gap:9px;font-size:14px}.device-check .beta-consent{font-size:14px}
+
+/* Active calls use a device-sized canvas rather than the setup-page grid.
+   Only emergency stop/report remain in the unobtrusive safety rail. */
+body[data-call-view=true]{overflow:hidden;overscroll-behavior:none;background:#07111b}
+body[data-call-view=true] #call-stage{position:fixed;inset:0;width:100%;height:100%;height:100dvh;z-index:50;display:block;background:#07111b;isolation:isolate;overflow:hidden;touch-action:manipulation}
+body[data-call-view=true] .remote-video{position:absolute;inset:0;aspect-ratio:auto;border:0;border-radius:0;background:#07111b}
+body[data-call-view=true] .remote-video video{width:100%;height:100%;object-fit:cover}
+body[data-call-view=true] #call-stage[data-fit=true] .remote-video video{object-fit:contain}
+body[data-call-view=true] .remote-video .video-label{font-size:clamp(15px,2vw,20px);color:#dce9f7}
+#toggle-call-controls{position:absolute;inset:0;width:100%;height:100%;background:transparent;border:0;border-radius:0;color:#fff;display:grid;place-items:center;z-index:1;padding:0;cursor:pointer}
+#toggle-call-controls span{opacity:0;padding:8px 12px;background:#10243ce6;border-radius:99px;pointer-events:none}
+#toggle-call-controls:focus-visible span{opacity:1}
+#toggle-call-controls:focus-visible{outline:3px solid #8ec5ff;outline-offset:-5px}
+body[data-call-view=true] .local-video{position:absolute;right:max(14px,env(safe-area-inset-right));top:calc(max(14px,env(safe-area-inset-top)) + 54px);width:clamp(92px,23vw,190px);aspect-ratio:3/4;border-radius:17px;border:1px solid #ffffff66;background:#10243c;box-shadow:0 5px 24px #0006;z-index:3;pointer-events:none}
+body[data-call-view=true] .local-video video{object-fit:cover;transform:scaleX(-1)}
+body[data-call-view=true] #call-stage[data-chrome=false] .local-video{display:none}
+.call-overlay{position:absolute;inset:0;z-index:2;pointer-events:none;background:linear-gradient(#06101b90,transparent 24%,transparent 65%,#06101b90)}
+.call-top{position:absolute;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.call-badge,.call-quality{background:#0b1a2ce8;color:#fff;padding:9px 12px;border:1px solid #ffffff29;border-radius:12px;display:flex;gap:7px;align-items:center;font-size:12px;line-height:1.35}
+.call-dot{width:7px;height:7px;border-radius:50%;background:#8fcdff;flex:none}
+.call-quality{white-space:nowrap;font-weight:600}
+.call-controls{position:absolute;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 62px);left:12px;right:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;pointer-events:auto}
+.call-safety{position:absolute;bottom:max(12px,env(safe-area-inset-bottom));left:12px;right:12px;z-index:4;display:flex;justify-content:center;gap:6px;pointer-events:none}
+.call-controls button,.call-safety button{pointer-events:auto;min-height:44px;padding:10px 14px;border-radius:99px;background:#10243ce8;color:#fff;border:1px solid #ffffff40;font-size:13px;backdrop-filter:blur(12px)}
+.call-controls #next{background:#175cb4;border-color:#6ba9ee}
+.call-safety #stop{background:#9b2137;border-color:#ffbfc2;color:#fff}
+.call-safety #report{background:#101e30d9;color:#fff;border-color:#ffffff65}
+.call-safety button:disabled{display:none}
+@media(max-width:400px){.call-badge,.call-quality{font-size:11px;padding:8px}.call-controls{gap:5px}.call-controls button,.call-safety button{font-size:12px;padding:9px 10px}.call-quality{white-space:normal;text-align:right;max-width:42%}}
+@media(orientation:landscape) and (max-height:500px){body[data-call-view=true] .local-video{width:clamp(76px,18vw,140px);aspect-ratio:4/3;top:48px}.call-controls{bottom:62px}}

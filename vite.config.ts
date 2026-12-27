@@ -11,6 +11,20 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       ...(process.env.ANALYZE === 'true' ? [visualizer({ filename: './dist/stats.html', open: false, gzipSize: true, brotliSize: true })] : []),
+      {
+        name: 'random-device-adaptation',
+        configureServer(server) {
+          server.middlewares.use('/random-adaptive-media.js', (_req, res) => {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(fs.readFileSync(path.resolve(import.meta.dirname, 'src/services/adaptiveMedia.js')));
+          });
+        },
+        closeBundle(error?: Error) {
+          if (!error && fs.existsSync(path.resolve(import.meta.dirname, 'dist')))
+            fs.copyFileSync(path.resolve(import.meta.dirname, 'src/services/adaptiveMedia.js'), path.resolve(import.meta.dirname, 'dist/random-adaptive-media.js'));
+        }
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

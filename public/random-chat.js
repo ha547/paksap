@@ -1,9 +1,34 @@
 import {testLocalPeer} from './random-peer.js?v=3';
 import {createMediaGate} from './random-safety.js?v=3';
-import {betaRequest,createBetaCall} from './random-beta.js?v=5';
+import {betaRequest,createBetaCall} from './random-beta.js?v=6';
+import * as adaptive from './random-adaptive-media.js?v=1';
 
 const el=id=>document.getElementById(id);
-const status=message=>{el('status').textContent=message;};
+const status=message=>{el('status').textContent=message;el('call-status').textContent=message;};
+const stage=el('call-stage'),toggle=el('toggle-call-controls');
+let inCallView=false,chromeTimer,hasRemote=false;
+const chromeTargets=()=>document.querySelectorAll('main>header,main>.intro,main>.controls,main>.rules,main>footer');
+function showChrome(show,auto=false){
+ clearTimeout(chromeTimer);
+ if(!inCallView)return;
+ stage.dataset.chrome=String(show);
+ el('call-overlay').hidden=!show;toggle.setAttribute('aria-pressed',String(show));toggle.setAttribute('aria-label',show?'Hide call controls':'Show call controls');
+ if(show&&auto&&hasRemote)chromeTimer=setTimeout(()=>{
+  if(!el('call-overlay').contains(document.activeElement))showChrome(false);
+ },3500);
+}
+function callView(active){
+ clearTimeout(chromeTimer);inCallView=active;hasRemote=false;
+ document.body.dataset.callView=String(active);
+ for(const target of chromeTargets())target.inert=active;
+ toggle.hidden=!active;el('call-safety').hidden=!active;
+ if(active){stage.dataset.fit='false';el('fit-video').setAttribute('aria-pressed','false');el('fit-video').textContent='Fit video';el('quality-status').textContent='Auto quality';showChrome(true);toggle.focus({preventScroll:true});}
+ else{el('call-overlay').hidden=true;stage.dataset.chrome='true';}
+}
+toggle.onclick=()=>showChrome(stage.dataset.chrome!=='true',false);
+el('fit-video').onclick=()=>{const fit=stage.dataset.fit!=='true';stage.dataset.fit=String(fit);el('fit-video').setAttribute('aria-pressed',String(fit));el('fit-video').textContent=fit?'Fill screen':'Fit video';};
+document.addEventListener('keydown',e=>{if(inCallView&&e.key==='Escape'){e.preventDefault();showChrome(true);toggle.focus({preventScroll:true});}});
+
 const testStatus=message=>{el('test-status').textContent=message;};
 const gate=createMediaGate(); // Reviewed models have not yet been installed.
 let stream,ctx,raf,runId=0;
@@ -69,8 +94,8 @@ function controls(){
  el('test-device').disabled=!!callStream||!!token||starting||!!stream;
  for(const id of ['gender','preference'])el(id).disabled=!!token||starting;
 }
-function clearRemote(message='No match connected'){
- remote.pause();remote.srcObject=null;remote.hidden=true;el('remote-status').hidden=false;el('remote-status').textContent=message;el('play-remote').hidden=true;
+function clearRemote(message=inCallView?'Looking for a match…':'No match connected'){
+ hasRemote=false;if(inCallView){showChrome(true);el('quality-status').textContent='Auto quality';}remote.pause();remote.srcObject=null;remote.hidden=true;el('remote-status').hidden=false;el('remote-status').textContent=message;el('play-remote').hidden=true;
 }
 function clearCall(){
  call?.close();call=undefined;room='';matched=false;clearRemote();
@@ -78,7 +103,7 @@ function clearCall(){
 async function leave(action='leave',message='Call ended. Camera and microphone are off.'){
  const old=token,oldRoom=room;token='';starting=false;callGeneration++;clearTimeout(callTimer);clearCall();
  callStream?.getTracks().forEach(t=>t.stop());callStream=undefined;
- media.pause();media.srcObject=null;media.hidden=true;el('local-status').hidden=false;controls();
+ media.pause();media.srcObject=null;media.hidden=true;el('local-status').hidden=false;callView(false);el('remote-status').textContent='No match connected';controls();el('start').focus({preventScroll:true});
  if(old)try{await betaRequest(action,action==='report'?{room:oldRoom}:{},old);if(action==='report')message='Report submitted. The call ended.';}catch{if(action==='report')message='Call ended. Report could not be confirmed.';}
  status(message);
 }
@@ -92,9 +117,10 @@ async function poll(g){
     matched=true;
     if(room!==result.room||!call){
       clearCall();matched=true;room=result.room;const currentRoom=room;
-      call=createBetaCall({stream:callStream,room,initiator:result.initiator===true,
+      call=createBetaCall({stream:callStream,room,initiator:result.initiator===true,adaptive,
+        onQuality:q=>{if(g===callGeneration&&room===currentRoom)el('quality-status').textContent=q.mode==='speech'?'Audio priority · your video paused':q.incoming?'Auto · received '+q.incoming+'p':'Auto · '+q.target+'p target';},
         signal:(room,signal)=>betaRequest('signal',{room,signal},token),
-        onRemote:incoming=>{if(g!==callGeneration||room!==currentRoom)return;remote.srcObject=incoming;remote.hidden=false;el('remote-status').hidden=true;remote.play().catch(()=>{el('play-remote').hidden=false;});},
+        onRemote:incoming=>{if(g!==callGeneration||room!==currentRoom)return;if(remote.srcObject!==incoming)remote.srcObject=incoming;remote.hidden=false;el('remote-status').hidden=true;remote.play().then(()=>{if(g===callGeneration&&room===currentRoom){el('play-remote').hidden=true;hasRemote=true;showChrome(true,true);}}).catch(()=>{if(g===callGeneration&&room===currentRoom&&remote.paused)el('play-remote').hidden=false;});},
         onState:s=>{if(g!==callGeneration||room!==currentRoom)return;if(s==='connected')status('Connected · direct video call');else if(s==='failed')void leave('leave','Direct call could not connect. Try another network or participant.');else if(s==='reconnecting')status('Reconnecting…');else status('Connecting directly…');}
       });
       status('Connecting directly…');
@@ -108,9 +134,10 @@ async function poll(g){
 }
 async function start(){
  if(!eligible()||token||starting)return;
- if(stream)stopTest();starting=true;controls();const g=++callGeneration;status('Allow camera and microphone to join the adult beta…');
+ if(stream)stopTest();starting=true;callView(true);controls();const g=++callGeneration;status('Allow camera and microphone to join the adult beta…');
  try{
-  const acquired=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24,max:30}},audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  const acquired=await adaptive.captureAdaptiveMedia(navigator.mediaDevices,true);
+  if(!acquired.getVideoTracks().length){acquired.getTracks().forEach(t=>t.stop());throw Error('Camera unavailable');}
   if(g!==callGeneration){acquired.getTracks().forEach(t=>t.stop());return;}
   callStream=acquired;media.srcObject=acquired;media.hidden=false;el('local-status').hidden=true;
   for(const track of acquired.getTracks())track.addEventListener('ended',()=>{if(g===callGeneration)void leave('leave','Camera or microphone permission ended.');},{once:true});
@@ -122,7 +149,7 @@ async function start(){
 el('start').onclick=start;el('next').onclick=async()=>{await leave();void start();};el('stop').onclick=()=>leave();el('report').onclick=()=>leave('report');
 el('mute').onclick=()=>{const t=callStream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;el('mute').textContent=t.enabled?'Mute':'Unmute';}};
 el('camera-off').onclick=()=>{const t=callStream?.getVideoTracks()[0];if(t){t.enabled=!t.enabled;el('camera-off').textContent=t.enabled?'Camera off':'Camera on';}};
-el('play-remote').onclick=()=>remote.play().then(()=>{el('play-remote').hidden=true;}).catch(()=>{});
+el('play-remote').onclick=()=>remote.play().then(()=>{el('play-remote').hidden=true;hasRemote=true;showChrome(true,true);}).catch(()=>{});
 for(const id of ['adult','consent','beta-consent','beta-code'])el(id).addEventListener(id==='beta-code'?'input':'change',()=>{if((token||starting)&&!eligible())void leave();controls();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(token||starting)void leave();else if(stream)stopTest();}});
 window.addEventListener('pagehide',()=>{if(token){fetch('/api/random/leave',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:'{}',keepalive:true}).catch(()=>{});}call?.close();callStream?.getTracks().forEach(t=>t.stop());if(stream)stopTest();});

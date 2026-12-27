@@ -963,7 +963,7 @@ export function usePaksapEngine() {
         const peer=remoteMediaBudgetRef.current;
         const disconnected=callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState);
         const observation=disconnected?{...pressure.observation,availableKbps:0,disconnected}:pressure.observation;
-        const next=advanceMediaAdaptation(previous,observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null);
+        const next=advanceMediaAdaptation(previous,observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null,Date.now(),{goodSamples:3,upshiftMs:4000});
         setCallStats({...result.stats,prioritizingAudio:next.mode==='speech'&&!activeCall.isCameraOff});
         mediaAdaptationRef.current.state=next;
         if(needsMediaUpdate(pc,previous,next)){

@@ -164,3 +164,29 @@ test('report records are deduplicated and blocked old IDs survive database reope
   assert.equal(store.report('6'.repeat(32),target),5);store.close();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+test('random quality drops immediately on a collapsed link and recovers after short stable evidence',async()=>{
+ const adaptive=await import('../src/services/adaptiveMedia.js');
+ const {RANDOM_QUALITY_TIMING}=await import('../public/random-quality.js');
+ const policy=adaptive.deviceMediaPolicy({deviceMemory:8,hardwareConcurrency:8});
+ let state=adaptive.newMediaAdaptation(policy);
+ state=adaptive.advanceMediaAdaptation(state,{availableKbps:140,measured:true},policy,null,1000,RANDOM_QUALITY_TIMING);
+ assert.equal(state.tier,0);assert.equal(state.mode,'narrow');
+ for(let i=1;i<=7;i++)state=adaptive.advanceMediaAdaptation(state,{availableKbps:12000,measured:true},policy,null,1000+i*1000,RANDOM_QUALITY_TIMING);
+ assert.ok(state.tier>0);assert.equal(state.mode,'normal');
+ const restricted=adaptive.advanceMediaAdaptation(state,{availableKbps:12000,measured:true},policy,0,11000,RANDOM_QUALITY_TIMING);
+ assert.equal(restricted.tier,0);
+});
+test('random quality uses local WebRTC stats and only bounded peer-to-peer media budget messages',async()=>{
+ const adaptive=await import('../src/services/adaptiveMedia.js');
+ const {createRandomQuality}=await import('../public/random-quality.js');
+ const sent:string[]=[];let current=1000;const tiers:any[]=[];
+ const ch={label:'paksap-random-media-v1',readyState:'open',bufferedAmount:0,onmessage:null as any,onopen:null as any,send:(v:string)=>sent.push(v),close(){}};
+ const pc={connectionState:'connected',createDataChannel:()=>ch,ondatachannel:null,getSenders:()=>[],getStats:async()=>new Map([['pair',{id:'pair',type:'candidate-pair',nominated:true,state:'succeeded',availableOutgoingBitrate:10_000_000}]] )};
+ const quality=createRandomQuality(pc as any,adaptive,q=>tiers.push(q),()=>current);
+ quality.open(true);
+ await quality.sample();assert.ok(sent.every(s=>JSON.parse(s).kind==='media-budget'));assert.ok(tiers.length);
+ ch.onmessage({data:'{"kind":"media-budget","tier":0}'});current+=1000;await quality.sample();assert.equal(tiers.at(-1).target,180);
+ ch.onmessage({data:'{"kind":"media-budget","tier":100}'});current+=1000;await quality.sample();assert.equal(tiers.at(-1).target,180);
+ quality.close();
+});

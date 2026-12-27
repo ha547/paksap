@@ -238,7 +238,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,initialS
             if(cancelled)break;
             const {observation,history}=mediaObservation(reports.values(),histories.get(pc));
             histories.set(pc,history);
-            const next=advanceMediaAdaptation(prior,observation,bounded);
+            const next=advanceMediaAdaptation(prior,observation,bounded,null,Date.now(),{goodSamples:3,upshiftMs:4000});
             if(!states.has(pc)||needsMediaUpdate(pc,prior,next)||tracks.get(pc)!==(video?.track||null)){
               await applyMediaTier(pc,next.tier,{screenSharing:!!screenRef.current,capture:false,mode:next.mode});
               tracks.set(pc,video?.track||null);
@@ -248,7 +248,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,initialS
         }
       }finally{busy=false;}
     };
-    void sample();const timer=window.setInterval(()=>void sample(),4000);
+    void sample();const timer=window.setInterval(()=>void sample(),peers.length<=4?1500:4000);
     return()=>{cancelled=true;window.clearInterval(timer);};
   },[status,peers.length,camera,dual,sharing,local]);
   const updatePeer=(uid:string,patch:Partial<ConnectedPeer>)=>setPeers(prev=>prev.map(p=>p.uid===uid?{...p,...patch}:p));
