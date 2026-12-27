@@ -1,6 +1,6 @@
 import {testLocalPeer} from './random-peer.js?v=3';
 import {createMediaGate} from './random-safety.js?v=3';
-import {betaRequest,createBetaCall} from './random-beta.js?v=4';
+import {betaRequest,createBetaCall} from './random-beta.js?v=5';
 
 const el=id=>document.getElementById(id);
 const status=message=>{el('status').textContent=message;};
@@ -41,9 +41,27 @@ async function runTest(){
 }
 el('test-device').onclick=runTest;el('test-stop').onclick=()=>stopTest();
 
-let betaEnabled=false,token='',room='',call,callStream,callTimer,callGeneration=0,starting=false,matched=false;
+let betaEnabled=false,invitationRequired=true,token='',room='',call,callStream,callTimer,callGeneration=0,starting=false,matched=false;
 const remote=el('remote');
-const eligible=()=>betaEnabled&&el('adult').checked&&el('consent').checked&&el('beta-consent').checked&&el('beta-code').value.trim().length>=20;
+// Short-lived server restrictions use a random browser identifier, never an account or contact ID.
+function browserId(){
+ let id;
+ try{id=localStorage.getItem('paksap-random-browser');}catch{}
+ if(!id||!/^[a-f0-9]{32}$/.test(id)){
+  const bytes=crypto.getRandomValues(new Uint8Array(16));id=Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');
+  try{localStorage.setItem('paksap-random-browser',id);}catch{}
+ }
+ return id;
+}
+let deviceId,locallyBlocked=false;
+function markBlocked(){
+ locallyBlocked=true;
+ try{if(deviceId)localStorage.setItem('paksap-random-blocked',deviceId);}catch{}
+}
+const blockedMessage='This random-chat ID has been blocked after five distinct reports.';
+
+
+const eligible=()=>!locallyBlocked&&betaEnabled&&el('adult').checked&&el('consent').checked&&el('beta-consent').checked&&(!invitationRequired||el('beta-code').value.trim().length>=20);
 function controls(){
  el('start').disabled=!eligible()||!!token||starting;
  el('next').disabled=!token||starting;el('stop').disabled=!token&&!starting;el('report').disabled=!token||!matched;
@@ -58,10 +76,10 @@ function clearCall(){
  call?.close();call=undefined;room='';matched=false;clearRemote();
 }
 async function leave(action='leave',message='Call ended. Camera and microphone are off.'){
- const old=token;token='';starting=false;callGeneration++;clearTimeout(callTimer);clearCall();
+ const old=token,oldRoom=room;token='';starting=false;callGeneration++;clearTimeout(callTimer);clearCall();
  callStream?.getTracks().forEach(t=>t.stop());callStream=undefined;
  media.pause();media.srcObject=null;media.hidden=true;el('local-status').hidden=false;controls();
- if(old)try{await betaRequest(action,{},old);if(action==='report')message='Report submitted. The call ended.';}catch{if(action==='report')message='Call ended. Report could not be confirmed.';}
+ if(old)try{await betaRequest(action,action==='report'?{room:oldRoom}:{},old);if(action==='report')message='Report submitted. The call ended.';}catch{if(action==='report')message='Call ended. Report could not be confirmed.';}
  status(message);
 }
 async function poll(g){
@@ -69,7 +87,7 @@ async function poll(g){
  try{
   const result=await betaRequest('poll',{},token);
   if(g!==callGeneration)return;
-  if(!result.matched){if(call)clearCall();matched=false;status('Looking for an invited participant…');}
+  if(!result.matched){if(call)clearCall();matched=false;status(invitationRequired?'Looking for an invited participant…':'Looking for someone online…');}
   else{
     matched=true;
     if(room!==result.room||!call){
@@ -77,7 +95,7 @@ async function poll(g){
       call=createBetaCall({stream:callStream,room,initiator:result.initiator===true,
         signal:(room,signal)=>betaRequest('signal',{room,signal},token),
         onRemote:incoming=>{if(g!==callGeneration||room!==currentRoom)return;remote.srcObject=incoming;remote.hidden=false;el('remote-status').hidden=true;remote.play().catch(()=>{el('play-remote').hidden=false;});},
-        onState:s=>{if(g!==callGeneration||room!==currentRoom)return;if(s==='connected')status('Connected · private direct video call');else if(s==='failed')void leave('leave','Direct call could not connect. Try another network or participant.');else if(s==='reconnecting')status('Reconnecting…');else status('Connecting directly…');}
+        onState:s=>{if(g!==callGeneration||room!==currentRoom)return;if(s==='connected')status('Connected · direct video call');else if(s==='failed')void leave('leave','Direct call could not connect. Try another network or participant.');else if(s==='reconnecting')status('Reconnecting…');else status('Connecting directly…');}
       });
       status('Connecting directly…');
       // Avoid waiting for peer negotiation before continuing polling.
@@ -86,20 +104,20 @@ async function poll(g){
     for(const signal of result.signals||[]){if(g!==callGeneration||room!==result.room)return;await call.receive(signal);}
   }
   controls();if(g===callGeneration)callTimer=setTimeout(()=>poll(g),matched?1200:850);
- }catch{if(g===callGeneration)void leave('leave','Connection lost. Try finding a match again.');}
+ }catch(e){if(g===callGeneration){if(e?.blocked){markBlocked();void leave('leave',blockedMessage);}else void leave('leave','Connection lost. Try finding a match again.');}}
 }
 async function start(){
  if(!eligible()||token||starting)return;
- if(stream)stopTest();starting=true;controls();const g=++callGeneration;status('Allow camera and microphone to join the private beta…');
+ if(stream)stopTest();starting=true;controls();const g=++callGeneration;status('Allow camera and microphone to join the adult beta…');
  try{
   const acquired=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24,max:30}},audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
   if(g!==callGeneration){acquired.getTracks().forEach(t=>t.stop());return;}
   callStream=acquired;media.srcObject=acquired;media.hidden=false;el('local-status').hidden=true;
   for(const track of acquired.getTracks())track.addEventListener('ended',()=>{if(g===callGeneration)void leave('leave','Camera or microphone permission ended.');},{once:true});
-  const result=await betaRequest('start',{adult:true,consent:true,unmoderatedConsent:true,beta:true,betaCode:el('beta-code').value.trim(),gender:el('gender').value,preference:el('preference').value});
+  const result=await betaRequest('start',{adult:true,consent:true,unmoderatedConsent:true,beta:true,...(invitationRequired?{betaCode:el('beta-code').value.trim()}:{browserId:deviceId??=browserId()}),gender:el('gender').value,preference:el('preference').value});
   if(g!==callGeneration){void betaRequest('leave',{},result.token).catch(()=>{});return;}
   token=result.token;starting=false;el('mute').textContent='Mute';el('camera-off').textContent='Camera off';controls();void poll(g);
- }catch(e){if(g===callGeneration)void leave('leave',e?.status===403?'Invitation code was not accepted.':e?.status===429?'Too many attempts. Try again in one minute.':'Unable to join. Check camera and microphone access or try again.');}
+ }catch(e){if(g===callGeneration){if(e?.blocked){markBlocked();void leave('leave',blockedMessage);return;}void leave('leave',e?.status===403?(invitationRequired?'Invitation code not accepted or access temporarily restricted.':'Access temporarily restricted. Please try again later.'):e?.status===503?'Matching is currently at capacity or unavailable. Try again shortly.':e?.status===409?'Another session is already active. Close it and try again.':e?.status===429?'Too many attempts. Try again in one minute.':'Unable to join. Check camera and microphone access or try again.');}}
 }
 el('start').onclick=start;el('next').onclick=async()=>{await leave();void start();};el('stop').onclick=()=>leave();el('report').onclick=()=>leave('report');
 el('mute').onclick=()=>{const t=callStream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;el('mute').textContent=t.enabled?'Mute':'Unmute';}};
@@ -109,6 +127,15 @@ for(const id of ['adult','consent','beta-consent','beta-code'])el(id).addEventLi
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(token||starting)void leave();else if(stream)stopTest();}});
 window.addEventListener('pagehide',()=>{if(token){fetch('/api/random/leave',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:'{}',keepalive:true}).catch(()=>{});}call?.close();callStream?.getTracks().forEach(t=>t.stop());if(stream)stopTest();});
 fetch('/api/random/status',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(v=>{
- betaEnabled=v.betaEnabled===true;el('beta-panel').hidden=!betaEnabled;controls();
- status(betaEnabled?'Private beta is open. Enter your invitation code and accept the safety terms. Public stranger matching remains closed.':'Public matching is paused while visual and speech safety checks are validated. Test your device below.');
+ betaEnabled=v.betaEnabled===true;invitationRequired=v.invitationRequired!==false;
+ el('beta-panel').hidden=!betaEnabled;el('invite-field').hidden=!invitationRequired;
+ el('beta-heading').textContent=invitationRequired?'Private adult beta':'Public adult beta';
+ el('beta-description').textContent=invitationRequired?'For invited adults only. Automatic video and speech screening is not active.':'No invitation needed. Automatic video and speech screening is not active. Leave or report immediately if you encounter abuse.';
+ if(betaEnabled&&!invitationRequired){
+  deviceId=browserId();
+  try{locallyBlocked=localStorage.getItem('paksap-random-blocked')===deviceId;}catch{}
+ }
+ controls();
+ if(locallyBlocked){status(blockedMessage);return;}
+ status(betaEnabled?(invitationRequired?'Private beta is open. Enter your invitation code and accept the safety terms.':'Open to adults — no invitation required. Confirm the safety terms to find a match.'):'Public matching is paused while visual and speech safety checks are validated. Test your device below.');
 }).catch(()=>status('Matching service unavailable. You can still test your device privately.'));

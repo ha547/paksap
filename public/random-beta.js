@@ -1,9 +1,9 @@
-// Invitation-only trusted-adult connection. Media goes directly between peers
+// Explicitly consenting adult beta connection. Media goes directly between peers
 // using DTLS-SRTP; the application server sees only bounded SDP/ICE signaling.
 const abortAfter=ms=>typeof AbortSignal.timeout==='function'?AbortSignal.timeout(ms):undefined;
 export async function betaRequest(path,body={},token=''){
  const res=await fetch('/api/random/'+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),cache:'no-store',signal:abortAfter(8000)});
- if(!res.ok){const err=Error('Request failed ('+res.status+')');err.status=res.status;throw err;}
+ if(!res.ok){const err=Error('Request failed ('+res.status+')');err.status=res.status;try{err.blocked=(await res.json()).blocked===true;}catch{}throw err;}
  return res.status===204?null:res.json();
 }
 export function createBetaCall({stream,room,initiator,signal,onRemote,onState,Peer=globalThis.RTCPeerConnection}){

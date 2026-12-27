@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RandomReportStore } from '../src/server/randomReports.ts';
 import { matchRank, createRandomChatRouter } from '../src/server/randomChat.ts';
 
 test('mutual preferences prioritize compatible opposite-gender adults and delay fallback',()=>{
@@ -117,4 +121,46 @@ test('beta peer uses direct tracks, queues ICE before SDP and releases connectio
  await call.receive({type:'offer',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111'});
  assert.equal(Peer.instance.candidates.length,1);assert.equal(signals[0].type,'answer');
  call.close();assert.equal(Peer.instance.closed,true);
+});
+
+test('public adult beta accepts code-free calls only with explicit consent; five unique matched reports block an ID',async()=>{
+ let time=10000;const store=new RandomReportStore();const app=express();app.set('trust proxy',1);app.use(express.json());app.use('/api/random',createRandomChatRouter(false,()=>time,'',true,store));const server=app.listen(0);await once(server,'listening');
+ try{
+  const base='http://127.0.0.1:'+(server.address() as {port:number}).port+'/api/random/';
+  const post=(path:string,token='',body:unknown={})=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json','X-Forwarded-For':'192.0.2.42',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)});
+  const c={beta:true,adult:true,consent:true,unmoderatedConsent:true,preference:'priority',browserId:'f'.repeat(32),gender:'man'};
+  const status=await(await fetch(base+'status')).json();assert.equal(status.betaEnabled,true);assert.equal(status.invitationRequired,false);assert.equal(status.publicBetaEnabled,true);assert.equal(status.enabled,false);assert.equal(status.mediaRelay,false);
+  for(const key of ['adult','consent','unmoderatedConsent'])assert.equal((await post('start','',{...c,[key]:false})).status,400);
+  assert.equal((await post('start','',{...c,beta:false})).status,503);
+  const a=await(await post('start','',c)).json();assert.ok(a.token);
+  for(let i=0;i<5;i++){
+   // Renew the rate limit window while keeping the target session alive between reports.
+   if(i===4){for(let j=0;j<7;j++){time+=10000;assert.equal((await post('poll',a.token)).status,200);}}
+   const d={...c,browserId:String(i+1).repeat(32),gender:'woman'};
+   const b=await(await post('start','',d)).json();assert.ok(b.token);
+   const match=await(await post('poll',b.token)).json();assert.equal(match.matched,true);
+   if(i===0)assert.equal((await post('signal',b.token,{room:match.room,signal:{type:'offer',sdp:'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'}})).status,204);
+   assert.equal((await post('report',b.token,{room:match.room})).status,204);
+   assert.equal(store.count(c.browserId),i+1);
+   assert.equal(store.avoid(c.browserId,d.browserId),true);
+   if(i<4)assert.equal((await(await post('poll',a.token)).json()).matched,false);
+  }
+  const blocked=await post('poll',a.token);assert.equal(blocked.status,403);assert.equal((await blocked.json()).blocked,true);
+  assert.equal((await post('start','',c)).status,403);
+  assert.equal((await post('start','',{...c,browserId:'e'.repeat(32)})).status,200);
+ }finally{server.close();store.close();}
+});
+test('report records are deduplicated and blocked old IDs survive database reopening',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'paksap-reports-'));const file=join(dir,'safety.sqlite');const target='a'.repeat(32);
+ try{
+  let store=new RandomReportStore(file);
+  assert.equal(store.report('1'.repeat(32),target),1);
+  assert.equal(store.report('1'.repeat(32),target),1);
+  assert.equal(store.report(target,target),1);
+  for(let i=2;i<=5;i++)assert.equal(store.report(String(i).repeat(32),target),i);
+  assert.equal(store.blocked(target),true);
+  store.close();store=new RandomReportStore(file);
+  assert.equal(store.blocked(target),true);assert.equal(store.blocked('b'.repeat(32)),false);
+  assert.equal(store.report('6'.repeat(32),target),5);store.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
