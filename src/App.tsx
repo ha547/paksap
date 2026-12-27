@@ -26,6 +26,7 @@ import {MapPin} from './components/PaksapIcons';
 import {CircleDashed,Play,Pause,Headphones,Camera,BarChart3,CalendarDays} from 'lucide-react';
 import {useVoicePlayback} from './hooks/useVoicePlayback';
 import {MonogramAvatar} from './components/MonogramAvatar';
+import {MessageAvatar} from './components/MessageAvatar';
 import {contactPicture,type ContactPictureMode} from './services/contactPictures';
 import {prepareProfilePicture} from './services/profileMedia';
 import {isPendingContact,evaluateMessageSafety,safetyNotice} from './services/messageSafety';
@@ -315,6 +316,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
   const [addCallContacts,setAddCallContacts]=useState(false);
   const [initialCallTargets,setInitialCallTargets]=useState<string[]>([]);
   const callContacts=publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:c.alias}));
+  const groupContactPhotos=activeGroup?new Map(publicContacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>[c.contactUid,contactPicture(c,applyWhatsAppPrivacyMask({profile:{uid:c.contactUid,displayName:c.alias,paksapCode:c.paksapCode,about:c.about||'',photoUrl:c.photoUrl||'',identityKeyPub:c.identityKeyPub||'',ecdhKeyPub:c.ecdhKeyPub||'',keyFingerprint:c.verifiedFingerprint,privacyLastSeen:c.privacyLastSeen||'everyone',privacyPhoto:c.privacyPhoto||'everyone',privacyAbout:c.privacyAbout||'everyone',privacyCalls:c.privacyCalls||'everyone',readReceipts:c.readReceipts??true},isBlocked:false,viewerIsKnownContact:true}).photoUrl,Boolean(engine.privateSettings?.hideContactPictures))])):undefined;
+
   const ringContacts=engine.contacts.filter(c=>!c.isEchoBot&&!c.inbox&&!engine.blockedUidSet.has(c.contactUid)).map(c=>({uid:c.contactUid,name:hiddenIds.has(c.contactUid)?'Private contact':c.alias}));
   useEffect(()=>{setAddCallContacts(false);},[engine.activeCall?.callId]);
   const groupRinging=useGroupCallInvitations({owner:engine.activeUid||'',locked:engine.isAppLocked,busy:!!engine.activeCall||groupCallActive,blocked:engine.blockedUidSet,contacts:ringContacts,subscribe:engine.subscribeGroupEvents,send:engine.sendGroupSignal});
@@ -1298,7 +1301,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               mobileShowChat ? 'flex' : 'hidden min-[960px]:flex'
             } paksap-main-chat flex-1 flex-col min-w-0 min-h-0 bg-[#0B141A] relative`}
           >
-            {activeGroup&&engine.activeUid?<GroupChatWorkspace key={activeGroup.id} group={activeGroup} owner={engine.activeUid} contacts={callContacts} blockedOrHidden={new Set([...engine.blockedUidSet,...hiddenIds])} queueText={engine.sendGroupText} notice={groupNotice} onBack={()=>setMobileShowChat(false)} onInfo={()=>{setGroupInfoId(activeGroup.id);setShowGroups(true);}} callBusy={!!engine.activeCall||groupCallActive} onCall={()=>{setInitialCallTargets(activeGroup.members.filter(m=>m.uid!==engine.activeUid&&callContacts.some(c=>c.uid===m.uid)).map(m=>m.uid));setAcceptedGroup(activeGroup);setShowGroups(true);}}/>:activeContact ? (
+            {activeGroup&&engine.activeUid?<GroupChatWorkspace key={activeGroup.id} group={activeGroup} owner={engine.activeUid} contacts={callContacts} contactPhotos={groupContactPhotos} blockedOrHidden={new Set([...engine.blockedUidSet,...hiddenIds])} queueText={engine.sendGroupText} notice={groupNotice} onBack={()=>setMobileShowChat(false)} onInfo={()=>{setGroupInfoId(activeGroup.id);setShowGroups(true);}} callBusy={!!engine.activeCall||groupCallActive} onCall={()=>{setInitialCallTargets(activeGroup.members.filter(m=>m.uid!==engine.activeUid&&callContacts.some(c=>c.uid===m.uid)).map(m=>m.uid));setAcceptedGroup(activeGroup);setShowGroups(true);}}/>:activeContact ? (
               <>
                 {/* Chat Top Bar */}
                 <header className="paksap-chat-header px-2 sm:px-4 py-2.5 bg-[#202C33] border-b border-[#2A3942] flex items-center justify-between gap-1 sm:gap-4 shrink-0 min-w-0">
@@ -1451,6 +1454,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                     const isVoice=m.msgType==='voice_note'||(m.msgType==='file'&&m.verifiedSignature&&
                       (!!m.voiceRecallState||!!voiceFile(m.plaintext,m.senderUid,m.recipientUid)));
 
+                    const compactText=m.msgType==='text'&&m.plaintext.length<=72&&!m.plaintext.includes('\n')&&!m.reaction&&!m.retention&&!m.edited&&!m.editState&&!pollParts(m.plaintext)&&!parseCurrentLocation(m.plaintext)&&!selectingMessages&&editingMessage?.id!==m.id&&quickAction!==m.id&&reactionMessage!==m.id;
                     const canReact=m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&!isMine&&m.verifiedSignature&&!m.retention&&!isBlockedByMe;
                     const held=(x:number,y:number)=>{
                       cancelLongPress();setReactionMessage('');
@@ -1498,12 +1502,15 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                           onPointerMove={e=>{const p=longPress.current;if(p&&Math.hypot(e.clientX-p.x,e.clientY-p.y)>10)cancelLongPress();}}
                           onPointerUp={cancelLongPress} onPointerCancel={cancelLongPress} onPointerLeave={cancelLongPress}
                           data-direction={isMine?'outgoing':'incoming'}
+                          data-compact={compactText}
                           className={`paksap-message-bubble min-w-0 max-w-[92%] sm:max-w-md px-3 py-2.5 rounded-xl border ${
                             isMine
                               ? 'bg-[#005C4B] border-[#00A884]/30 text-[#E9EDEF]'
                               : 'bg-[#202C33] border-[#2A3942] text-[#E9EDEF]'
                           }`}
                         >
+                          {!isMine&&<MessageAvatar name={activeContact.alias} photo={maskedActivePhoto}/>}
+                          <div className="ps-message-body">
                           {selectingMessages&&m.msgType==='text'&&m.expiresAtMs===0&&!m.retention&&<label className="flex items-center gap-2 mb-2 text-xs"><input type="checkbox" checked={selectedMessageIds.includes(m.id)} onChange={()=>toggleMessage(m.id)} className="w-5 h-5 accent-[#00A884]"/> Select message</label>}
                           {isVoice ? (
                             <VoiceMessage message={m} player={voice} disabled={isRecordingVoice||!!engine.activeCall||groupCallActive}/>
@@ -1547,13 +1554,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                           {canReact&&reactionMessage===m.id&&<ReactionPicker busy={messageActionBusy} onSelect={sendReaction}/>}
                           {isVoice&&isMine&&m.voiceRecallState==='requested'&&<p className="text-xs mt-2 text-[var(--ps-muted)]">Deletion requested · awaiting confirmation</p>}
                           {isVoice&&isMine&&m.voiceRecallState==='not-confirmed'&&<p className="text-xs mt-2 text-[var(--ps-muted)]">The other device could not confirm deletion.</p>}
-                          <div className="flex flex-wrap items-center justify-end gap-1.5 mt-1 text-[11px] text-[#8696A0] tabular-nums">
-                            {isVoice&&<DeleteVoice message={m} mine={isMine} remove={engine.deleteVoiceForMe} withdraw={engine.withdrawVoiceNote}
-                              stop={()=>{voice.stop();document.querySelectorAll<HTMLAudioElement>('audio[data-voice-inline]').forEach(a=>a.pause());}}/>}
-                            {canReact&&<button type="button" aria-label="React to message" aria-expanded={reactionMessage===m.id} title="React to message" onClick={()=>setReactionMessage(reactionMessage===m.id?'':m.id)} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Smile size={18}/></button>}
-                            {m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&isMine&&m.status!=='read'&&m.editState!=='requested'&&editingMessage?.id!==m.id&&<button type="button" aria-label="Edit message before read" title="Edit message before read" onClick={()=>setEditingMessage({id:m.id,text:m.plaintext})} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Pencil size={17}/></button>}
-                            {m.msgType==='text'&&m.expiresAtMs===0&&!m.retention&&<button type="button" aria-label="Copy message" title="Copy message" onClick={()=>void copyMessage(m.plaintext)} className="min-w-9 min-h-9 flex items-center justify-center rounded-md text-[#E9EDEF] hover:bg-black/20 focus-visible:ring-2 focus-visible:ring-[#42dbc0]"><Copy size={16} strokeWidth={2.25}/><span className="text-[11px] ml-1">Copy</span></button>}
-                            <button type="button" aria-label="Message actions" aria-expanded={quickAction===m.id} onClick={()=>setQuickAction(v=>v===m.id?'':m.id)} className="min-w-9 min-h-9 grid place-items-center rounded-md text-[#E9EDEF] hover:bg-black/20"><MoreHorizontal size={19}/></button>
+                          <div className="ps-message-meta tabular-nums">
+                            <button type="button" aria-label="Message actions" aria-expanded={quickAction===m.id} onClick={()=>setQuickAction(v=>v===m.id?'':m.id)} className="ps-message-menu-trigger"><MoreHorizontal size={17}/></button>
                             {(m.expiresAtMs > 0 || m.retention==='seen') && <span>· {m.retention==='seen'?'After seen':'Ephemeral'}</span>}
                             <time dateTime={hasValidMessageTime ? messageDate.toISOString() : undefined} title={fullLocalTimestamp}>{timeStr}</time>
                             {isMine && (
@@ -1571,6 +1573,11 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             )}
                           </div>
                           {quickAction===m.id&&<div role="group" aria-label="Quick message actions" className="mt-2 flex flex-wrap gap-1 p-2 rounded-lg bg-[#111B21] border border-[#34505b]">
+                            {isVoice&&<DeleteVoice message={m} mine={isMine} remove={engine.deleteVoiceForMe} withdraw={engine.withdrawVoiceNote}
+                              stop={()=>{voice.stop();document.querySelectorAll<HTMLAudioElement>('audio[data-voice-inline]').forEach(a=>a.pause());}}/>}
+                            {canReact&&<button type="button" aria-label="React to message" aria-expanded={reactionMessage===m.id} title="React to message" onClick={()=>{setQuickAction('');setReactionMessage(m.id);}} className="min-h-10 px-2 gap-1 text-xs flex items-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Smile size={17}/> React</button>}
+                            {m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&isMine&&m.status!=='read'&&m.editState!=='requested'&&editingMessage?.id!==m.id&&<button type="button" aria-label="Edit message before read" title="Edit message before read" onClick={()=>{setQuickAction('');setEditingMessage({id:m.id,text:m.plaintext});}} className="min-h-10 px-2 gap-1 text-xs flex items-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Pencil size={17}/> Edit</button>}
+
                             {m.msgType==='text'&&m.expiresAtMs===0&&!m.retention&&<>
                               <button type="button" onClick={()=>{void copyMessage(m.plaintext);setQuickAction('');}} className="min-h-10 px-2 flex items-center gap-1 text-xs"><Copy size={16}/> Copy</button>
                               {!isPending&&!isBlockedByMe&&<><button type="button" onClick={()=>{setComposerText('> '+m.plaintext.split('\n').join('\n> ')+'\n\n');setQuickAction('');composerInputRef.current?.focus();}} className="min-h-10 px-2 flex gap-1 items-center text-xs"><Reply size={16}/> Reply with quote</button><button type="button" onClick={()=>{setForwardTexts([m.plaintext]);setForwardTargets([]);setQuickAction('');}} className="min-h-10 px-2 flex gap-1 items-center text-xs"><Send size={16}/> Forward</button></>}
@@ -1581,6 +1588,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             <button type="button" onClick={()=>{setActionStatus('Message: '+m.status+' · '+fullLocalTimestamp+(m.verifiedSignature?' · Signature verified':''));setQuickAction('');}} className="min-h-10 px-2 flex items-center gap-1 text-xs"><Info size={16}/> Message info</button>
                             <button type="button" aria-label="Close message actions" onClick={()=>setQuickAction('')} className="min-h-10 px-2 text-xs"><X size={17}/></button>
                           </div>}
+                          </div>
                         </div>
                       </div>
                     );

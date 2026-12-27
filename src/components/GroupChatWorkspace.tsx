@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {MessageAvatar} from './MessageAvatar';
 import {ArrowLeft,Users,Search,Check,Send,PhoneCall,X,Lock} from './PaksapIcons';
 import {useAppBackLayer} from '../hooks/useAppBackLayer';
 import {holdAppUpdate} from '../services/appUpdates';
@@ -49,7 +50,7 @@ export function NewGroupDialog({owner,ownerName,contacts,signTicket,queueUpdate,
     {error&&<p role="alert">{error}</p>}
   </section></div>;
 }
-export function GroupChatWorkspace({group,owner,contacts,blockedOrHidden,queueText,onBack,onInfo,onCall,callBusy,notice}:{group:ManagedGroup;owner:string;contacts:GroupMember[];blockedOrHidden:ReadonlySet<string>;queueText:QueueText;onBack:()=>void;onInfo:()=>void;onCall:()=>void;callBusy:boolean;notice?:string}){
+export function GroupChatWorkspace({group,owner,contacts,contactPhotos,blockedOrHidden,queueText,onBack,onInfo,onCall,callBusy,notice}:{group:ManagedGroup;owner:string;contacts:GroupMember[];contactPhotos?:ReadonlyMap<string,string>;blockedOrHidden:ReadonlySet<string>;queueText:QueueText;onBack:()=>void;onInfo:()=>void;onCall:()=>void;callBusy:boolean;notice?:string}){
   const [rows,setRows]=useState<GroupText[]>([]),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const live=useRef(true),bottom=useRef<HTMLDivElement>(null),scope=useRef({owner,group});
   scope.current={owner,group};
@@ -83,10 +84,17 @@ export function GroupChatWorkspace({group,owner,contacts,blockedOrHidden,queueTe
       <p className="ps-group-security"><Lock size={13}/> Group messages are encrypted individually for saved contacts.</p>
       {notice&&<p className="ps-group-notice" role="status">{notice}</p>}
       {!rows.length&&<p className="ps-group-notice">Start the conversation.</p>}
-      {rows.map(row=><div key={row.senderUid+':'+row.packet.id} className={'ps-group-message '+(row.senderUid===owner?'is-own':'')}>
-        {row.senderUid!==owner&&<strong>{blockedOrHidden.has(row.senderUid)?'Private contact':group.members.find(m=>m.uid===row.senderUid)?.name||'Group member'}</strong>}
-        <p>{row.packet.text}</p><small>{new Date(row.packet.sentAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}{row.senderUid===owner&&' · Queued '+(row.queued??0)+'/'+(row.total??0)}</small>
-      </div>)}<div ref={bottom}/>
+      {rows.map(row=>{
+        const mine=row.senderUid===owner,privateSender=blockedOrHidden.has(row.senderUid);
+        const name=privateSender?'Private contact':group.members.find(m=>m.uid===row.senderUid)?.name||'Group member';
+        return <div key={row.senderUid+':'+row.packet.id} className={'ps-group-message '+(mine?'is-own':'')} data-direction={mine?'outgoing':'incoming'}>
+          {!mine&&<MessageAvatar name={name} photo={privateSender?undefined:contactPhotos?.get(row.senderUid)}/>}
+          <div className="ps-group-message-body">
+            {!mine&&<strong>{name}</strong>}
+            <p>{row.packet.text}</p><small>{new Date(row.packet.sentAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}{mine&&' · Queued '+(row.queued??0)+'/'+(row.total??0)}</small>
+          </div>
+        </div>;
+      })}<div ref={bottom}/>
     </div>
     {error&&<p className="ps-group-notice" role="status">{error}</p>}
     <form className="paksap-composer ps-group-composer" onSubmit={e=>{e.preventDefault();void send();}}><textarea aria-label="Type a group message" rows={1} maxLength={GROUP_TEXT_MAX} placeholder="Message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}} className="paksap-message-input"/><button type="submit" className="paksap-composer-tool" aria-label="Send group message" disabled={!draft.trim()||busy}><Send size={20}/></button></form>

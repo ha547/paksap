@@ -41,3 +41,18 @@ test('faceted monogram initials are consistent, varied and readable, including u
   assert.notDeepEqual(monogramDetails('A').colors,monogramDetails('B').colors);
   for(const initial of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ?')for(const color of monogramDetails(initial).colors)assert.ok(ratio(color,'#fff')>=4.5,`${initial}: ${color}`);
 });
+
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {MessageAvatar} from '../src/components/MessageAvatar';
+test('conversation cards preserve contrast and render only an authorized photo or initial',()=>{
+ const styles=readFileSync('src/comfort.css','utf8');
+ const value=(name:string)=>new RegExp('--ps-chat-'+name+':(#[0-9a-f]+)').exec(styles)?.[1]||'';
+ assert.ok(ratio(value('outgoing'),value('outgoing-ink'))>=4.5);
+ assert.ok(ratio(value('outgoing'),value('outgoing-meta'))>=4.5);
+ assert.ok(ratio(value('incoming'),value('incoming-ink'))>=4.5);
+ const fallback=renderToStaticMarkup(createElement(MessageAvatar,{name:'Hamid'}));
+ assert.match(fallback,/>H<\/span>/);assert.doesNotMatch(fallback,/<img/);
+ const photo=renderToStaticMarkup(createElement(MessageAvatar,{name:'Hamid',photo:'data:image/png;base64,fixture'}));
+ assert.match(photo,/<img/);assert.match(photo,/referrerPolicy="no-referrer"/i);
+});
