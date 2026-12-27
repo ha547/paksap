@@ -256,7 +256,7 @@ export function PublicFooter({onLogin,onRestore}:LoginProps & {onRestore?:()=>vo
     <div>
       <div><Brand/><Install/></div>
       <nav aria-label="Explore"><h3>Explore</h3>{sections.slice(0,3).map(([id,label])=><a key={id} href={'#'+id}>{label}</a>)}<a href="#business">For Business</a><a href="#founder">Founder</a></nav>
-      <nav aria-label="Use Paksap"><h3>Use Paksap</h3><button onClick={onLogin}>Log in</button><a href="#apps">Apps</a><a href="#calls">Calls</a><a href="#groups">Groups</a></nav>
+      <nav aria-label="Use Paksap"><h3>Use Paksap</h3><button onClick={onLogin}>Log in</button><a href="#apps">Apps</a><a href="#calls">Calls</a><a href="#groups">Groups</a><a href="/random">Random video chat</a></nav>
       <nav aria-label="Support"><h3>Support</h3><a href="#help">Help Center</a><a href="/downloads.html">Installation help</a>{onRestore&&<button id="paksap-restore-backup" onClick={onRestore}>Restore backup</button>}<a href="mailto:infopaksap@gmail.com">Contact us</a></nav>
     </div>
     <div className="site-colophon"><span>© {new Date().getFullYear()} Paksap</span><a href="#top">Back to top ↑</a></div>

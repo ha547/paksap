@@ -1,4 +1,5 @@
 import express from 'express';
+import { createRandomChatRouter } from './src/server/randomChat.ts';
 import {installSiteDownloads} from './src/server/siteDownloads.ts';
 import {createYouTubeReelsFeed} from './src/server/youtubeReels.ts';
 import {configuredReelsSponsor} from './src/services/reelsSponsor.ts';
@@ -209,6 +210,12 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
     next();
   });
   app.use(express.json({ limit: '128kb' }));
+  app.use('/api/random', createRandomChatRouter());
+  app.get('/random', (_req, res) => res.redirect(302, '/random.html'));
+  app.get('/', (req, res, next) => {
+    if (req.hostname.toLowerCase() === 'random.paksap.com') res.redirect(302, '/random.html');
+    else next();
+  });
 
   const counterPath=process.env.PAKSAP_COUNTER_DB;
   const secret=process.env.PAKSAP_ID_ISSUER_SECRET;
