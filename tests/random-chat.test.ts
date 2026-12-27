@@ -39,3 +39,40 @@ test('matching prioritizes compatible preferences; signals only, no video or aud
  time+=16000;assert.equal((await post('poll',ip1,a)).status,401);
  }finally{server.close();}
 });
+
+test('device moderation gate fails closed, pauses on bad speech and recovers only after clean checks', async()=>{
+ const {createMediaGate}=await import('../public/random-safety.js');
+ const unavailable=createMediaGate();assert.equal(unavailable.available,false);assert.equal(await unavailable.approve({visual:'frame',audio:'sample'}),false);
+ let allowImage=true,allowSpeech=true,blocks=0;
+ const g=createMediaGate({image:async()=>allowImage,speech:async()=>allowSpeech,onBlock:()=>blocks++});
+ const media={visual:'frame',audio:'sample'};
+ assert.equal(await g.approve(media),false);assert.equal(await g.approve(media),true);assert.equal(g.ready,true);
+ allowSpeech=false;assert.equal(await g.approve(media),false);assert.equal(g.ready,false);
+ allowSpeech=true;assert.equal(await g.approve(media),false);assert.equal(await g.approve(media),true);
+ allowImage=false;assert.equal(await g.approve(media),false);assert.equal(g.ready,false);assert.ok(blocks>=4);
+ const timeout=createMediaGate({image:()=>new Promise(()=>{}),speech:async()=>true,timeoutMs:10});
+ assert.equal(await timeout.approve(media),false);
+ const pending=createMediaGate({image:()=>new Promise(resolve=>setTimeout(()=>resolve(true),20)),speech:async()=>true});
+ const checked=pending.approve(media);pending.reset();assert.equal(await checked,false);
+});
+
+test('direct peer queues candidates until SDP, rejects raw media and closes resources',async()=>{
+ const {createDirectPeer}=await import('../public/random-peer.js');
+ class Peer {
+   remoteDescription:any;localDescription:any;connectionState='new';closed=false;candidates:any[]=[]; static instance:Peer;
+   constructor(){Peer.instance=this;}
+   async setRemoteDescription(s:any){this.remoteDescription=s;}
+   async setLocalDescription(s:any){this.localDescription=s;}
+   async createAnswer(){return {type:'answer',sdp:'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel'};}
+   async addIceCandidate(c:any){this.candidates.push(c);}
+   close(){this.closed=true;}
+ }
+ const signals:any[]=[];
+ const peer=createDirectPeer({initiator:false,Peer:Peer as any,sendSignal:async(s:any)=>{signals.push(s);}});
+ await peer.acceptSignal({type:'ice',candidate:'candidate:123',sdpMid:'0',sdpMLineIndex:0});
+ assert.equal(Peer.instance.candidates.length,0);
+ await peer.acceptSignal({type:'offer',sdp:'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel'});
+ assert.equal(Peer.instance.candidates.length,1);assert.equal(signals[0].type,'answer');
+ await assert.rejects(peer.acceptSignal({type:'offer',sdp:'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111'}));
+ peer.close();assert.equal(Peer.instance.closed,true);
+});

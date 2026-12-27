@@ -1,4 +1,4 @@
-# Pax app random chat — safety and transport design
+# PAKSAP random chat — safety and transport design
 Adults only. No advertisements or paid preferences. No raw camera, microphone, audio, image or transcript is accepted by the matchmaking API. The old frame relay returns HTTP 410 for valid sessions. The production feature is hard-disabled until independently validated on-device image and speech moderation, age assurance and report handling are in place.
 
 ## Matching
@@ -13,3 +13,6 @@ Implement and independently evaluate local image/video and speech recognition/cl
 Policy forbids minors, sexual content, exploitation, grooming, hate, harassment, threats, graphic violence, obscene language, scams, doxxing, unwanted recordings and evading restrictions. Reports terminate the session; temporary network quarantine is not a verified permanent identity ban or evidence of guilt. The owner must review and validate the policy and moderation escalation before activation.
 
 Production page: /random. Main messaging and existing private calls are unchanged.
+
+## Device readiness test and direct transport
+The live page includes a private device check: the user explicitly starts camera/microphone, sees a local video preview and microphone activity meter, and tests an encrypted WebRTC data-channel echo between two endpoints in the same browser (no media, STUN or server relay during this diagnostic). It stops camera and microphone on exit, permission revocation or tab backgrounding. The transport component queues ICE until SDP arrives, bounds packet size and buffer pressure, and declines raw media tracks. Independent visual and speech decisions are required by the new fail-closed media gate, which clears approval on rejection, timeout, reset or missing models. Tests exercise gate logic using synthetic decisions only; these do not validate a real moderation model or cross-device calling. Public matching remains deliberately disabled.
