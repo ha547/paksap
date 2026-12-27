@@ -34,3 +34,7 @@ body[data-call-view=true] #call-stage[data-chrome=false] .local-video{display:no
 .call-safety button:disabled{display:none}
 @media(max-width:400px){.call-badge,.call-quality{font-size:11px;padding:8px}.call-controls{gap:5px}.call-controls button,.call-safety button{font-size:12px;padding:9px 10px}.call-quality{white-space:normal;text-align:right;max-width:42%}}
 @media(orientation:landscape) and (max-height:500px){body[data-call-view=true] .local-video{width:clamp(76px,18vw,140px);aspect-ratio:4/3;top:48px}.call-controls{bottom:62px}}
+
+.manual-quality-label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:white;background:#10243ce8;padding:4px 9px;border:1px solid #ffffff40;border-radius:12px;pointer-events:auto}
+.manual-quality-label select{max-width:160px;min-height:36px;background:#10243c;color:white;border:1px solid #ffffff66;border-radius:8px;padding:4px;font:inherit}
+.manual-quality-label select:focus-visible{outline:3px solid #8ec5ff}

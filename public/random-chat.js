@@ -1,12 +1,16 @@
 import {testLocalPeer} from './random-peer.js?v=3';
 import {createMediaGate} from './random-safety.js?v=3';
-import {betaRequest,createBetaCall} from './random-beta.js?v=6';
-import * as adaptive from './random-adaptive-media.js?v=1';
+import {betaRequest,createBetaCall} from './random-beta.js?v=7';
+import * as adaptive from './random-adaptive-media.js?v=2';
 
 const el=id=>document.getElementById(id);
 const status=message=>{el('status').textContent=message;el('call-status').textContent=message;};
 const stage=el('call-stage'),toggle=el('toggle-call-controls');
 let inCallView=false,chromeTimer,hasRemote=false;
+const qualitySelect=el('manual-quality');
+for(const q of adaptive.VIDEO_QUALITY_OPTIONS){const option=document.createElement('option');option.value=String(q.height);option.textContent=q.label;qualitySelect.append(option);}
+qualitySelect.value=adaptive.getVideoQualityPreference();
+qualitySelect.onchange=()=>{adaptive.setVideoQualityPreference(qualitySelect.value);el('quality-status').textContent=qualitySelect.value==='auto'?'Auto quality':'Requested '+qualitySelect.value+'p';};
 const chromeTargets=()=>document.querySelectorAll('main>header,main>.intro,main>.controls,main>.rules,main>footer');
 function showChrome(show,auto=false){
  clearTimeout(chromeTimer);
@@ -22,7 +26,7 @@ function callView(active){
  document.body.dataset.callView=String(active);
  for(const target of chromeTargets())target.inert=active;
  toggle.hidden=!active;el('call-safety').hidden=!active;
- if(active){stage.dataset.fit='false';el('fit-video').setAttribute('aria-pressed','false');el('fit-video').textContent='Fit video';el('quality-status').textContent='Auto quality';showChrome(true);toggle.focus({preventScroll:true});}
+ if(active){stage.dataset.fit='false';el('fit-video').setAttribute('aria-pressed','false');el('fit-video').textContent='Fit video';el('quality-status').textContent=qualitySelect.value==='auto'?'Auto quality':'Requested '+qualitySelect.value+'p';showChrome(true);toggle.focus({preventScroll:true});}
  else{el('call-overlay').hidden=true;stage.dataset.chrome='true';}
 }
 toggle.onclick=()=>showChrome(stage.dataset.chrome!=='true',false);
@@ -95,7 +99,7 @@ function controls(){
  for(const id of ['gender','preference'])el(id).disabled=!!token||starting;
 }
 function clearRemote(message=inCallView?'Looking for a match…':'No match connected'){
- hasRemote=false;if(inCallView){showChrome(true);el('quality-status').textContent='Auto quality';}remote.pause();remote.srcObject=null;remote.hidden=true;el('remote-status').hidden=false;el('remote-status').textContent=message;el('play-remote').hidden=true;
+ hasRemote=false;if(inCallView){showChrome(true);el('quality-status').textContent=qualitySelect.value==='auto'?'Auto quality':'Requested '+qualitySelect.value+'p';}remote.pause();remote.srcObject=null;remote.hidden=true;el('remote-status').hidden=false;el('remote-status').textContent=message;el('play-remote').hidden=true;
 }
 function clearCall(){
  call?.close();call=undefined;room='';matched=false;clearRemote();
@@ -118,7 +122,7 @@ async function poll(g){
     if(room!==result.room||!call){
       clearCall();matched=true;room=result.room;const currentRoom=room;
       call=createBetaCall({stream:callStream,room,initiator:result.initiator===true,adaptive,
-        onQuality:q=>{if(g===callGeneration&&room===currentRoom)el('quality-status').textContent=q.mode==='speech'?'Audio priority · your video paused':q.incoming?'Auto · received '+q.incoming+'p':'Auto · '+q.target+'p target';},
+        onQuality:q=>{if(g===callGeneration&&room===currentRoom)el('quality-status').textContent=q.mode==='speech'?'Audio priority · your video paused':(q.manual==='auto'?'Auto':'Manual '+q.manual+'p')+' · '+(q.outgoing?'sending '+q.outgoing+'p':q.target+'p target')+(q.incoming?' · received '+q.incoming+'p':'');},
         signal:(room,signal)=>betaRequest('signal',{room,signal},token),
         onRemote:incoming=>{if(g!==callGeneration||room!==currentRoom)return;if(remote.srcObject!==incoming)remote.srcObject=incoming;remote.hidden=false;el('remote-status').hidden=true;remote.play().then(()=>{if(g===callGeneration&&room===currentRoom){el('play-remote').hidden=true;hasRemote=true;showChrome(true,true);}}).catch(()=>{if(g===callGeneration&&room===currentRoom&&remote.paused)el('play-remote').hidden=false;});},
         onState:s=>{if(g!==callGeneration||room!==currentRoom)return;if(s==='connected')status('Connected · direct video call');else if(s==='failed')void leave('leave','Direct call could not connect. Try another network or participant.');else if(s==='reconnecting')status('Reconnecting…');else status('Connecting directly…');}

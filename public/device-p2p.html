@@ -21,7 +21,7 @@
 <section class="panel"><h2>1. Exchange device addresses</h2><p class="note">Share your address with your contact using a trusted method, and enter the address they give you. This verifies their device without an account or directory server.</p><label class="field" for="my-address">Your device address</label><div class="row"><input class="grow" id="my-address" readonly aria-label="Your device address"><button id="copy-address" disabled>Copy ID</button><button id="share-address" disabled>Share contact link</button></div><label class="field" for="peer-address">Contact's verified address</label><input id="peer-address" placeholder="64-character device address" maxlength="80" autocomplete="off" spellcheck="false" list="saved-contacts"><datalist id="saved-contacts"></datalist><label class="field" for="contact-list">Saved device contacts</label><select id="contact-list"><option value="">Choose a contact</option></select><div class="row" style="margin-top:8px"><button id="contact-prev" disabled>Previous</button><button id="contact-next" disabled>Next</button><button id="remove-contact" disabled>Remove selected contact</button></div><div class="row"><input class="grow" id="contact-name" placeholder="Contact name (optional)" maxlength="60" autocomplete="off"><button id="save-contact" disabled>Save contact</button></div><p class="note" id="identity-info"></p></section>
 <section class="panel"><h2>2. Create or accept an invitation</h2><label class="field" for="mode">Call type</label><select id="mode"><option value="video">Video and audio</option><option value="audio">Audio only</option></select><label class="row" style="margin:14px 0"><input id="lan" type="checkbox"><span>No public STUN discovery (local/reachable networks only)</span></label><p class="note">By default, STUN is used only to discover reachable addresses; it does not carry media. Direct calls may fail on restrictive networks because TURN is disabled.</p><button class="primary" id="create" disabled>Create call invitation</button><label class="field" for="received">Paste a received invitation or answer</label><textarea id="received" spellcheck="false" placeholder="Paste the signed text your contact sent"></textarea><button id="apply" disabled>Accept invitation / apply answer</button></section>
 <section class="panel"><h2>3. Exchange the signed response</h2><p class="note">Copy the invitation to your contact. If you receive an invitation, paste it above, then copy your generated answer back. Each invitation expires after 15 minutes. Never publish invitation text publicly: it contains connection addresses.</p><label class="field" for="outgoing">Invitation or answer to share</label><textarea id="outgoing" readonly placeholder="Your signed invitation or answer appears here"></textarea><button id="copy-invite" disabled>Copy signed text</button></section>
-<section class="panel"><h2>Direct call</h2><div class="video"><figure><video id="remote" autoplay playsinline></video><figcaption>Contact</figcaption></figure><figure><video id="local" autoplay muted playsinline></video><figcaption>You</figcaption></figure></div><div class="row"><button id="mic" disabled>Mute mic</button><button id="camera" disabled>Pause camera</button><button id="play" disabled>Enable audio</button><button id="reconnect" disabled>Reconnect</button><button id="hangup" disabled>End call</button></div><p class="note" id="route">No active media connection.</p><p class="note" id="quality" aria-live="off">Media not yet verified.</p><label class="field" for="quality-mode">Video quality</label><select id="quality-mode"><option value="auto">Automatic • adaptive</option><option value="hd">HD • up to 720p</option><option value="low">Low bandwidth • up to 360p</option></select></section>
+<section class="panel"><h2>Direct call</h2><div class="video"><figure><video id="remote" autoplay playsinline></video><figcaption>Contact</figcaption></figure><figure><video id="local" autoplay muted playsinline></video><figcaption>You</figcaption></figure></div><div class="row"><button id="mic" disabled>Mute mic</button><button id="camera" disabled>Pause camera</button><button id="play" disabled>Enable audio</button><button id="reconnect" disabled>Reconnect</button><button id="hangup" disabled>End call</button></div><p class="note" id="route">No active media connection.</p><p class="note" id="quality" aria-live="off">Media not yet verified.</p><label class="field" for="quality-mode">Video quality</label><select id="quality-mode" aria-label="Video quality"><option value="auto">Auto (recommended)</option></select></section>
 <section class="panel wide"><h2>Device connection self-test</h2><p class="note">Test encrypted audio, video and text packet flow locally with synthetic media. No camera, microphone, external server or relay is contacted. This checks your browser, not the route to a distant contact.</p><button id="self-test" disabled>Run direct media self-test</button><p id="self-result" role="status" class="note">Not tested yet.</p></section><section class="panel wide"><h2>Direct messages</h2><div class="log" id="log" role="log" aria-live="polite"></div><div class="row" style="margin-top:10px"><input class="grow" id="message" placeholder="Write a message" maxlength="8000" disabled><button class="primary" id="send" disabled>Send</button></div><p class="note">Messages stay in this session. This mode has no server inbox, global search, group calls, or background incoming-call notifications.</p></section>
 </div>
 </main>
@@ -103,6 +103,45 @@ const MEDIA_TIERS=Object.freeze([
  {width:1280,height:720,fps:30,bitrate:2200000},
  {width:1920,height:1080,fps:30,bitrate:4000000}
 ].map(tier=>Object.freeze(tier)));
+// Manual quality is a requested ceiling, not a promise to upscale a camera.
+const VIDEO_QUALITY_OPTIONS=Object.freeze([
+ {height:0,label:'0p · Audio only',bitrate:0},{height:90,label:'90p',bitrate:32000},
+ {height:144,label:'144p',bitrate:104000},{height:180,label:'180p',bitrate:240000},
+ {height:240,label:'240p',bitrate:350000},{height:360,label:'360p',bitrate:625000},
+ {height:480,label:'480p',bitrate:950000},{height:540,label:'540p',bitrate:1050000},
+ {height:720,label:'720p · HD',bitrate:2200000},{height:1080,label:'1080p · Full HD',bitrate:4000000},
+ {height:1440,label:'1440p · 2K',bitrate:7500000},{height:2160,label:'2160p · 4K',bitrate:16000000},
+ {height:2880,label:'2880p · 5K',bitrate:26000000},{height:4320,label:'4320p · 8K',bitrate:50000000},
+ {height:6480,label:'6480p · 12K',bitrate:90000000},{height:8640,label:'8640p · 16K',bitrate:150000000}
+].map(q=>Object.freeze({...q,width:Math.round(q.height*16/9),fps:q.height<=90?12:30})));
+const VIDEO_QUALITY_EVENT='paksap-video-quality';
+const VIDEO_QUALITY_KEY='paksap.video-quality.v1';
+function normalizeVideoQuality(value){return value==='auto'||!VIDEO_QUALITY_OPTIONS.some(q=>String(q.height)===String(value))?'auto':String(value);}
+let videoQualityPreference='auto';
+function getVideoQualityPreference(){try{return normalizeVideoQuality(globalThis.localStorage?.getItem(VIDEO_QUALITY_KEY)??videoQualityPreference);}catch{return videoQualityPreference;}}
+function setVideoQualityPreference(value){videoQualityPreference=normalizeVideoQuality(value);try{globalThis.localStorage?.setItem(VIDEO_QUALITY_KEY,videoQualityPreference);}catch{}try{globalThis.dispatchEvent?.(new Event(VIDEO_QUALITY_EVENT));}catch{}}
+function manualVideoProfile(height){return VIDEO_QUALITY_OPTIONS.find(q=>q.height===height&&height>0);}
+/** @param {number|null} [peerLimit] */
+function resolveManualVideoHeight(value,autoTier,observation={},peerLimit=null,peerCount=1,policy=deviceMediaPolicy()){
+ const selection=normalizeVideoQuality(value);
+ if(selection==='auto')return null;
+ const requested=Number(selection);if(requested===0)return 0;
+ let ceiling=requested;
+ const autoHeight=MEDIA_TIERS[clampTier(autoTier)].height;
+ // Never force large encodes on a strained device or on a receiver asking for smaller frames.
+ if(policy.constrained||policy.dataSaver||observation.cpuLimited||observation.encodeOverloaded||observation.audioLoss>=5||observation.audioConcealedPercent>=4)ceiling=Math.min(ceiling,autoHeight);
+ if(peerLimit!==null&&peerLimit<MEDIA_TIERS.length-1)ceiling=Math.min(ceiling,MEDIA_TIERS[clampTier(peerLimit)].height);
+ if(peerCount>1)ceiling=Math.min(ceiling,peerCount>=5?360:peerCount>=3?720:1080);
+ const capacity=finite(observation.availableKbps);
+ if(capacity===null)ceiling=Math.min(ceiling,1080);
+ else{
+  const budget=Math.max(0,(capacity-90)*.78*1000/Math.max(1,peerCount));
+  const supported=VIDEO_QUALITY_OPTIONS.filter(q=>q.height>0&&q.bitrate<=budget).at(-1);
+  ceiling=Math.min(ceiling,supported?.height??90);
+ }
+ if(observation.bandwidthLimited||observation.outboundLoss>=5)ceiling=Math.min(ceiling,autoHeight);
+ return VIDEO_QUALITY_OPTIONS.filter(q=>q.height>0&&q.height<=ceiling).at(-1)?.height??90;
+}
 const clampTier=(n)=>Number.isInteger(n)?Math.max(0,Math.min(MEDIA_TIERS.length-1,n)):2;
 const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
 function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
@@ -329,17 +368,28 @@ function serializeMedia(map,key,work){
  return next.finally(()=>{if(map.get(key)===next)map.delete(key);});
 }
 function trackSettings(track){try{return track.getSettings?.()||{};}catch{return {};}}
-function adaptCapture(track,tier){
+/** @param {number|null} [manualHeight] */
+function adaptCapture(track,tier,manualHeight=null){
  if(typeof track?.applyConstraints!=='function')return Promise.resolve();
  return serializeMedia(mediaTrackWork,track,async()=>{
-  if(track.readyState==='ended'||mediaTrackTier.get(track)===tier)return;
+  const profile=manualVideoProfile(manualHeight),key=profile?'manual:'+manualHeight:tier;
+  if(track.readyState==='ended'||mediaTrackTier.get(track)===key)return;
   const settings=trackSettings(track),portrait=finite(settings.width)!==null&&finite(settings.height)!==null&&settings.width<settings.height;
-  try{await track.applyConstraints(tierConstraints(tier,null,portrait,true));mediaTrackTier.set(track,tier);}
-  catch{try{await track.applyConstraints(tierConstraints(tier,null,portrait,false));mediaTrackTier.set(track,tier);}catch{/* Keep existing track; sender caps still apply. */}}
+  const constraints=bounded=>{
+   if(!profile)return tierConstraints(tier,null,portrait,bounded);
+   let caps={};try{caps=track.getCapabilities?.()||{};}catch{}
+   const w=Math.min(portrait?profile.height:profile.width,caps.width?.max||Infinity),h=Math.min(portrait?profile.width:profile.height,caps.height?.max||Infinity);
+   return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:profile.fps,max:profile.fps}};
+  };
+  try{await track.applyConstraints(constraints(true));mediaTrackTier.set(track,key);}
+  catch{try{await track.applyConstraints(constraints(false));mediaTrackTier.set(track,key);}catch{/* Keep existing track; sender caps still apply. */}}
  });
 }
-async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='normal'}={}){
- const t=clampTier(tier),p=LOW_RATE_VIDEO[mode]||MEDIA_TIERS[t],senders=pc.getSenders();
+/** @param {{screenSharing?:boolean,capture?:boolean,mode?:string,manualHeight?:number|null}} [options] */
+async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='normal',manualHeight=/** @type {number|null} */(null)}={}){
+ // Camera resolution selection never changes a screen-sharing sender.
+ if(screenSharing)manualHeight=null;
+ const t=clampTier(tier),p=LOW_RATE_VIDEO[mode]||manualVideoProfile(manualHeight)||MEDIA_TIERS[t],senders=pc.getSenders();
  await Promise.all(senders.map(sender=>serializeMedia(mediaSenderWork,sender,async()=>{
   const track=sender.track;if(!track||track.readyState==='ended')return;
   if(track.kind==='audio'){
@@ -368,27 +418,30 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
   }
   if(track.kind!=='video')return;
   try{track.contentHint=screenSharing?'detail':'motion';}catch{}
-  if(capture&&!screenSharing&&mode==='normal')await adaptCapture(track,t);
+  if(capture&&!screenSharing&&mode==='normal'&&manualHeight!==0)await adaptCapture(track,t,manualHeight);
   if(sender.track!==track)return;
   const settings=trackSettings(track);
   // Bound actual encoder pixels even if capture constraints are ignored.
   const short=Math.min(settings.width||p.width,settings.height||p.height),long=Math.max(settings.width||p.width,settings.height||p.height);
   const scale=screenSharing?1:Math.min(16,Math.max(1,long/p.width,short/p.height));
   const fps=screenSharing?Math.min(p.fps,t<=1?8:15):p.fps;
-  const pause=mode==='speech';
+  const actualHeight=Math.min(settings.width||1920,settings.height||1080);
+  const actualProfile=VIDEO_QUALITY_OPTIONS.find(q=>q.height>=actualHeight&&q.height>0);
+  const bitrate=manualHeight>0&&actualProfile?Math.min(p.bitrate,actualProfile.bitrate):p.bitrate;
+  const pause=mode==='speech'||manualHeight===0;
   const styles=['full','motion','scaled','rate','bitrate'];
   if(pause||pausedVideo.has(sender))styles.push('active');
-  if(pause)styles.push('limit');
+  if(pause&&manualHeight!==0)styles.push('limit');
   if(!pause&&pausedVideo.has(sender))resumePending.add(sender);
   for(const style of styles){
    if(sender.track!==track)return;
    try{
-    const params=sender.getParameters();if(!params.encodings?.length)return;
+    const params=sender.getParameters();if(!params.encodings?.length){if(manualHeight===0)track.enabled=false;return;}
     for(const e of params.encodings){
-     if(style==='limit'){e.maxBitrate=p.bitrate;continue;}
+     if(style==='limit'){e.maxBitrate=bitrate;continue;}
      if(pause||pausedVideo.has(sender))e.active=!pause;
      if(style==='active')continue;
-     e.maxBitrate=p.bitrate;
+     e.maxBitrate=bitrate;
      if(style!=='bitrate')e.maxFramerate=fps;
      if(['full','motion','scaled'].includes(style))e.scaleResolutionDownBy=scale;
      if(style==='full'){e.priority='low';e.networkPriority='low';}
@@ -400,6 +453,9 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
     return;
    }catch{/* Retry with fresh parameters on older implementations. */}
   }
+  // On a legacy browser refusing encoding.active, suppress camera frames.
+  // Do not automatically enable a disabled track: only the user may enable camera.
+  if(manualHeight===0)track.enabled=false;
  })));
 }
 function groupMediaTier(policy,peerCount){
@@ -451,8 +507,7 @@ function attach(c,channel){
  update();
 }
 function callMediaPolicy(){
- const base=deviceMediaPolicy(),mode=el('quality-mode').value,cap=mode==='low'?2:mode==='hd'?4:5;
- return {...base,maxTier:Math.min(base.maxTier,cap),startTier:Math.min(base.startTier,cap)};
+ return deviceMediaPolicy();
 }
 function sendReceiveBudget(c){
  if(c.channel?.readyState!=='open'||c.channel.bufferedAmount>262144)return;
@@ -463,7 +518,8 @@ async function applyVideoQuality(c,capture=true){
  if(active!==c)return;
  const policy=callMediaPolicy();
  c.adaptation.tier=Math.min(c.adaptation.tier,policy.maxTier,c.peerTier??5);
- await applyMediaTier(c.pc,c.adaptation.tier,{capture,mode:c.adaptation.mode});
+ const height=resolveManualVideoHeight(el('quality-mode').value,c.adaptation.tier,c.observation||{},c.peerTier);
+ await applyMediaTier(c.pc,c.adaptation.tier,{capture:capture||height!==c.manualHeight,mode:c.adaptation.mode,manualHeight:height});c.manualHeight=height;
 }
 async function inspectRoute(c){
  if(c.sampling)return;c.sampling=true;
@@ -473,12 +529,12 @@ async function inspectRoute(c){
  el('route').textContent='Direct media path: '+(l?.candidateType||'peer')+' ↔ '+(r?.candidateType||'peer')+' ('+(l?.protocol||'network')+').';
  const q=summarizeMedia(all,c.lastMedia);c.lastMedia=q.sums;
  const measurement=mediaObservation(all,c.pressureHistory);c.pressureHistory=measurement.history;
- const last=c.adaptation;c.adaptation=advanceMediaAdaptation(last,measurement.observation,callMediaPolicy(),c.peerTier,Date.now(),{goodSamples:3,upshiftMs:4000});
- if(needsMediaUpdate(c.pc,last,c.adaptation))await applyVideoQuality(c,shouldRetuneCapture(last.tier,c.adaptation.tier,measurement.observation));
+ c.observation=measurement.observation;const last=c.adaptation;c.adaptation=advanceMediaAdaptation(last,measurement.observation,callMediaPolicy(),c.peerTier,Date.now(),{goodSamples:3,upshiftMs:4000});
+ if(needsMediaUpdate(c.pc,last,c.adaptation)||resolveManualVideoHeight(el('quality-mode').value,c.adaptation.tier,c.observation,c.peerTier)!==c.manualHeight)await applyVideoQuality(c,shouldRetuneCapture(last.tier,c.adaptation.tier,measurement.observation));
  if(active!==c)return;sendReceiveBudget(c);
  const latency=Number.isFinite(pair.currentRoundTripTime)?Math.round(pair.currentRoundTripTime*1000)+' ms RTT':'latency unavailable';
- const p=LOW_RATE_VIDEO[c.adaptation.mode]||MEDIA_TIERS[c.adaptation.tier];
- el('quality').textContent=(q.audio?'Receiving audio data':'Audio data not current')+(c.mode==='video'?' · '+(q.frames?'Receiving decoded video frames':q.video?'Receiving video data':'Video data not current')+(c.adaptation.mode==='speech'?' · Prioritizing audio':' · adaptive send ceiling '+p.height+'p / '+p.fps+' fps'):'')+' · '+latency+(q.loss===null?'':' · '+q.loss+'% interval packet loss');
+ const p=LOW_RATE_VIDEO[c.adaptation.mode]||manualVideoProfile(c.manualHeight)||MEDIA_TIERS[c.adaptation.tier];
+ el('quality').textContent=(q.audio?'Receiving audio data':'Audio data not current')+(c.mode==='video'?' · '+(q.frames?'Receiving decoded video frames':q.video?'Receiving video data':'Video data not current')+(c.adaptation.mode==='speech'||c.manualHeight===0?' · Audio priority · video paused':' · send ceiling '+p.height+'p / '+p.fps+' fps'):'')+' · '+latency+(q.loss===null?'':' · '+q.loss+'% interval packet loss');
  }catch{}finally{c.sampling=false;}
 }
 async function newCall(role,callId,mode,other){
@@ -685,7 +741,8 @@ async function localMediaPhase(mode){
 }
 el('self-test').onclick=()=>task(localMediaSelfTest);
 el('reconnect').onclick=()=>task(async()=>{const c=active;if(!c?.answered)return;if(c.role==='outgoing')await startRecovery(c);else if(c.channel?.readyState==='open'){c.channel.send(JSON.stringify({type:'restart-request'}));status('Requested direct recovery from the caller.');}else status('Ask the caller to press Reconnect and send their new signed invitation.');});
-el('quality-mode').onchange=()=>{if(active){active.adaptation.tier=Math.min(active.adaptation.tier,callMediaPolicy().maxTier);void applyVideoQuality(active);}};
+for(const q of VIDEO_QUALITY_OPTIONS){const option=document.createElement('option');option.value=String(q.height);option.textContent=q.label;el('quality-mode').append(option);}
+el('quality-mode').value=getVideoQualityPreference();el('quality-mode').onchange=()=>{setVideoQualityPreference(el('quality-mode').value);if(active)void applyVideoQuality(active);};
 el('copy-invite').onclick=()=>copy('outgoing');el('copy-address').onclick=()=>copy('my-address');el('hangup').onclick=()=>stop();el('play').onclick=()=>el('remote').play().catch(()=>status('Tap the remote video to enable audio.'));
 el('mic').onclick=()=>{const tracks=active?.local?.getAudioTracks()||[];const enabled=!tracks[0]?.enabled;tracks.forEach(t=>t.enabled=enabled);el('mic').textContent=enabled?'Mute mic':'Unmute mic'};
 el('camera').onclick=()=>{const tracks=active?.local?.getVideoTracks()||[];const enabled=!tracks[0]?.enabled;tracks.forEach(t=>t.enabled=enabled);el('camera').textContent=enabled?'Pause camera':'Resume camera'};

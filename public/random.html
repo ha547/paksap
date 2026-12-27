@@ -11,7 +11,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Random Video Chat for Adults (18+) | PAKSAP">
 <meta name="twitter:description" content="Meet other adults with free, ad-free random video chat. Choose matching preferences, test your camera and report or block abuse. Unmoderated adult beta.">
-<meta name="twitter:image" content="https://paksap.com/src/assets/images/paksap-friends-laughing.webp"><link rel="icon" href="/paksap-icon-192.png"><link rel="stylesheet" href="/random-chat.css?v=7"><script type="module" src="/random-chat.js?v=7"></script></head>
+<meta name="twitter:image" content="https://paksap.com/src/assets/images/paksap-friends-laughing.webp"><link rel="icon" href="/paksap-icon-192.png"><link rel="stylesheet" href="/random-chat.css?v=8"><script type="module" src="/random-chat.js?v=8"></script></head>
 <body><main>
 <header><a href="https://paksap.com/" class="brand"><img src="/paksap-icon-192.png" alt="" width="32" height="32"> PAKSAP</a><a href="https://paksap.com/">Back to messages</a></header>
 <section class="intro"><span class="eyebrow">RANDOM VIDEO CHAT · 18+</span><h1>Random video chat.<br>A new conversation.</h1><p>Meet someone randomly, free of charge and without ads.</p></section>
@@ -20,7 +20,7 @@
 <div class="video local-video"><video id="local" autoplay muted playsinline hidden></video><div id="local-status" class="video-label">Your camera is off</div></div>
 <div id="call-overlay" class="call-overlay" hidden>
  <div class="call-top"><div class="call-badge"><span class="call-dot"></span><span id="call-status" role="status" aria-live="polite">Waiting for a match…</span></div><span id="quality-status" class="call-quality" aria-live="off">Auto quality</span></div>
- <div class="call-controls"><button id="next" disabled type="button">Next person</button><button id="mute" hidden type="button">Mute</button><button id="camera-off" hidden type="button">Camera off</button><button id="fit-video" type="button" aria-pressed="false">Fit video</button></div>
+ <div class="call-controls"><label class="manual-quality-label">Video quality <select id="manual-quality" aria-label="Video quality" title="Outgoing video ceiling; actual quality depends on camera, receiver and network"><option value="auto">Auto (recommended)</option></select></label><button id="next" disabled type="button">Next person</button><button id="mute" hidden type="button">Mute</button><button id="camera-off" hidden type="button">Camera off</button><button id="fit-video" type="button" aria-pressed="false">Fit video</button></div>
 </div>
 <div id="call-safety" class="call-safety" hidden><button id="stop" disabled type="button">End</button><button id="report" disabled type="button">Report &amp; block</button><button id="play-remote" hidden type="button">Play audio/video</button></div>
 </section>

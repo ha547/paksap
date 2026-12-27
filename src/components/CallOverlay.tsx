@@ -1,3 +1,4 @@
+import {VideoQualitySelect} from './VideoQualitySelect';
 import {FlipHorizontal2} from 'lucide-react';
 import {useCameraPreview} from '../hooks/useCameraPreview';
 import {useCallWindow} from './CallWindow';
@@ -487,13 +488,14 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             <span className="paksap-call-network-status"><Signal className="w-4 h-4 shrink-0" />{networkLabel}</span>
             <span className="paksap-call-network-rates"><span>↑ {formatCallRate(callStats.bitrateKbps)}</span><span>↓ {formatCallRate(callStats.receiveKbps)}</span></span>
           </button>
+          {videoStage&&<div className="flex justify-center mt-1"><VideoQualitySelect disabled={call.isScreenSharing}/></div>}
           {showNetworkDetails&&(
             <div className="paksap-call-network-details">
               <span>Estimated upload capacity <b>{formatCallRate(callStats.availableKbps)}</b></span>
               <span>Latency <b>{callStats.rttMs===null?'—':callStats.rttMs+' ms'}</b></span>
               <span>Packet loss <b>{callStats.lossPercent===null?'—':callStats.lossPercent+'%'}</b></span>
               {videoStage&&<><span>Your video <b>{callStats.resolution||'—'}</b></span><span>Incoming video <b>{callStats.remoteResolution||'—'}</b></span></>}
-              <p>Live call traffic and estimated capacity, not a full internet speed test.</p>
+              <p>Live call traffic and estimated capacity, not a full internet speed test. Manual quality sets a maximum for your outgoing video; the camera, receiver and connection may deliver less.</p>
             </div>
           )}
         </div>

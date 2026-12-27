@@ -20,7 +20,7 @@ import {
 } from '../crypto/paksapCallCrypto';
 import {PROFILE_MEDIA_PREFIX,parseProfileMedia,validProfilePicture,type ProfileMedia} from '../services/profileMedia';
 import { notifyDevice, clearCallNotification, configureBackgroundCalls, backgroundPushStatus, disableBackgroundCalls, deviceNotificationsEnabled, updateNotificationMutes } from '../services/deviceNotifications';
-import { adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, needsMediaUpdate, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
+import { VIDEO_QUALITY_EVENT,getVideoQualityPreference,resolveManualVideoHeight,adaptiveCameraConstraints, acquireCallMedia, EMPTY_CALL_STATS, configureVideoQuality, configureAdaptiveMediaQuality, deviceMediaPolicy, newMediaAdaptation, advanceMediaAdaptation, mediaObservation, needsMediaUpdate, shouldRetuneCapture, summarizeCallStats, type CallStats, type CallStatsHistory } from '../services/callQuality';
 import {openDualCamera,replaceCameraFeed,type DualCameraSession} from '../services/dualCamera';
 import {changeCamera,cameraFacingOf,oppositeFacing,type CameraFacing} from '../services/cameraSwitch';
 import {requestScreenCapture,stopScreenCapture,screenCaptureKind,screenCaptureHelp} from '../services/screenCapture';
@@ -940,14 +940,14 @@ export function usePaksapEngine() {
     if (!activeCall || activeCall.status !== 'connected') return;
     let cancelled=false,busy=false;
     let history:CallStatsHistory=new Map(),pressureHistory=new Map();
-    let sampledPc:RTCPeerConnection|null=null,lastSentTier=-1,lastSentAt=0;
+    let sampledPc:RTCPeerConnection|null=null,lastSentTier=-1,lastSentAt=0,lastManualHeight:number|null=null;
     const policy=deviceMediaPolicy();
     const sample=async()=>{
       const pc=pcRef.current;if(!pc||busy)return;
       busy=true;
       try{
         if(sampledPc!==pc){
-          sampledPc=pc;history=new Map();pressureHistory=new Map();lastSentTier=-1;
+          sampledPc=pc;history=new Map();pressureHistory=new Map();lastSentTier=-1;lastManualHeight=null;
           if(mediaAdaptationRef.current?.pc!==pc)mediaAdaptationRef.current={pc,state:newMediaAdaptation(policy)};
           const current=mediaAdaptationRef.current.state;
           await configureAdaptiveMediaQuality(pc,current.tier,activeCall.isScreenSharing,!dualCamera,current.mode);
@@ -964,10 +964,12 @@ export function usePaksapEngine() {
         const disconnected=callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState);
         const observation=disconnected?{...pressure.observation,availableKbps:0,disconnected}:pressure.observation;
         const next=advanceMediaAdaptation(previous,observation,policy,peer?.callId===activeCall.callId?peer.maxTier:null,Date.now(),{goodSamples:3,upshiftMs:4000});
-        setCallStats({...result.stats,prioritizingAudio:next.mode==='speech'&&!activeCall.isCameraOff});
+        const manualHeight=activeCall.isScreenSharing?null:resolveManualVideoHeight(getVideoQualityPreference(),next.tier,observation,peer?.callId===activeCall.callId?peer.maxTier:null,1,policy);
+        setCallStats({...result.stats,prioritizingAudio:(next.mode==='speech'||manualHeight===0)&&!activeCall.isCameraOff});
         mediaAdaptationRef.current.state=next;
-        if(needsMediaUpdate(pc,previous,next)){
-          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,!dualCamera&&shouldRetuneCapture(previous.tier,next.tier,observation),next.mode);
+        if(needsMediaUpdate(pc,previous,next)||manualHeight!==lastManualHeight){
+          const manualChanged=manualHeight!==lastManualHeight;lastManualHeight=manualHeight;
+          await configureAdaptiveMediaQuality(pc,next.tier,activeCall.isScreenSharing,!dualCamera&&(manualChanged||shouldRetuneCapture(previous.tier,next.tier,observation)),next.mode,manualHeight);
         }
         if(next.receiveTier!==previous.receiveTier&&loopbackPcRef.current)await configureAdaptiveMediaQuality(loopbackPcRef.current,next.receiveTier,false,false);
         if(cancelled||pcRef.current!==pc)return;
@@ -982,10 +984,12 @@ export function usePaksapEngine() {
     const timer=window.setInterval(sample,1500);
     window.addEventListener('online',sample);
     window.addEventListener('pageshow',sample);
+    window.addEventListener(VIDEO_QUALITY_EVENT,sample);
     return()=>{
       cancelled=true;window.clearInterval(timer);
       window.removeEventListener('online',sample);
       window.removeEventListener('pageshow',sample);
+      window.removeEventListener(VIDEO_QUALITY_EVENT,sample);
     };
   }, [activeCall?.callId,activeCall?.status,activeCall?.mediaType,activeCall?.isCameraOff,activeCall?.isScreenSharing,dualCamera]);
 

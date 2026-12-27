@@ -7,6 +7,45 @@ const MEDIA_TIERS=Object.freeze([
  {width:1280,height:720,fps:30,bitrate:2200000},
  {width:1920,height:1080,fps:30,bitrate:4000000}
 ].map(tier=>Object.freeze(tier)));
+// Manual quality is a requested ceiling, not a promise to upscale a camera.
+const VIDEO_QUALITY_OPTIONS=Object.freeze([
+ {height:0,label:'0p · Audio only',bitrate:0},{height:90,label:'90p',bitrate:32000},
+ {height:144,label:'144p',bitrate:104000},{height:180,label:'180p',bitrate:240000},
+ {height:240,label:'240p',bitrate:350000},{height:360,label:'360p',bitrate:625000},
+ {height:480,label:'480p',bitrate:950000},{height:540,label:'540p',bitrate:1050000},
+ {height:720,label:'720p · HD',bitrate:2200000},{height:1080,label:'1080p · Full HD',bitrate:4000000},
+ {height:1440,label:'1440p · 2K',bitrate:7500000},{height:2160,label:'2160p · 4K',bitrate:16000000},
+ {height:2880,label:'2880p · 5K',bitrate:26000000},{height:4320,label:'4320p · 8K',bitrate:50000000},
+ {height:6480,label:'6480p · 12K',bitrate:90000000},{height:8640,label:'8640p · 16K',bitrate:150000000}
+].map(q=>Object.freeze({...q,width:Math.round(q.height*16/9),fps:q.height<=90?12:30})));
+const VIDEO_QUALITY_EVENT='paksap-video-quality';
+const VIDEO_QUALITY_KEY='paksap.video-quality.v1';
+function normalizeVideoQuality(value){return value==='auto'||!VIDEO_QUALITY_OPTIONS.some(q=>String(q.height)===String(value))?'auto':String(value);}
+let videoQualityPreference='auto';
+function getVideoQualityPreference(){try{return normalizeVideoQuality(globalThis.localStorage?.getItem(VIDEO_QUALITY_KEY)??videoQualityPreference);}catch{return videoQualityPreference;}}
+function setVideoQualityPreference(value){videoQualityPreference=normalizeVideoQuality(value);try{globalThis.localStorage?.setItem(VIDEO_QUALITY_KEY,videoQualityPreference);}catch{}try{globalThis.dispatchEvent?.(new Event(VIDEO_QUALITY_EVENT));}catch{}}
+function manualVideoProfile(height){return VIDEO_QUALITY_OPTIONS.find(q=>q.height===height&&height>0);}
+/** @param {number|null} [peerLimit] */
+function resolveManualVideoHeight(value,autoTier,observation={},peerLimit=null,peerCount=1,policy=deviceMediaPolicy()){
+ const selection=normalizeVideoQuality(value);
+ if(selection==='auto')return null;
+ const requested=Number(selection);if(requested===0)return 0;
+ let ceiling=requested;
+ const autoHeight=MEDIA_TIERS[clampTier(autoTier)].height;
+ // Never force large encodes on a strained device or on a receiver asking for smaller frames.
+ if(policy.constrained||policy.dataSaver||observation.cpuLimited||observation.encodeOverloaded||observation.audioLoss>=5||observation.audioConcealedPercent>=4)ceiling=Math.min(ceiling,autoHeight);
+ if(peerLimit!==null&&peerLimit<MEDIA_TIERS.length-1)ceiling=Math.min(ceiling,MEDIA_TIERS[clampTier(peerLimit)].height);
+ if(peerCount>1)ceiling=Math.min(ceiling,peerCount>=5?360:peerCount>=3?720:1080);
+ const capacity=finite(observation.availableKbps);
+ if(capacity===null)ceiling=Math.min(ceiling,1080);
+ else{
+  const budget=Math.max(0,(capacity-90)*.78*1000/Math.max(1,peerCount));
+  const supported=VIDEO_QUALITY_OPTIONS.filter(q=>q.height>0&&q.bitrate<=budget).at(-1);
+  ceiling=Math.min(ceiling,supported?.height??90);
+ }
+ if(observation.bandwidthLimited||observation.outboundLoss>=5)ceiling=Math.min(ceiling,autoHeight);
+ return VIDEO_QUALITY_OPTIONS.filter(q=>q.height>0&&q.height<=ceiling).at(-1)?.height??90;
+}
 const clampTier=(n)=>Number.isInteger(n)?Math.max(0,Math.min(MEDIA_TIERS.length-1,n)):2;
 const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
 function deviceMediaPolicy(nav=typeof navigator==='undefined'?{}:navigator){
@@ -233,17 +272,28 @@ function serializeMedia(map,key,work){
  return next.finally(()=>{if(map.get(key)===next)map.delete(key);});
 }
 function trackSettings(track){try{return track.getSettings?.()||{};}catch{return {};}}
-function adaptCapture(track,tier){
+/** @param {number|null} [manualHeight] */
+function adaptCapture(track,tier,manualHeight=null){
  if(typeof track?.applyConstraints!=='function')return Promise.resolve();
  return serializeMedia(mediaTrackWork,track,async()=>{
-  if(track.readyState==='ended'||mediaTrackTier.get(track)===tier)return;
+  const profile=manualVideoProfile(manualHeight),key=profile?'manual:'+manualHeight:tier;
+  if(track.readyState==='ended'||mediaTrackTier.get(track)===key)return;
   const settings=trackSettings(track),portrait=finite(settings.width)!==null&&finite(settings.height)!==null&&settings.width<settings.height;
-  try{await track.applyConstraints(tierConstraints(tier,null,portrait,true));mediaTrackTier.set(track,tier);}
-  catch{try{await track.applyConstraints(tierConstraints(tier,null,portrait,false));mediaTrackTier.set(track,tier);}catch{/* Keep existing track; sender caps still apply. */}}
+  const constraints=bounded=>{
+   if(!profile)return tierConstraints(tier,null,portrait,bounded);
+   let caps={};try{caps=track.getCapabilities?.()||{};}catch{}
+   const w=Math.min(portrait?profile.height:profile.width,caps.width?.max||Infinity),h=Math.min(portrait?profile.width:profile.height,caps.height?.max||Infinity);
+   return {width:bounded?{ideal:w,max:w}:{ideal:w},height:bounded?{ideal:h,max:h}:{ideal:h},frameRate:{ideal:profile.fps,max:profile.fps}};
+  };
+  try{await track.applyConstraints(constraints(true));mediaTrackTier.set(track,key);}
+  catch{try{await track.applyConstraints(constraints(false));mediaTrackTier.set(track,key);}catch{/* Keep existing track; sender caps still apply. */}}
  });
 }
-async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='normal'}={}){
- const t=clampTier(tier),p=LOW_RATE_VIDEO[mode]||MEDIA_TIERS[t],senders=pc.getSenders();
+/** @param {{screenSharing?:boolean,capture?:boolean,mode?:string,manualHeight?:number|null}} [options] */
+async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='normal',manualHeight=/** @type {number|null} */(null)}={}){
+ // Camera resolution selection never changes a screen-sharing sender.
+ if(screenSharing)manualHeight=null;
+ const t=clampTier(tier),p=LOW_RATE_VIDEO[mode]||manualVideoProfile(manualHeight)||MEDIA_TIERS[t],senders=pc.getSenders();
  await Promise.all(senders.map(sender=>serializeMedia(mediaSenderWork,sender,async()=>{
   const track=sender.track;if(!track||track.readyState==='ended')return;
   if(track.kind==='audio'){
@@ -272,27 +322,30 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
   }
   if(track.kind!=='video')return;
   try{track.contentHint=screenSharing?'detail':'motion';}catch{}
-  if(capture&&!screenSharing&&mode==='normal')await adaptCapture(track,t);
+  if(capture&&!screenSharing&&mode==='normal'&&manualHeight!==0)await adaptCapture(track,t,manualHeight);
   if(sender.track!==track)return;
   const settings=trackSettings(track);
   // Bound actual encoder pixels even if capture constraints are ignored.
   const short=Math.min(settings.width||p.width,settings.height||p.height),long=Math.max(settings.width||p.width,settings.height||p.height);
   const scale=screenSharing?1:Math.min(16,Math.max(1,long/p.width,short/p.height));
   const fps=screenSharing?Math.min(p.fps,t<=1?8:15):p.fps;
-  const pause=mode==='speech';
+  const actualHeight=Math.min(settings.width||1920,settings.height||1080);
+  const actualProfile=VIDEO_QUALITY_OPTIONS.find(q=>q.height>=actualHeight&&q.height>0);
+  const bitrate=manualHeight>0&&actualProfile?Math.min(p.bitrate,actualProfile.bitrate):p.bitrate;
+  const pause=mode==='speech'||manualHeight===0;
   const styles=['full','motion','scaled','rate','bitrate'];
   if(pause||pausedVideo.has(sender))styles.push('active');
-  if(pause)styles.push('limit');
+  if(pause&&manualHeight!==0)styles.push('limit');
   if(!pause&&pausedVideo.has(sender))resumePending.add(sender);
   for(const style of styles){
    if(sender.track!==track)return;
    try{
-    const params=sender.getParameters();if(!params.encodings?.length)return;
+    const params=sender.getParameters();if(!params.encodings?.length){if(manualHeight===0)track.enabled=false;return;}
     for(const e of params.encodings){
-     if(style==='limit'){e.maxBitrate=p.bitrate;continue;}
+     if(style==='limit'){e.maxBitrate=bitrate;continue;}
      if(pause||pausedVideo.has(sender))e.active=!pause;
      if(style==='active')continue;
-     e.maxBitrate=p.bitrate;
+     e.maxBitrate=bitrate;
      if(style!=='bitrate')e.maxFramerate=fps;
      if(['full','motion','scaled'].includes(style))e.scaleResolutionDownBy=scale;
      if(style==='full'){e.priority='low';e.networkPriority='low';}
@@ -304,9 +357,12 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
     return;
    }catch{/* Retry with fresh parameters on older implementations. */}
   }
+  // On a legacy browser refusing encoding.active, suppress camera frames.
+  // Do not automatically enable a disabled track: only the user may enable camera.
+  if(manualHeight===0)track.enabled=false;
  })));
 }
 function groupMediaTier(policy,peerCount){
  return Math.min(policy.startTier,peerCount>=5?1:peerCount>=2?2:3);
 }
-export {MEDIA_TIERS,clampTier,deviceMediaPolicy,cameraCaptureProfile,tierConstraints,AUDIO_CAPTURE,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaBudgetTier,mediaObservation,applyMediaTier,needsMediaUpdate,groupMediaTier,adaptCapture,shouldRetuneCapture,inspectMediaInterval};
+export {VIDEO_QUALITY_OPTIONS,VIDEO_QUALITY_EVENT,normalizeVideoQuality,getVideoQualityPreference,setVideoQualityPreference,resolveManualVideoHeight,manualVideoProfile,MEDIA_TIERS,clampTier,deviceMediaPolicy,cameraCaptureProfile,tierConstraints,AUDIO_CAPTURE,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaBudgetTier,mediaObservation,applyMediaTier,needsMediaUpdate,groupMediaTier,adaptCapture,shouldRetuneCapture,inspectMediaInterval};

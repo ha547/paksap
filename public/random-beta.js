@@ -1,4 +1,4 @@
-import {createRandomQuality} from './random-quality.js?v=1';
+import {createRandomQuality} from './random-quality.js?v=2';
 // Explicitly consenting adult beta connection. Media goes directly between peers
 // using DTLS-SRTP; the application server sees only bounded SDP/ICE signaling.
 const abortAfter=ms=>typeof AbortSignal.timeout==='function'?AbortSignal.timeout(ms):undefined;

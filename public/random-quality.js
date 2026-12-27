@@ -4,7 +4,7 @@ export const RANDOM_QUALITY_TIMING=Object.freeze({goodSamples:3,upshiftMs:4000})
 const LABEL='paksap-random-media-v1';
 /** @param {(quality:{mode:string,target:number,incoming:number|null})=>void} [onQuality] */
 export function createRandomQuality(pc,adaptive,onQuality=()=>{},clock=Date.now){
- let state=adaptive.newMediaAdaptation(),history=new Map(),channel,closed=false,busy=false,initialized=false,lastSent=-1,lastSentAt=0,peerLimit=null,timer;
+ let state=adaptive.newMediaAdaptation(),history=new Map(),channel,closed=false,busy=false,initialized=false,lastSent=-1,lastSentAt=0,peerLimit=null,timer,lastManualHeight=null;
  const sendBudget=()=>{
   if(channel?.readyState!=='open'||channel.bufferedAmount>256)return;
   if(lastSent!==state.receiveTier||clock()-lastSentAt>=15000){
@@ -29,13 +29,15 @@ export function createRandomQuality(pc,adaptive,onQuality=()=>{},clock=Date.now)
    const rows=[...reports.values()],observed=adaptive.mediaObservation(rows,history);history=observed.history;
    const previous=state;
    state=adaptive.advanceMediaAdaptation(previous,observed.observation,policy,peerLimit,clock(),RANDOM_QUALITY_TIMING);
-   if(adaptive.needsMediaUpdate(pc,previous,state)){
-    await adaptive.applyMediaTier(pc,state.tier,{mode:state.mode,capture:adaptive.shouldRetuneCapture(previous.tier,state.tier,observed.observation)});
+   const manualHeight=adaptive.resolveManualVideoHeight?.(adaptive.getVideoQualityPreference?.()??'auto',state.tier,observed.observation,peerLimit,1,policy)??null;
+   if(adaptive.needsMediaUpdate(pc,previous,state)||manualHeight!==lastManualHeight){
+    await adaptive.applyMediaTier(pc,state.tier,{mode:state.mode,manualHeight,capture:manualHeight!==lastManualHeight||adaptive.shouldRetuneCapture(previous.tier,state.tier,observed.observation)});lastManualHeight=manualHeight;
    }
    if(closed)return;
    sendBudget();
    const incoming=rows.find(r=>r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='video'&&r.frameWidth>0&&r.frameHeight>0);
-   onQuality({mode:state.mode,target:state.mode==='low'?144:state.mode==='narrow'?90:adaptive.MEDIA_TIERS[state.tier].height,incoming:incoming?Math.min(incoming.frameWidth,incoming.frameHeight):null});
+   const outgoing=rows.find(r=>r.type==='outbound-rtp'&&(r.kind||r.mediaType)==='video'&&r.frameWidth>0&&r.frameHeight>0);
+   onQuality({mode:manualHeight===0?'speech':state.mode,manual:adaptive.getVideoQualityPreference?.()??'auto',outgoing:manualHeight===0?0:outgoing?Math.min(outgoing.frameWidth,outgoing.frameHeight):null,target:manualHeight===0?0:state.mode==='normal'&&manualHeight!==null?manualHeight:state.mode==='low'?144:state.mode==='narrow'?90:adaptive.MEDIA_TIERS[state.tier].height,incoming:incoming?Math.min(incoming.frameWidth,incoming.frameHeight):null});
   }catch{/* Older browsers keep built-in WebRTC congestion control. */}
   finally{busy=false;}
  }
@@ -44,8 +46,8 @@ export function createRandomQuality(pc,adaptive,onQuality=()=>{},clock=Date.now)
    if(initiator&&typeof pc.createDataChannel==='function'){try{attach(pc.createDataChannel(LABEL,{ordered:true}));}catch{}}
    else pc.ondatachannel=e=>attach(e.channel);
   },
-  start(){if(closed||timer)return;void sample();timer=setInterval(sample,1000);timer.unref?.();},
+  start(){if(closed||timer)return;void sample();timer=setInterval(sample,1000);timer.unref?.();globalThis.addEventListener?.(adaptive.VIDEO_QUALITY_EVENT||'paksap-video-quality',sample);},
   sample,
-  close(){closed=true;clearInterval(timer);if(channel){channel.onmessage=null;channel.onopen=null;channel.close();}channel=undefined;pc.ondatachannel=null;},
+  close(){closed=true;clearInterval(timer);globalThis.removeEventListener?.(adaptive.VIDEO_QUALITY_EVENT||'paksap-video-quality',sample);if(channel){channel.onmessage=null;channel.onopen=null;channel.close();}channel=undefined;pc.ondatachannel=null;},
  };
 }

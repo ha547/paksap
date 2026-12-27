@@ -1,8 +1,9 @@
+import {VideoQualitySelect} from './VideoQualitySelect';
 import {groupIceRecovery} from '../services/groupIceRecovery';
 import {FlipHorizontal2} from 'lucide-react';
 import {useCameraPreview} from '../hooks/useCameraPreview';
 import {useCallWindow} from './CallWindow';
-import {deviceMediaPolicy,tierConstraints,groupMediaTier,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,needsMediaUpdate,adaptCapture} from '../services/adaptiveMedia.js';
+import {VIDEO_QUALITY_EVENT,getVideoQualityPreference,resolveManualVideoHeight,deviceMediaPolicy,tierConstraints,groupMediaTier,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,applyMediaTier,needsMediaUpdate,adaptCapture} from '../services/adaptiveMedia.js';
 import {publicOrigin} from '../services/publicOrigin';
 import {startOngoingCall,stopOngoingCall,watchCallPlayback,registerAutomaticVideo} from '../services/ongoingCall';
 import {MonogramAvatar} from './MonogramAvatar';
@@ -223,12 +224,15 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,initialS
     const histories=new Map<RTCPeerConnection,ReturnType<typeof mediaObservation>['history']>();
     const states=new Map<RTCPeerConnection,ReturnType<typeof newMediaAdaptation>>();
     const tracks=new Map<RTCPeerConnection,MediaStreamTrack|null>();
+    const manualTargets=new Map<RTCPeerConnection,number|null>();
     let cancelled=false,busy=false;
     const sample=async()=>{
       if(cancelled||busy)return;busy=true;
       try{
         const physical=localRef.current?.getVideoTracks()[0];
-        if(physical&&!dualRef.current&&!screenRef.current)await adaptCapture(physical,cap);
+        const count=Math.max(1,pcs.current.size),selection=getVideoQualityPreference();
+        const captureHeight=resolveManualVideoHeight(selection,cap,{},null,count,policy);
+        if(physical&&!dualRef.current&&!screenRef.current&&count>1&&captureHeight!==0)await adaptCapture(physical,cap,captureHeight);
         for(const {pc,video} of pcs.current.values()){
           if(cancelled)break;
           if(pc.connectionState==='closed'||pc.connectionState==='failed')continue;
@@ -239,8 +243,10 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,initialS
             const {observation,history}=mediaObservation(reports.values(),histories.get(pc));
             histories.set(pc,history);
             const next=advanceMediaAdaptation(prior,observation,bounded,null,Date.now(),{goodSamples:3,upshiftMs:4000});
-            if(!states.has(pc)||needsMediaUpdate(pc,prior,next)||tracks.get(pc)!==(video?.track||null)){
-              await applyMediaTier(pc,next.tier,{screenSharing:!!screenRef.current,capture:false,mode:next.mode});
+            const manualHeight=screenRef.current?null:resolveManualVideoHeight(selection,next.tier,observation,null,count,policy);
+            if(!states.has(pc)||needsMediaUpdate(pc,prior,next)||tracks.get(pc)!==(video?.track||null)||manualTargets.get(pc)!==manualHeight){
+              await applyMediaTier(pc,next.tier,{screenSharing:!!screenRef.current,capture:count===1&&!dualRef.current,mode:next.mode,manualHeight});
+              manualTargets.set(pc,manualHeight);
               tracks.set(pc,video?.track||null);
             }
             states.set(pc,next);
@@ -249,7 +255,8 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,initialS
       }finally{busy=false;}
     };
     void sample();const timer=window.setInterval(()=>void sample(),peers.length<=4?1500:4000);
-    return()=>{cancelled=true;window.clearInterval(timer);};
+    window.addEventListener(VIDEO_QUALITY_EVENT,sample);
+    return()=>{cancelled=true;window.clearInterval(timer);window.removeEventListener(VIDEO_QUALITY_EVENT,sample);};
   },[status,peers.length,camera,dual,sharing,local]);
   const updatePeer=(uid:string,patch:Partial<ConnectedPeer>)=>setPeers(prev=>prev.map(p=>p.uid===uid?{...p,...patch}:p));
   const signal=(uid:string,packet:GroupSignal)=>{const group=roomRef.current;if(group&&!send({type:'group:signal',roomId:groupRoom(group),targetUid:uid,signal:packet}))throw new Error('Connection to Paksap was lost.');};
@@ -594,7 +601,7 @@ export function GroupCallsPanel({owner,ownerName,contacts,initialInvite,initialS
           <p className="text-xs leading-relaxed text-[#AEBAC1]">Group calls have no fixed participant count; actual capacity depends on available device and network resources. Calls use device-to-device encrypted media, with a relay when configured. Managed group data and pending updates are encrypted on member devices. Delivery requires both devices to be connected. Very large calls need dedicated conferencing infrastructure.</p>
         </>}
       </div>
-      {room&&<>{screenNotice&&<p role="status" className="px-4 py-2 text-sm text-[var(--ps-muted)]">{screenNotice} {screenCaptureKind()==='unavailable'&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]">Installation options</a>}</p>}<footer className={minimized?"flex flex-wrap justify-center gap-1 border-t border-[#36515A] p-2":"flex flex-wrap items-center justify-center gap-2 sm:gap-3 border-t border-[#36515A] p-4"}><button type="button" onClick={()=>{const next=!mic;localRef.current?.getAudioTracks().forEach(t=>t.enabled=next);setMic(next);}} aria-label={mic?'Mute microphone':'Unmute microphone'} className="rounded-full p-3 bg-[#253C43]">{mic?<Mic/>:<MicOff/>}</button><button type="button" disabled={busy||sharing||sharePending||status!=='joined'} onClick={()=>void toggleCamera()} aria-label={camera?'Turn camera off':'Turn camera on'} className="rounded-full p-3 bg-[#253C43] disabled:opacity-50">{camera?<Video/>:<VideoOff/>}</button><button type="button" disabled={dual||busy||sharing||sharePending||!camera||status!=='joined'} onClick={()=>void switchCamera()} aria-label={facing==='user'?'Switch to back camera':'Switch to front camera'} className="rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><SwitchCamera size={21}/><span className="text-xs font-semibold">{facing==='user'?'Back':'Front'}</span></button>{showSelf&&!minimized&&camera&&preview.available&&<button type="button" className="ps-group-mirror" title="Mirror your preview only" aria-label="Mirror my preview" aria-pressed={preview.mirrored} onClick={preview.toggle}><FlipHorizontal2 size={20}/></button>}<button type="button" onClick={()=>void toggleDual()} disabled={busy||sharing||sharePending||!camera||status!=='joined'} aria-label={dual?'Turn off both cameras':'Use both cameras'} aria-pressed={dual} className="paksap-dual-camera rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><LayoutGrid size={21}/><span className="text-xs font-semibold">{dual?'Both on':'Both cameras'}</span></button><button type="button" disabled={busy||sharePending||status!=='joined'} onClick={()=>void toggleScreenShare()} aria-label={sharing?'Stop group screen sharing':'Share screen with group'} className="rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><MonitorUp size={21}/><span className="text-xs font-semibold">{sharing?'Stop share':sharePending?'Requesting…':'Share screen'}</span></button><button type="button" onClick={()=>reset()} data-paksap-action="end-call" className="rounded-full px-5 py-3 bg-red-600 font-semibold flex gap-2 items-center"><PhoneOff size={20}/> Leave</button></footer></>}
+      {room&&<>{camera&&!minimized&&<div className="flex justify-center px-2 py-1"><VideoQualitySelect disabled={sharing}/></div>}{screenNotice&&<p role="status" className="px-4 py-2 text-sm text-[var(--ps-muted)]">{screenNotice} {screenCaptureKind()==='unavailable'&&<a href="/downloads.html" className="underline text-[var(--ps-accent)]">Installation options</a>}</p>}<footer className={minimized?"flex flex-wrap justify-center gap-1 border-t border-[#36515A] p-2":"flex flex-wrap items-center justify-center gap-2 sm:gap-3 border-t border-[#36515A] p-4"}><button type="button" onClick={()=>{const next=!mic;localRef.current?.getAudioTracks().forEach(t=>t.enabled=next);setMic(next);}} aria-label={mic?'Mute microphone':'Unmute microphone'} className="rounded-full p-3 bg-[#253C43]">{mic?<Mic/>:<MicOff/>}</button><button type="button" disabled={busy||sharing||sharePending||status!=='joined'} onClick={()=>void toggleCamera()} aria-label={camera?'Turn camera off':'Turn camera on'} className="rounded-full p-3 bg-[#253C43] disabled:opacity-50">{camera?<Video/>:<VideoOff/>}</button><button type="button" disabled={dual||busy||sharing||sharePending||!camera||status!=='joined'} onClick={()=>void switchCamera()} aria-label={facing==='user'?'Switch to back camera':'Switch to front camera'} className="rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><SwitchCamera size={21}/><span className="text-xs font-semibold">{facing==='user'?'Back':'Front'}</span></button>{showSelf&&!minimized&&camera&&preview.available&&<button type="button" className="ps-group-mirror" title="Mirror your preview only" aria-label="Mirror my preview" aria-pressed={preview.mirrored} onClick={preview.toggle}><FlipHorizontal2 size={20}/></button>}<button type="button" onClick={()=>void toggleDual()} disabled={busy||sharing||sharePending||!camera||status!=='joined'} aria-label={dual?'Turn off both cameras':'Use both cameras'} aria-pressed={dual} className="paksap-dual-camera rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><LayoutGrid size={21}/><span className="text-xs font-semibold">{dual?'Both on':'Both cameras'}</span></button><button type="button" disabled={busy||sharePending||status!=='joined'} onClick={()=>void toggleScreenShare()} aria-label={sharing?'Stop group screen sharing':'Share screen with group'} className="rounded-full px-3 py-3 flex items-center gap-1.5 bg-[var(--ps-control)] text-[var(--ps-accent)] disabled:opacity-40"><MonitorUp size={21}/><span className="text-xs font-semibold">{sharing?'Stop share':sharePending?'Requesting…':'Share screen'}</span></button><button type="button" onClick={()=>reset()} data-paksap-action="end-call" className="rounded-full px-5 py-3 bg-red-600 font-semibold flex gap-2 items-center"><PhoneOff size={20}/> Leave</button></footer></>}
     </div>
   </div>;
 }
