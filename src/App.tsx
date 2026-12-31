@@ -983,24 +983,17 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
             </header>
             {offlineNotice}
 
-            {navTab!=='blocked'&&<div className="ps-inbox-intro">
-              <div className="ps-inbox-intro-heading"><h2>{navTab==='chats'?'Your chats':navTab==='calls'?'Call someone':'Your contacts'}</h2><ComfortControl compact/></div>
-              <div className="ps-quick-actions">
-                {navTab!=='calls'&&<button type="button" aria-label="Connect" title="Add a contact by their PAKSAP ID" onClick={()=>setShowAddModal(true)} className="ps-quick-action ps-quick-action-main"><span className="ps-quick-action-icon"><UserPlus size={22}/></span><span><strong>Add contact</strong><small>Connect by ID</small></span></button>}
-                {navTab==='chats'?<button type="button" onClick={()=>setNewGroupOpen(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>New group</strong><small>Choose contacts</small></span></button>:<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setQuickCallOpen(true)} className={'ps-quick-action '+(navTab==='calls'?'ps-quick-action-main':'')}><span className="ps-quick-action-icon"><PhoneCall size={22}/></span><span><strong>Make a call</strong><small>Voice or video</small></span></button>}
-                {navTab==='calls'&&<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setShowGroups(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>Group calls</strong><small>Call together</small></span></button>}
-              </div>
-            </div>}
             {/* Search Bar */}
             <div className="paksap-inbox-search-wrap p-3">
               <div className="paksap-inbox-search flex items-center gap-2.5 px-3 py-2 bg-[#202C33] rounded-lg">
                 <Search className="w-4 h-4 text-[#8696A0] shrink-0" />
                 <input
                   type="text"
+                  enterKeyHint="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   aria-label="Search chats and contacts"
-                  placeholder={navTab==='calls'?'Search calls':navTab==='blocked'?'Search blocked contacts':'Search people by name or ID'}
+                  placeholder={navTab==='calls'?'Search calls':navTab==='blocked'?'Search blocked contacts':'Search by name or ID'}
                   onKeyDown={e=>{if(e.key==='Escape')setSearchQuery('');}}
                   className="w-full min-w-0 bg-transparent text-base sm:text-sm text-[#E9EDEF] placeholder:text-[#8696A0] focus:outline-none"
                 />
@@ -1009,9 +1002,30 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
               {(navTab==='chats'||navTab==='contacts')&&!selectingContacts&&<button type="button" className="ps-select-shortcut" disabled={inboxFilter!=='normal'} aria-label="Select contacts" title="Select contacts" onClick={()=>setSelectingContacts(true)}><Check size={17}/><span>Select</span></button>}
             </div>
 
-            {navTab==='chats'&&<div className="paksap-inbox-filters p-3 space-y-2">
-              <div className="flex gap-2 flex-wrap" role="group" aria-label="Chat filters"><button type="button" aria-pressed={inboxFilter==='normal'&&!unreadOnly&&!archivedOnly} onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}} className={'min-h-9 rounded-full px-4 text-xs font-medium '+(inboxFilter==='normal'&&!unreadOnly&&!archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>All</button><button type="button" aria-pressed={inboxFilter==='normal'&&unreadOnly&&!archivedOnly} onClick={()=>{setInboxFilter('normal');setUnreadOnly(true);setArchivedOnly(false);}} className={'min-h-9 rounded-full px-4 text-xs font-medium '+(inboxFilter==='normal'&&unreadOnly&&!archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Unread{unreadTotal>0?' ('+Math.min(unreadTotal,99)+')':''}</button><button type="button" aria-pressed={inboxFilter==='normal'&&archivedOnly} onClick={()=>{setInboxFilter('normal');setArchivedOnly(true);setUnreadOnly(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='normal'&&archivedOnly?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Archive</button><button type="button" aria-pressed={inboxFilter==='request'} onClick={()=>{setInboxFilter('request');setMobileShowChat(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='request'?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')+(requestCount>0&&inboxFilter!=='request'?' paksap-request-pulse':'')}>Requests{requestCount?' ('+requestCount+')':''}</button><button type="button" aria-pressed={inboxFilter==='spam'} onClick={()=>{setInboxFilter('spam');setMobileShowChat(false);}} className={'min-h-9 rounded-full px-3 text-xs font-medium '+(inboxFilter==='spam'?'bg-[#42dbc0] text-[#0B141A]':'bg-[#202C33]')}>Spam{spamCount?' ('+spamCount+')':''}</button></div>
-            </div>}
+            {navTab==='chats'&&(
+              <div className="paksap-inbox-filters">
+                <div role="group" aria-label="Chat filters">
+                  <button type="button" aria-pressed={inboxFilter==='normal'&&!unreadOnly&&!archivedOnly}
+                    onClick={()=>{setInboxFilter('normal');setUnreadOnly(false);setArchivedOnly(false);}}>All</button>
+                  <button type="button" aria-pressed={inboxFilter==='normal'&&unreadOnly&&!archivedOnly}
+                    onClick={()=>{setInboxFilter('normal');setUnreadOnly(true);setArchivedOnly(false);}}>
+                    Unread{unreadTotal>0&&<span className="ps-filter-count">{' ('+Math.min(unreadTotal,99)+')'}</span>}
+                  </button>
+                  <button type="button" aria-pressed={inboxFilter==='request'}
+                    onClick={()=>{setInboxFilter('request');setMobileShowChat(false);}}>
+                    Requests{requestCount>0&&<span className="ps-filter-count">{' ('+requestCount+')'}</span>}
+                  </button>
+                  <button type="button" aria-pressed={inboxFilter==='normal'&&archivedOnly} aria-label="Archive" title="Archive"
+                    onClick={()=>{setInboxFilter('normal');setArchivedOnly(true);setUnreadOnly(false);}}>
+                    <Archive size={17} aria-hidden="true"/><span className="ps-filter-label">Archive</span>
+                  </button>
+                  <button type="button" aria-pressed={inboxFilter==='spam'} title="Spam" aria-label={spamCount?'Spam ('+spamCount+')':'Spam'}
+                    onClick={()=>{setInboxFilter('spam');setMobileShowChat(false);}}>
+                    <ShieldAlert size={17} aria-hidden="true"/><span className="ps-filter-label">Spam</span>{spamCount>0&&<span className="ps-filter-count">{' ('+spamCount+')'}</span>}
+                  </button>
+                </div>
+              </div>
+            )}
             {(navTab==='chats'||navTab==='contacts')&&selectingContacts&&<div className="paksap-selection-bar px-3 py-2 flex flex-wrap items-center gap-2">
 
                 <span className="text-xs font-semibold">{picked.length} selected</span>
@@ -1047,6 +1061,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                     viewerIsKnownContact: !c.inbox,
                   });
 
+                  const presence=engine.presenceMap[c.contactUid];
+                  const showOnline=!blocked&&!c.isEchoBot&&presence?.online&&!presence.hidden;
                   const visiblePhoto=contactPicture(c,c.isEchoBot?'/paksap-icon-192.png?v=3':masked.photoUrl,Boolean(engine.privateSettings?.hideContactPictures),blocked);
                   return (
                     <button
@@ -1064,27 +1080,26 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       }`}
                     >
                       {selectingContacts&&!c.isEchoBot&&<span className={"w-5 h-5 shrink-0 border rounded grid place-items-center "+(selectedContacts.includes(c.contactUid)?'bg-[#00A884] text-[#0B141A]':'border-[#8696A0]')}>{selectedContacts.includes(c.contactUid)&&<Check size={14}/>}</span>}
-                      <div className="w-11 h-11 rounded-full bg-[#202C33] border border-[#2A3942] overflow-hidden flex items-center justify-center text-sm font-semibold text-[#E9EDEF] shrink-0">
-                        {visiblePhoto ? (
-                          <img
-                            src={visiblePhoto}
-                            alt={c.alias}
-                            className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                          />
-                        ) : (
-                          <MonogramAvatar name={c.alias}/>
-                        )}
+                      <div className="ps-inbox-portrait" data-online={Boolean(showOnline)}>
+                        <span className="ps-inbox-image">
+                          {visiblePhoto ? (
+                            <img
+                              src={visiblePhoto}
+                              alt={c.alias}
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <MonogramAvatar name={c.alias}/>
+                          )}
+                        </span>
                       </div>
-                      <div className="flex-1 min-w-0">
+                      <div className="ps-inbox-details flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="paksap-inbox-name text-sm font-medium text-[#E9EDEF] truncate">
                             {c.isPinned&&<Pin size={12} className="inline mr-1 text-[#00A884]"/>}{c.alias}
                           </span>
-                          <span className="paksap-inbox-code text-[11px] font-mono text-[#8696A0] shrink-0" title={c.paksapCode}>
-                            {c.paksapCode}
-                          </span>
-                          {(!!engine.unreadByPeer[c.contactUid]||c.manuallyUnread)&&<span className="bg-[#00A884] rounded-full px-2 text-xs text-[#0B141A] font-semibold shrink-0">{Math.min(Math.max(engine.unreadByPeer[c.contactUid]||0,c.manuallyUnread?1:0),99)}</span>}
+                          {(!!engine.unreadByPeer[c.contactUid]||c.manuallyUnread)&&<span className="ps-unread-badge">{Math.min(Math.max(engine.unreadByPeer[c.contactUid]||0,c.manuallyUnread?1:0),99)}</span>}
                         </div>
                         <div className="flex items-center gap-1.5 text-xs text-[#8696A0] mt-0.5 truncate">
                           {blocked ? (
@@ -1095,10 +1110,13 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                               <span className="truncate">
                                 {c.isEchoBot
                                   ? 'Practice messaging and calls'
-                                  : engine.presenceMap[c.contactUid] && !engine.presenceMap[c.contactUid]?.hidden ? (engine.presenceMap[c.contactUid].online?'Online':'Offline') : masked.about || 'End-to-end encrypted'}
+                                  : presence && !presence.hidden ? (presence.online?'Online':'Offline') : masked.about || 'End-to-end encrypted'}
                               </span>
                             </>
                           )}
+                          <span className="paksap-inbox-code text-[11px] font-mono text-[#8696A0] shrink-0" title={c.paksapCode}>
+                            {c.paksapCode}
+                          </span>
                         </div>
                       </div>
                     </button>
@@ -1136,7 +1154,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                       return (
                         <div
                           key={call.id}
-                          className="px-3 sm:px-4 py-3.5 flex items-center justify-between gap-1.5 hover:bg-[#182229]"
+                          className="ps-person-row px-3 sm:px-4 py-3.5 flex items-center justify-between gap-1.5 hover:bg-[#182229]"
                         >
                           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
                             <div className="w-9 h-9 rounded-full bg-[#202C33] flex items-center justify-center shrink-0">
@@ -1245,7 +1263,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                           setNavTab('chats');
                           setMobileShowChat(true);
                         }}
-                        className="w-full py-3 flex items-center justify-between text-left hover:bg-[#182229] px-2 rounded-lg"
+                        className="ps-person-row w-full py-3 flex items-center justify-between text-left hover:bg-[#182229] px-2 rounded-lg"
                       >
                         {selectingContacts&&!c.isEchoBot&&<span className={"w-5 h-5 shrink-0 mr-2 border rounded grid place-items-center "+(selectedContacts.includes(c.contactUid)?'bg-[#00A884] text-[#0B141A]':'border-[#8696A0]')}>{selectedContacts.includes(c.contactUid)&&<Check size={14}/>}</span>}
                         <span className="w-10 h-10 mr-3 shrink-0 rounded-full overflow-hidden flex items-center justify-center">{(()=>{const photo=contactPicture(c,c.isEchoBot?'/paksap-icon-192.png?v=3':applyWhatsAppPrivacyMask({profile:{uid:c.contactUid,displayName:c.alias,paksapCode:c.paksapCode,about:c.about||'',photoUrl:c.photoUrl||'',identityKeyPub:c.identityKeyPub||'',ecdhKeyPub:c.ecdhKeyPub||'',keyFingerprint:c.verifiedFingerprint,privacyLastSeen:c.privacyLastSeen||'everyone',privacyPhoto:c.privacyPhoto||'everyone',privacyAbout:c.privacyAbout||'everyone',privacyCalls:c.privacyCalls||'everyone',readReceipts:c.readReceipts??true},isBlocked:engine.blockedUidSet.has(c.contactUid),viewerIsKnownContact:!c.inbox}).photoUrl,Boolean(engine.privateSettings?.hideContactPictures),engine.blockedUidSet.has(c.contactUid));return photo?<img src={photo} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer"/>:<MonogramAvatar name={c.alias}/>;})()}</span>
@@ -1293,6 +1311,14 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                 </div>
               )}
             </div>
+            {navTab!=='blocked'&&<div className="ps-inbox-intro">
+              <div className="ps-inbox-intro-heading"><h2>{navTab==='chats'?'Your chats':navTab==='calls'?'Call someone':'Your contacts'}</h2><ComfortControl compact/></div>
+              <div className="ps-quick-actions">
+                {navTab!=='calls'&&<button type="button" aria-label="Connect" title="Add a contact by their PAKSAP ID" onClick={()=>setShowAddModal(true)} className="ps-quick-action ps-quick-action-main"><span className="ps-quick-action-icon"><UserPlus size={22}/></span><span><strong>Add contact</strong><small>Connect by ID</small></span></button>}
+                {navTab==='chats'?<button type="button" onClick={()=>setNewGroupOpen(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>New group</strong><small>Choose contacts</small></span></button>:<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setQuickCallOpen(true)} className={'ps-quick-action '+(navTab==='calls'?'ps-quick-action-main':'')}><span className="ps-quick-action-icon"><PhoneCall size={22}/></span><span><strong>Make a call</strong><small>Voice or video</small></span></button>}
+                {navTab==='calls'&&<button type="button" disabled={Boolean(engine.activeCall)||groupCallActive} onClick={()=>setShowGroups(true)} className="ps-quick-action"><span className="ps-quick-action-icon"><Users size={22}/></span><span><strong>Group calls</strong><small>Call together</small></span></button>}
+              </div>
+            </div>}
           </section>
 
           {/* Active Chat & Call Stage */}
@@ -1359,7 +1385,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
                   <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                     <button
-                      disabled={isBlockedByMe||isPending}
+                      disabled={isBlockedByMe||isPending||Boolean(engine.activeCall)||groupCallActive}
                       onClick={() => void engine.startCall('video')}
                       data-paksap-action="call" aria-label="Start encrypted video call"
                       title={isBlockedByMe ? 'Unblock contact to call' : 'Video Call'}
@@ -1369,7 +1395,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                     </button>
 
                     <button
-                      disabled={isBlockedByMe||isPending}
+                      disabled={isBlockedByMe||isPending||Boolean(engine.activeCall)||groupCallActive}
                       onClick={() => void engine.startCall('audio')}
                       data-paksap-action="call" aria-label="Start encrypted voice call"
                       title={isBlockedByMe ? 'Unblock contact to call' : 'Voice Call'}
@@ -1555,6 +1581,8 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                           {isVoice&&isMine&&m.voiceRecallState==='requested'&&<p className="text-xs mt-2 text-[var(--ps-muted)]">Deletion requested · awaiting confirmation</p>}
                           {isVoice&&isMine&&m.voiceRecallState==='not-confirmed'&&<p className="text-xs mt-2 text-[var(--ps-muted)]">The other device could not confirm deletion.</p>}
                           <div className="ps-message-meta tabular-nums">
+                            {isVoice&&<DeleteVoice message={m} mine={isMine} remove={engine.deleteVoiceForMe} withdraw={engine.withdrawVoiceNote}
+                              stop={()=>{voice.stop();document.querySelectorAll<HTMLAudioElement>('audio[data-voice-inline]').forEach(a=>a.pause());}}/>}
                             <button type="button" aria-label="Message actions" aria-expanded={quickAction===m.id} onClick={()=>setQuickAction(v=>v===m.id?'':m.id)} className="ps-message-menu-trigger"><MoreHorizontal size={17}/></button>
                             {(m.expiresAtMs > 0 || m.retention==='seen') && <span>· {m.retention==='seen'?'After seen':'Ephemeral'}</span>}
                             <time dateTime={hasValidMessageTime ? messageDate.toISOString() : undefined} title={fullLocalTimestamp}>{timeStr}</time>
@@ -1573,8 +1601,6 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                             )}
                           </div>
                           {quickAction===m.id&&<div role="group" aria-label="Quick message actions" className="mt-2 flex flex-wrap gap-1 p-2 rounded-lg bg-[#111B21] border border-[#34505b]">
-                            {isVoice&&<DeleteVoice message={m} mine={isMine} remove={engine.deleteVoiceForMe} withdraw={engine.withdrawVoiceNote}
-                              stop={()=>{voice.stop();document.querySelectorAll<HTMLAudioElement>('audio[data-voice-inline]').forEach(a=>a.pause());}}/>}
                             {canReact&&<button type="button" aria-label="React to message" aria-expanded={reactionMessage===m.id} title="React to message" onClick={()=>{setQuickAction('');setReactionMessage(m.id);}} className="min-h-10 px-2 gap-1 text-xs flex items-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Smile size={17}/> React</button>}
                             {m.msgType==='text'&&!isPending&&!activeContact.isEchoBot&&isMine&&m.status!=='read'&&m.editState!=='requested'&&editingMessage?.id!==m.id&&<button type="button" aria-label="Edit message before read" title="Edit message before read" onClick={()=>{setQuickAction('');setEditingMessage({id:m.id,text:m.plaintext});}} className="min-h-10 px-2 gap-1 text-xs flex items-center rounded-md text-[#E9EDEF] hover:bg-black/20"><Pencil size={17}/> Edit</button>}
 
