@@ -1385,7 +1385,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
 
                   <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                     <button
-                      disabled={isBlockedByMe||isPending}
+                      disabled={isBlockedByMe||isPending||Boolean(engine.activeCall)||groupCallActive}
                       onClick={() => void engine.startCall('video')}
                       data-paksap-action="call" aria-label="Start encrypted video call"
                       title={isBlockedByMe ? 'Unblock contact to call' : 'Video Call'}
@@ -1395,7 +1395,7 @@ function PaksapWorkspace({onOpenIndependent,onIndependentAvailability,independen
                     </button>
 
                     <button
-                      disabled={isBlockedByMe||isPending}
+                      disabled={isBlockedByMe||isPending||Boolean(engine.activeCall)||groupCallActive}
                       onClick={() => void engine.startCall('audio')}
                       data-paksap-action="call" aria-label="Start encrypted voice call"
                       title={isBlockedByMe ? 'Unblock contact to call' : 'Voice Call'}
