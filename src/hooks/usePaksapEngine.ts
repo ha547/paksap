@@ -68,7 +68,8 @@ import { readLocalMessages, readLocalMessage, saveLocalMessage, clearLocalHistor
 
 import {isVoiceRecallPacket,signVoiceRecall,verifyVoiceRecall} from '../services/voiceRecall';
 import {loadCallRejoin,saveCallRejoin,clearCallRejoin,validCallRejoin,canReplaceInterruptedCall,REJOIN_TTL_MS,type CallRejoin} from '../services/callRejoin';
-import { signalingStalled, authenticatedSocket, shouldPingSignaling, preferCallSocket, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering, initialIceStalled, watchInitialCall, createDirectCallPeer, reserveCallSenders, directCallCandidates } from '../services/signalingRecovery';
+import { signalingStalled, authenticatedSocket, shouldPingSignaling, preferCallSocket, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering, initialIceStalled, watchInitialCall, createDirectCallPeer, reserveCallSenders, directCallCandidates, directRemoteDescription, isRelayCandidate } from '../services/signalingRecovery';
+import { directRoomSession, type DirectRoomSignal } from '../services/directRoomSession';
 import { PeerCallControl, PEER_CALL_CONTROL_LABEL, hasPinnedCallIdentity } from '../services/peerCallControl';
 import { fitsReactionEnvelope, canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
 
@@ -284,6 +285,7 @@ export function usePaksapEngine() {
   const blockedUidSetRef = useRef<Set<string>>(new Set());
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const ringingPeerRef=useRef<{callId:string;peerUid:string;pc:RTCPeerConnection}|null>(null);
+  const retryAnswerRef=useRef<((resumed?:boolean)=>void)|null>(null);
   const initialCandidatesRef=useRef<ReturnType<typeof directCallCandidates>|null>(null);
   const loopbackPcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -327,7 +329,7 @@ export function usePaksapEngine() {
   const ringtoneTimerRef = useRef<number | null>(null);
   const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
   const roomPeerIdRef = useRef<string>('');
-  const roomTargetPeerIdRef = useRef<string>('');
+  const roomRef=useRef<{id:string;join:string;peer?:{id:string;key:string;session:ReturnType<typeof directRoomSession>}}|null>(null);
   const pendingIceCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const pendingIceCallIdRef = useRef<string>('');
   const pendingIcePeerRef=useRef('');
@@ -470,6 +472,7 @@ export function usePaksapEngine() {
   const cleanupCallMedia = useCallback((flushPeerHangup=false) => {
     stopRingtone();resumeCallRef.current=null;missingSignalRef.current='';interruptedPeerRef.current='';verifyingIncomingRef.current=null;restartBusy.current=false;lastRestart.current=0;setCallReconnectNotice('');
     ringingPeerRef.current?.pc.close();ringingPeerRef.current=null;
+    retryAnswerRef.current=null;
     initialCandidatesRef.current?.clear();initialCandidatesRef.current=null;
     const directControl=peerCallControlRef.current;peerCallControlRef.current=null;directCallPeerVerifiedRef.current=false;
     directControl?.dispose(!flushPeerHangup);
@@ -500,7 +503,7 @@ export function usePaksapEngine() {
     callEphPrivRef.current = null;
     callFrameKeyRef.current = null;
     roomPeerIdRef.current = '';
-    roomTargetPeerIdRef.current = '';
+    roomRef.current=null;
     cameraOperation.current=null;setCameraSwitching(false);setCameraFacing('user');setCameraNotice('');
     setLocalStream(null);
     setRemoteStream(null);
@@ -1542,6 +1545,7 @@ export function usePaksapEngine() {
       ws.onopen = async () => {
         if(closedByUnmount||wsRef.current!==ws)return;
         socketOpenedAt=Date.now();
+        if(roomRef.current&&pcRef.current)ws.send(roomRef.current.join);
         if(isOwnedUser(firebaseUser))return; // Wait for the server's per-socket challenge.
         const liveUid=activeUidRef.current, liveProfile=profileRef.current, liveIdentity=activeIdentityRef.current;
         if (liveUid && liveProfile && liveIdentity) {
@@ -1827,6 +1831,8 @@ export function usePaksapEngine() {
           if(type==='call:resumed'){
             if(msg.peerOnline===true){
               missingSignalRef.current='';interruptedPeerRef.current='';
+              // The last answer may have been sent while the caller was offline.
+              retryAnswerRef.current?.(true);
               if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState)||
                  (cur.status==='connecting'&&initialIceStalled(pc)))restartCallRef.current(true);
               else if(callMediaConnected(pc.connectionState,pc.iceConnectionState))setCallReconnectNotice('');
@@ -1839,14 +1845,15 @@ export function usePaksapEngine() {
           try{
             const sdp=msg.sdp as RTCSessionDescriptionInit;
             if(type==='call:restart_offer'&&cur.direction==='incoming'&&sdp?.type==='offer'){
+              retryAnswerRef.current=null;
               initialCandidatesRef.current?.clear();
-              await pc.setRemoteDescription(sdp);if(pcRef.current!==pc)return;
+              await pc.setRemoteDescription(directRemoteDescription(sdp));if(pcRef.current!==pc)return;
               for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
               const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
               await waitForCallIceGathering(pc);
               if(pcRef.current===pc)sendCallControl({type:'call:restart_answer',targetUid:cur.peerUid,callId:cur.callId,sdp:pc.localDescription});
             }else if(type==='call:restart_answer'&&cur.direction==='outgoing'&&sdp?.type==='answer'&&pc.signalingState==='have-local-offer'){
-              await pc.setRemoteDescription(sdp);for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
+              await pc.setRemoteDescription(directRemoteDescription(sdp));if(pcRef.current!==pc)return;for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
             }
           }catch{setCallReconnectNotice('Connection interrupted. Retrying…');}
           return;
@@ -1861,7 +1868,9 @@ export function usePaksapEngine() {
             String(msg.callId || '') !== activeCallRef.current.callId || String(msg.fromUid||'')!==activeCallRef.current.peerUid ||
             String(msg.callId || '') !== pendingIceCallIdRef.current
           ) return;
-          if(processingAnswerRef.current===pc||pc.signalingState!=='have-local-offer')return;
+          // A late answer retry must never satisfy a later ICE restart.
+          if(activeCallRef.current.direction!=='outgoing'||pc.remoteDescription||
+             processingAnswerRef.current===pc||pc.signalingState!=='have-local-offer')return;
           processingAnswerRef.current=pc;
           const answeringCallId=activeCallRef.current.callId;
           const answeringPeer=activeCallRef.current.peerUid;
@@ -1907,7 +1916,7 @@ export function usePaksapEngine() {
               );
             }
             if(pcRef.current!==pc||activeCallRef.current?.callId!==answeringCallId)return;
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit));
+            await pc.setRemoteDescription(new RTCSessionDescription(directRemoteDescription(msg.sdp as RTCSessionDescriptionInit)));
             if(pcRef.current!==pc||pendingIceCallIdRef.current!==answeringCallId)return;
             for (const cand of pendingIceCandidatesRef.current.splice(0)) {
               if(pcRef.current!==pc||pendingIceCallIdRef.current!==answeringCallId)return;
@@ -1926,6 +1935,7 @@ export function usePaksapEngine() {
         if (type === 'call:ice') {
           const pc = pcRef.current;
           const cand = msg.candidate as RTCIceCandidateInit | undefined;
+          if(isRelayCandidate(cand?.candidate))return;
           const incomingCallId = String(msg.callId || '');
           const verifying=verifyingIncomingRef.current;if(cand&&verifying&&verifying.callId===incomingCallId&&verifying.peerUid===msg.fromUid){if(verifying.candidates.length<128)verifying.candidates.push(cand);return;}
           if (!cand || !incomingCallId || incomingCallId !== pendingIceCallIdRef.current || msg.fromUid!==pendingIcePeerRef.current) return;
@@ -1982,105 +1992,50 @@ export function usePaksapEngine() {
           return;
         }
 
-        // Direct Room Signaling Handlers
-        if (type === 'room:peers' && Array.isArray(msg.peers) && msg.peers.length > 0) {
-          const callCrypto = await import('../crypto/paksapCallCrypto');
-          const peer = msg.peers[0] as {
-            peerId: string;
-            displayName: string;
-            ecdhKeyPub: string;
-          };
-          roomTargetPeerIdRef.current = peer.peerId;
-          const pc = pcRef.current;
-          if (pc && callEphPrivRef.current) {
-            const { frameKeyBytes, sasCode } = await callCrypto.deriveCallSessionSecrets(
-              callEphPrivRef.current,
-              peer.ecdhKeyPub,
-              String(msg.roomId || 'room')
-            );
-            callFrameKeyRef.current = frameKeyBytes;
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            ws.send(
-              JSON.stringify({
-                type: 'room:signal',
-                targetPeerId: peer.peerId,
-                signal: { kind: 'offer', sdp: offer },
-              })
-            );
-            setActiveCall((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    peerName: peer.displayName,
-                    sasCode,
-                    status: 'connecting',
-                  }
-                : null
-            );
-          }
-          return;
+        // Room signaling is scoped to the active code and original peer key.
+        const room=roomRef.current,pc=pcRef.current;
+        if(!room||!pc||!type.startsWith('room:'))return;
+        const current=()=>roomRef.current===room&&pcRef.current===pc;
+        const leaveRoom=()=>{
+          if(!current())return;
+          if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'room:leave'}));
+          cleanupCallMedia();setActiveCall(null);
+        };
+        if(type==='room:error'){
+          leaveRoom();setAuthError('Could not join the room. Check the invite or try another room.');return;
         }
-
-        if (type === 'room:peer_joined' && msg.peer && typeof msg.peer === 'object') {
-          const callCrypto = await import('../crypto/paksapCallCrypto');
-          const peer = msg.peer as { peerId: string; displayName: string; ecdhKeyPub: string };
-          roomTargetPeerIdRef.current = peer.peerId;
-          if (callEphPrivRef.current && peer.ecdhKeyPub) {
-            const { frameKeyBytes, sasCode } = await callCrypto.deriveCallSessionSecrets(
-              callEphPrivRef.current,
-              peer.ecdhKeyPub,
-              String(msg.roomId || 'room')
-            );
-            callFrameKeyRef.current = frameKeyBytes;
-            setActiveCall((prev) =>
-              prev ? { ...prev, peerName: peer.displayName, sasCode } : null
-            );
+        if(msg.roomId!==room.id)return;
+        if(type==='room:peers'||type==='room:peer_joined'){
+          const offerer=type==='room:peers';
+          const peer=(offerer?(Array.isArray(msg.peers)?msg.peers[0]:null):msg.peer) as
+            {peerId:string;displayName:string;ecdhKeyPub:string}|null;
+          if(!peer?.peerId||!peer.ecdhKeyPub||!callEphPrivRef.current)return;
+          if(room.peer){
+            // Never transfer a live camera to a new occupant after a reconnect.
+            if(room.peer.id!==peer.peerId||room.peer.key!==peer.ecdhKeyPub){
+              leaveRoom();setAuthError('The other device changed. Join again to start a new call.');return;
+            }
+            await room.peer.session.recover();
+            return;
           }
-          return;
-        }
-
-        if (type === 'room:signal' && msg.signal && typeof msg.signal === 'object') {
-          const sig = msg.signal as {
-            kind: string;
-            sdp?: RTCSessionDescriptionInit;
-            candidate?: RTCIceCandidateInit;
-          };
-          const pc = pcRef.current;
-          const fromPeerId = String(msg.fromPeerId || '');
-          roomTargetPeerIdRef.current = fromPeerId;
-          if (!pc) return;
-
-          if (sig.kind === 'offer' && sig.sdp) {
-            await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            ws.send(
-              JSON.stringify({
-                type: 'room:signal',
-                targetPeerId: fromPeerId,
-                signal: { kind: 'answer', sdp: answer },
-              })
-            );
-            setActiveCall((prev) =>
-              prev ? { ...prev, status: 'connected', startedAtMs: Date.now() } : null
-            );
-          } else if (sig.kind === 'answer' && sig.sdp) {
-            await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
-            setActiveCall((prev) =>
-              prev ? { ...prev, status: 'connected', startedAtMs: Date.now() } : null
-            );
-          } else if (sig.kind === 'ice' && sig.candidate) {
-            await pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
-          }
-          return;
-        }
-
-        if (type === 'room:peer_left') {
-          setActiveCall((prev) =>
-            prev ? { ...prev, status: 'calling', startedAtMs: null } : null
-          );
-          setRemoteStream(null);
+          const keys=await deriveCallSessionSecrets(callEphPrivRef.current,peer.ecdhKeyPub,room.id).catch(()=>null);
+          if(!current())return;
+          if(!keys){leaveRoom();setAuthError('Could not verify the other device. Try a new room.');return;}
+          const {frameKeyBytes,sasCode}=keys;
+          callFrameKeyRef.current=frameKeyBytes;
+          const session=directRoomSession(pc,offerer,current,signal=>{
+            const socket=wsRef.current;
+            if(current()&&socket?.readyState===WebSocket.OPEN)
+              socket.send(JSON.stringify({type:'room:signal',targetPeerId:peer.peerId,signal}));
+          });
+          room.peer={id:peer.peerId,key:peer.ecdhKeyPub,session};
+          initialCandidatesRef.current=session.batch;
+          setActiveCall(prev=>prev?.callId===room.id?{...prev,peerName:peer.displayName,sasCode,status:'connecting'}:prev);
+          await session.start();
+        }else if(type==='room:signal'&&room.peer&&msg.fromPeerId===room.peer.id&&msg.signal&&typeof msg.signal==='object'){
+          await room.peer.session.receive(msg.signal as DirectRoomSignal);
+        }else if(type==='room:peer_left'&&room.peer&&msg.peerId===room.peer.id&&msg.interrupted!==true){
+          leaveRoom();
         }
       };
 
@@ -3260,9 +3215,13 @@ export function usePaksapEngine() {
     if(!batch)return;
     const timer=window.setTimeout(()=>{
       if(initialCandidatesRef.current===batch&&activeCallRef.current?.callId===activeCall.callId&&
-        activeCallRef.current.status==='connecting')batch.replay();
+        activeCallRef.current.status==='connecting'){
+        retryAnswerRef.current?.();
+        roomRef.current?.peer?.session.repeatSetup();
+        batch.replay();
+      }
     },1250);
-    return ()=>{window.clearTimeout(timer);batch.clear();};
+    return ()=>{window.clearTimeout(timer);batch.clear();if(initialCandidatesRef.current===batch)retryAnswerRef.current=null;};
   },[activeCall?.callId,activeCall?.status]);
 
   // A lost restart offer must not consume the only chance to connect.
@@ -3272,11 +3231,13 @@ export function usePaksapEngine() {
     if(!pc)return;
     const current=()=>pcRef.current===pc&&activeCallRef.current?.callId===activeCall.callId&&
       activeCallRef.current.status==='connecting';
+    const retryFailed=()=>{if(current())setCallReconnectNotice('Connection interrupted. Retrying…');};
     return watchInitialCall(pc,current,attempt=>{
-      if(roomPeerIdRef.current)return;
+      if(attempt===1)retryAnswerRef.current?.();
       setCallReconnectNotice(attempt===1?'Retrying the direct connection…':
         'Still trying to connect directly. Try switching between Wi-Fi and mobile data.');
-      restartCallRef.current(true);
+      if(roomRef.current)void roomRef.current.peer?.session.recover().catch(retryFailed);
+      else restartCallRef.current(true);
     },()=>callConnectionFailed(pc));
   },[activeCall?.callId,activeCall?.status]);
 
@@ -3521,7 +3482,7 @@ export function usePaksapEngine() {
       return {ephCall,derived,answerSignature};
     };
     const negotiate=async()=>{
-      await pc.setRemoteDescription(new RTCSessionDescription(call.incomingOfferSdp!));
+      await pc.setRemoteDescription(new RTCSessionDescription(directRemoteDescription(call.incomingOfferSdp!)));
       if(!current())return;
       const senders=asVideo&&call.mediaType==='video'?reserveCallSenders(pc):null;
       for(const cand of pendingIceCandidatesRef.current.splice(0)){
@@ -3550,18 +3511,25 @@ export function usePaksapEngine() {
     if(derived)callFrameKeyRef.current=derived.frameKeyBytes;
     const answerSocket=authenticatedSocket(wsRef.current,registeredWsRef.current);
     if(!answerSocket)throw new Error('Signaling connection interrupted');
-    answerSocket.send(
-      JSON.stringify({
-        type: 'call:answer',
-        targetUid: call.peerUid,
-        callId: call.callId,
-        resumeKey:(resumeCallRef.current={callId:call.callId,peerUid:call.peerUid,key:crypto.randomUUID().replace(/-/g,'')}).key,
-        sdp: pc.localDescription,
-        ephemeralCallPub: ephCall.publicKeyB64,
-        signature:answerSignature,
-        identityKeyPub:activeIdentity.identitySignPub,
-      })
-    );
+    const resumeKey=crypto.randomUUID().replace(/-/g,'');
+    resumeCallRef.current={callId:call.callId,peerUid:call.peerUid,key:resumeKey};
+    const signedAnswer={
+      type:'call:answer',targetUid:call.peerUid,callId:call.callId,resumeKey,
+      ephemeralCallPub:ephCall.publicKeyB64,signature:answerSignature,identityKeyPub:activeIdentity.identitySignPub
+    };
+    answerSocket.send(JSON.stringify({...signedAnswer,sdp:pc.localDescription}));
+    // Reuse the same signed identity and the initial negotiation, now with
+    // any addresses learned since Accept. Never retry after ICE succeeds.
+    let remaining=3, lastRetry=-Infinity;
+    retryAnswerRef.current=(resumed=false)=>{
+      if(!current()||!remaining||activeCallRef.current?.status!=='connecting'||
+         pc.signalingState!=='stable'||pc.localDescription?.type!=='answer'||!initialIceStalled(pc))return;
+      const ws=authenticatedSocket(wsRef.current,registeredWsRef.current);
+      if(!ws||(!resumed&&Date.now()-lastRetry<500))return;
+      remaining--;lastRetry=Date.now();
+      try{ws.send(JSON.stringify({...signedAnswer,sdp:pc.localDescription,retry:true}));}
+      catch{/* The next authenticated resume may retry within the setup deadline. */}
+    };
     candidates.announce();
     setActiveCall(prev=>prev?.callId===call.callId?{...prev,sasCode:derived?.sasCode??call.sasCode,
       frameCipherMode:'DTLS-SRTP + ECDH-256 Session Key'}:prev);
@@ -3615,7 +3583,7 @@ export function usePaksapEngine() {
       const saved=rejoinRef.current;if(saved?.peerUid===call.peerUid)forgetRejoin(saved.callId,saved.owner);
       forgetRejoin(call.callId);
       if (roomPeerIdRef.current) {
-        wsRef.current?.send(JSON.stringify({ type: 'room:leave' }));
+        if(wsRef.current?.readyState===WebSocket.OPEN)wsRef.current.send(JSON.stringify({ type: 'room:leave' }));
         roomPeerIdRef.current = '';
       } else if (!call.isLoopbackEcho) {
         flushPeerHangup=peerCallControlRef.current?.send({type:'call:hangup',callId:call.callId})===true;
@@ -3644,6 +3612,7 @@ export function usePaksapEngine() {
     mediaType: 'audio' | 'video',
     guestName?: string
   ) => {
+    if(roomPeerIdRef.current||activeCallRef.current)return;
     cleanupCallMedia();
     const cleanRoom = roomId.trim().replace(/[^a-zA-Z0-9_\-]/g, '');
     if (!cleanRoom || cleanRoom.length > 128) return;
@@ -3651,22 +3620,26 @@ export function usePaksapEngine() {
 
     const myPeerId = firebaseUser?.uid || `guest_${crypto.randomUUID().replace(/-/g, '')}`;
     roomPeerIdRef.current = myPeerId;
+    try{
     const bundle = identityBundle || (await getOrCreateIdentityBundle(myPeerId));
     const ephCall = await generateEphemeralCallKey();
+    if(roomPeerIdRef.current!==myPeerId)return;
     callEphPrivRef.current = ephCall.privateKey;
 
     let stream: MediaStream;
     try {
       stream = await acquireCallMedia(mediaType==='video');
+      if(roomPeerIdRef.current!==myPeerId){stream.getTracks().forEach(track=>track.stop());return;}
       if(mediaType==='video'&&!stream.getVideoTracks().length)setAuthError('Camera unavailable. Continuing with audio and receiving remote video.');
     } catch {
+      if(roomPeerIdRef.current!==myPeerId)return;
       setAuthError('Microphone access failed. Allow microphone access and try again.');cleanupCallMedia();return;
     }
     localStreamRef.current = stream;
     setCameraFacing(cameraFacingOf(stream.getVideoTracks()[0])||'user');
     setLocalStream(stream);
 
-    const pc = new RTCPeerConnection({ iceServers: await refreshCallIce() });
+    const pc=createDirectCallPeer(iceServersRef.current,DEFAULT_ICE_SERVERS);
     pcRef.current = pc;
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     if(!stream.getVideoTracks().length)pc.addTransceiver('video',{direction:'sendrecv'});
@@ -3676,17 +3649,22 @@ export function usePaksapEngine() {
       if(!remoteMedia.getTracks().some(t=>t.id===ev.track.id))remoteMedia.addTrack(ev.track);
       setRemoteStream(new MediaStream(remoteMedia.getTracks()));
     };
-    pc.onicecandidate = (ev) => {
-      if (ev.candidate && roomTargetPeerIdRef.current) {
-        wsRef.current?.send(
-          JSON.stringify({
-            type: 'room:signal',
-            targetPeerId: roomTargetPeerIdRef.current,
-            signal: { kind: 'ice', candidate: ev.candidate.toJSON() },
-          })
-        );
+    // An exchanged answer is not proof of connectivity. Start the timer
+    // only after ICE and DTLS succeed, and retry when a network path changes.
+    const roomStateChanged=()=>{
+      const room=roomRef.current;
+      if(pcRef.current!==pc||!room?.peer)return;
+      if(callMediaConnected(pc.connectionState,pc.iceConnectionState)){
+        setCallReconnectNotice('');
+        setActiveCall(prev=>prev?.callId===room.id?{...prev,status:'connected',startedAtMs:prev.startedAtMs??Date.now()}:prev);
+      }else if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState)){
+        setCallReconnectNotice('Connection interrupted. Retrying…');
+        setActiveCall(prev=>prev?.callId===room.id?{...prev,status:'connecting'}:prev);
+        void room.peer.session.recover().catch(()=>{});
       }
     };
+    pc.onconnectionstatechange=roomStateChanged;
+    pc.oniceconnectionstatechange=roomStateChanged;
 
     setActiveCall({
       callId: cleanRoom,
@@ -3705,17 +3683,19 @@ export function usePaksapEngine() {
       isSpeakerMuted: false,
     });
 
-    wsRef.current?.send(
-      JSON.stringify({
-        type: 'room:join',
-        roomId: cleanRoom,
-        peerId: myPeerId,
-        displayName: guestName || profile?.displayName || 'Paksap Peer',
-        ecdhKeyPub: ephCall.publicKeyB64,
-        identityKeyPub: bundle.identitySignPub,
-        keyFingerprint: bundle.keyFingerprint,
-      })
-    );
+    const join=JSON.stringify({
+      type:'room:join',roomId:cleanRoom,peerId:myPeerId,
+      displayName:guestName||profile?.displayName||'Paksap Peer',
+      ecdhKeyPub:ephCall.publicKeyB64,identityKeyPub:bundle.identitySignPub,keyFingerprint:bundle.keyFingerprint
+    });
+    roomRef.current={id:cleanRoom,join};
+    if(wsRef.current?.readyState===WebSocket.OPEN)wsRef.current.send(join);
+    else throw Error('Room signaling unavailable');
+    }catch{
+      if(roomPeerIdRef.current===myPeerId){
+        cleanupCallMedia();setActiveCall(null);setAuthError('Could not join. Reconnect to PAKSAP and try again.');
+      }
+    }
   };
 
   const toggleMic = () => {

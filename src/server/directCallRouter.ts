@@ -1,7 +1,7 @@
 // Transient signaling only; all audio/video remains on participating devices.
 // Admission scales with available memory, not an arbitrary global call count.
 type Signal=Record<string,unknown>;
-interface Call<S>{id:string;callerUid:string;targetUid:string;caller:S;ringing:Set<S>;callee?:S;expires:number;offer:Signal;ice:Signal[];wake:boolean;callerResume?:string;calleeResume?:string;callerGone?:number;calleeGone?:number}
+interface Call<S>{id:string;callerUid:string;targetUid:string;caller:S;ringing:Set<S>;callee?:S;expires:number;offer:Signal;ice:Signal[];wake:boolean;callerResume?:string;calleeResume?:string;answerRetries?:number;callerGone?:number;calleeGone?:number}
 const resumeKey=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value)?value:undefined;
 const RESUME_GRACE=10*60_000;
 // Per-device abuse protection, independent of the number of connected users.
@@ -94,9 +94,21 @@ export class DirectCallRouter<S>{
     const type=signal.type;
     const {resumeKey:privateResume,interrupted:_untrustedInterrupted,...publicSignal}=signal;const payload={...publicSignal,fromUid:uid};
     if(type==='call:answer'){
-      if(!fromTarget||c.callee!==undefined||!c.ringing.has(socket))return;
+      if(!fromTarget)return;
       const sdp=signal.sdp as {type?:unknown;sdp?:unknown}|undefined;
-      if(!sdp||sdp.type!=='answer'||typeof sdp.sdp!=='string'||!sdp.sdp)return;
+      if(!sdp||sdp.type!=='answer'||typeof sdp.sdp!=='string'||!sdp.sdp||sdp.sdp.length>60000)return;
+      // An accepted answer can be lost during a socket change. Only the
+      // winning device can retry, without re-selecting a device, extending
+      // expiry, or keeping any SDP on this server. Stop at the first restart.
+      if(c.callee!==undefined){
+        if(signal.retry!==true||c.callee!==socket||!c.calleeResume||privateResume!==c.calleeResume||
+           c.callerGone!==undefined||c.calleeGone!==undefined||!c.answerRetries)return;
+        c.answerRetries--;
+        this.send(c.caller,payload);
+        return;
+      }
+      if(!c.ringing.has(socket))return;
+      c.answerRetries=3;
       c.callee=socket;c.calleeResume=resumeKey(privateResume);c.expires=this.now()+24*60*60_000;this.schedule(c);this.removeWake(c);
       for(const other of c.ringing)if(other!==socket){this.send(other,{type:'call:hangup',fromUid:c.callerUid,callId:id});this.unindex(other,c);}
       c.ringing.clear();c.offer={};c.ice.length=0;this.send(c.caller,payload);return;
@@ -114,7 +126,7 @@ export class DirectCallRouter<S>{
       if(type==='call:restart_request'){if(c.callee===socket)this.send(c.caller,{type,fromUid:uid,callId:id});return;}
       const sdp=signal.sdp as {type?:unknown;sdp?:unknown}|undefined;
       if(!sdp||sdp.type!==(type==='call:restart_offer'?'offer':'answer')||typeof sdp.sdp!=='string'||!sdp.sdp||sdp.sdp.length>60000)return;
-      if(type==='call:restart_offer'&&fromCaller)this.send(c.callee,{type,fromUid:uid,callId:id,sdp});
+      if(type==='call:restart_offer'&&fromCaller){c.answerRetries=0;this.send(c.callee,{type,fromUid:uid,callId:id,sdp});}
       if(type==='call:restart_answer'&&c.callee===socket)this.send(c.caller,{type,fromUid:uid,callId:id,sdp});
       return;
     }
