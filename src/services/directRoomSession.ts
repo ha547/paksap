@@ -15,6 +15,10 @@ export function directRoomSession(
 
   async function publish(sdp:RTCSessionDescriptionInit) {
     if(!current())return;
+    if(round>1){
+      const generation=round;
+      return batch.restart(sdp,()=>current()&&round===generation,description=>send({kind:sdp.type,sdp:description,round}));
+    }
     batch.pause();
     await pc.setLocalDescription(sdp);
     if(!current())return;

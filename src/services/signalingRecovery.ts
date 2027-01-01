@@ -153,30 +153,71 @@ export function reserveCallSenders(pc:Pick<RTCPeerConnection,'getTransceivers'>)
   return {audio:audio.sender,video:video.sender};
 }
 
-// Keep candidates behind the matching SDP. If early signaling was lost,
-// replay the first batch once, only for an unanswered ICE check on this peer.
+// On restart the previous gather can still say "complete" until the next
+// event loop turn. Wait for a mapped address in the NEW local description,
+// a fresh completion event, or a deadline. The initial call stays immediate.
+export function waitForMappedRoute(pc:RTCPeerConnection,timeout=2800):Promise<void> {
+  const mapped=()=>/^a=candidate:.*\styp\s+srflx\b/im.test(pc.localDescription?.sdp??'');
+  if(mapped()||pc.signalingState==='closed')return Promise.resolve();
+  return new Promise(resolve=>{
+    function finish(){
+      clearTimeout(timer);
+      pc.removeEventListener('icecandidate',onCandidate);
+      pc.removeEventListener('icegatheringstatechange',onGathering);
+      pc.removeEventListener('signalingstatechange',onSignal);
+      resolve();
+    }
+    const onSignal=()=>{if(pc.signalingState==='closed')finish();};
+    const onGathering=()=>{if(pc.iceGatheringState==='complete'||mapped())finish();};
+    const onCandidate=()=>{if(mapped())finish();};
+    const timer=setTimeout(finish,timeout);
+    pc.addEventListener('icecandidate',onCandidate);
+    pc.addEventListener('icegatheringstatechange',onGathering);
+    pc.addEventListener('signalingstatechange',onSignal);
+  });
+}
+
+// Keep candidates behind the matching SDP. A mapped address may appear
+// after the first replay, especially when STUN needs multiple round trips.
 export function directCallCandidates(pc:RTCPeerConnection,send:(candidate:RTCIceCandidateInit)=>void) {
   let announced=false;
   const pending:RTCIceCandidateInit[]=[];
   let retry:RTCIceCandidateInit[]|null=[];
+  let replayed=0;
   pc.onicecandidate=({candidate})=>{
     if(!candidate||candidate.type==='relay'||isRelayCandidate(candidate.candidate))return;
     const data=candidate.toJSON();
+    if(isRelayCandidate(data.candidate))return;
     if(retry&&retry.length<24)retry.push(data);
     if(announced)send(data);
     else if(pending.length<128)pending.push(data);
   };
+  let generation=0;
+  const pause=()=>{generation++;announced=false;pending.length=0;retry=[];replayed=0;};
+  const announce=()=>{
+    announced=true;
+    pending.splice(0).forEach(send);
+  };
   return {
-    pause(){announced=false;pending.length=0;retry=[];},
-    announce(){
-      announced=true;
-      pending.splice(0).forEach(send);
+    pause,announce,
+    async restart(sdp:RTCSessionDescriptionInit,current:()=>boolean,publish:(s:RTCSessionDescriptionInit)=>void){
+      if(!current())return;
+      pause();
+      const attempt=generation;
+      await pc.setLocalDescription(sdp);
+      if(!current()||attempt!==generation)return;
+      await waitForMappedRoute(pc);
+      if(!current()||attempt!==generation||pc.signalingState==='closed'||pc.localDescription?.type!==sdp.type)return;
+      // Include the mapped endpoints in the SDP even when separate ICE
+      // messages are lost. Send any later candidates only after that SDP.
+      publish(pc.localDescription);
+      announce();
     },
     replay(){
-      const batch=retry;
-      retry=null;
-      if(announced&&pc.signalingState==='stable'&&pc.remoteDescription&&initialIceStalled(pc)){
-        batch?.forEach(send);
+      if(retry&&announced&&pc.signalingState==='stable'&&pc.remoteDescription&&initialIceStalled(pc)){
+        const batch=retry.slice(replayed);
+        replayed=retry.length;
+        batch.forEach(send);
       }
     },
     clear(){retry=null;}
