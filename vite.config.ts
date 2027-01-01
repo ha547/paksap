@@ -4,12 +4,28 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {visualizer} from 'rollup-plugin-visualizer';
+import {renderDeviceDiscovery} from './scripts/build-device-discovery.mjs';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'device-discovery-page',
+        apply: 'serve',
+        configureServer(server) {
+          // The SPA fallback would start a second signed-in app in the hidden
+          // call frame. Serve the same standalone document as a built release.
+          const page = renderDeviceDiscovery(server.config.publicDir);
+          server.middlewares.use((req, res, next) => {
+            if (req.url?.split('?')[0] !== '/device-discovery.html') return next();
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-store');
+            res.end(page);
+          });
+        },
+      },
       ...(process.env.ANALYZE === 'true' ? [visualizer({ filename: './dist/stats.html', open: false, gzipSize: true, brotliSize: true })] : []),
       {
         name: 'random-device-adaptation',

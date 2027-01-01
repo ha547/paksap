@@ -60,6 +60,7 @@ try {
  for(const browser of [a,b]){
    await browser.send('Page.navigate',{url:origin+'/'});await until(()=>browser.eval('!!document.querySelector(".paksap-workspace-header")'),'signed-in workspace');
    await dismissStartupPermissionSetup(browser);
+   await until(()=>browser.eval(`!!document.querySelector('#paksap-device-discovery-frame')?.contentDocument?.querySelector('meta[name="paksap-discovery-host"][content="client"]')`),'standalone discovery frame loaded without a second account session');
    await until(()=>browser.eval(`(async()=>{let a=await import('/src/services/ownedAccountClient.ts'),u=await a.restoreOwnedUser();return await a.getOwnedDeviceAvailability(u)===true;})()`),'authenticated device online');
  }
  for(const width of [280,320,390,768,960,1440]){

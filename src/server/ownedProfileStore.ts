@@ -73,6 +73,9 @@ export class OwnedProfileStore {
     );
     CREATE TABLE IF NOT EXISTS account_number_allocator(id INTEGER PRIMARY KEY CHECK(id=1), last_number TEXT NOT NULL);
     INSERT OR IGNORE INTO account_number_allocator(id,last_number) VALUES(1,'0');`);
+    // Numeric aliases also cover migrated IDs. Index the same decimal text
+    // used by byCode so an offline lookup never has to parse every profile.
+    if(deviceOnly)db.exec("CREATE INDEX IF NOT EXISTS account_profiles_number ON account_profiles(json_extract(profile,'$.accountNumber'))");
   }
 
   own(uid: string): UserPublicProfile | null {

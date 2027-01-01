@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {saveLocalMessage,readLocalMessage} from '../src/services/localEncryptedHistory';
+import {saveLocalMessage,readLocalMessage,readLocalMessages} from '../src/services/localEncryptedHistory';
 import {credentialsId,guestRecordId,findLocalUid,loadGuestRecord,saveGuestRecord,saveDeviceCredentials,sealDeviceCredentials,unlockDeviceCredentials} from '../src/services/deviceCredentials';
 import {sha256Hex} from '../src/crypto/cryptoPrimitives';
 import {generateIdentityBundle} from '../src/crypto/paksapCrypto';
@@ -141,6 +141,34 @@ test('local encrypted storage survives concurrent creation, collisions and faile
       assert.equal(history.store('keys').size,1);
       assert.equal(history.store('keys').get('device-history-key:'+owner).extractable,false);
       for(let i=0;i<12;i++)assert.deepEqual((await readLocalMessage('msg-'+i,owner))?.payload,{text:'msg-'+i});
+    });
+    await t.test('long history reads bound concurrent decryptions, preserve order and skip other owners',async t=>{
+      const chat='large-history';
+      const input=Array.from({length:101},(_,i)=>({
+        ...record('long-'+i,i===51?peer:owner),conversationId:chat,createdAt:101-i
+      }));
+      await Promise.all(input.map(row=>saveLocalMessage(row)));
+      let active=0,peak=0,calls=0;
+      const decrypt=crypto.subtle.decrypt.bind(crypto.subtle);
+      t.mock.method(crypto.subtle,'decrypt',async(...args:Parameters<SubtleCrypto['decrypt']>)=>{
+        peak=Math.max(peak,++active);
+        calls++;
+        try{return await decrypt(...args);}finally{active--;}
+      });
+      const rows=await readLocalMessages(chat,owner);
+      assert.deepEqual(rows,input.filter(r=>r.ownerId===owner).reverse());
+      assert.equal(calls,100);
+      assert.ok(peak<=32,'Too many simultaneous decryptions: '+peak);
+      assert.equal(await readLocalMessage('long-51',owner),undefined);
+      assert.deepEqual(await readLocalMessage('long-50',owner),input[50]);
+      assert.equal(calls,101);
+      const damaged=history.store('messages').get('long-0');
+      const ciphertext=damaged.ciphertext;
+      damaged.ciphertext=new ArrayBuffer(0);
+      await assert.rejects(readLocalMessages(chat,owner));
+      damaged.ciphertext=ciphertext;
+      assert.deepEqual(await readLocalMessage('long-0',owner),input[0]);
+      for(const row of input)history.store('messages').delete(row.id);
     });
     await t.test('missing key refuses to create a replacement over existing ciphertext',async()=>{
       const keyId='device-history-key:'+owner,key=history.store('keys').get(keyId);

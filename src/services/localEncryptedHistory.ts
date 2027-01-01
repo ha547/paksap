@@ -11,6 +11,7 @@ const KEY_STORE = 'keys';
 const MESSAGE_STORE = 'messages';
 const LEGACY_KEY_ID = 'device-history-key';
 const KEY_ID_PREFIX = 'device-history-key:';
+const HISTORY_DECRYPT_LIMIT = 32;
 
 export interface LocalHistoryRecord<T = unknown> {
   id: string;
@@ -223,12 +224,13 @@ export async function readLocalMessages<T = unknown>(
     // Reuse each account key within this read; never cache keys across owners
     // or across database lifetimes. Long histories need one key lookup, not N.
     const keys = new Map<string, Promise<CryptoKey>>();
-    const decoded = await Promise.all(filteredRows.map(async row => {
+    const decoder = new TextDecoder();
+    const decode = async (row: CipherRecord): Promise<LocalHistoryRecord<T>> => {
       const keyId = row.keyId || LEGACY_KEY_ID;
       if (!keys.has(keyId)) keys.set(keyId,getExistingKey(db,keyId));
       const key = await keys.get(keyId)!;
       const plaintext = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: toArrayBuffer(new Uint8Array(row.iv)), additionalData: toArrayBuffer(aadFor(row.id, row.conversationId, row.createdAt)) },
+        { name: 'AES-GCM', iv: row.iv, additionalData: toArrayBuffer(aadFor(row.id, row.conversationId, row.createdAt)) },
         key,
         row.ciphertext
       );
@@ -237,9 +239,25 @@ export async function readLocalMessages<T = unknown>(
         conversationId: row.conversationId,
         createdAt: row.createdAt,
         ownerId: row.ownerId,
-        payload: JSON.parse(new TextDecoder().decode(plaintext)) as T
+        payload: JSON.parse(decoder.decode(plaintext)) as T
       };
-    }));
+    };
+    // Keep the original snapshot and equal-timestamp order while bounding
+    // the number of simultaneous WebCrypto jobs, including on small phones.
+    const decoded = new Array<LocalHistoryRecord<T>>(filteredRows.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < filteredRows.length) {
+        const index = next++;
+        decoded[index] = await decode(filteredRows[index]);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(HISTORY_DECRYPT_LIMIT, filteredRows.length) }, worker));
+    } finally {
+      // If a record failed authentication, stop assigning further work.
+      next = filteredRows.length;
+    }
     return decoded.sort((a, b) => a.createdAt - b.createdAt);
   } finally {
     db.close();

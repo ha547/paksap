@@ -31,6 +31,7 @@ export class DeviceOnlyAccountStore extends OwnedAccountStore {
   // Bounded, short-lived notification metadata only; the durable database
   // remains counter-only. No profiles, contact lists or messages are stored.
   private pendingContacts=new Map<string,{target:string;uid:string;code:string;expires:number}>();
+  private requestsByTarget=new Map<string,Set<string>>();
   private cleanupTimer:ReturnType<typeof setInterval>;
   constructor(filename:string,private secret:string,now=Date.now,legacyPath?:string){
     if(secret.length<32)throw Error('Set a stable PAKSAP_ID_ISSUER_SECRET of at least 32 characters.');
@@ -65,7 +66,15 @@ export class DeviceOnlyAccountStore extends OwnedAccountStore {
     this.db.prepare('DELETE FROM account_limits WHERE expires_at<=?').run(now);
     this.db.exec('DELETE FROM accounts WHERE NOT EXISTS(SELECT 1 FROM account_sessions s WHERE s.owner=accounts.uid) AND NOT EXISTS(SELECT 1 FROM online_directory o WHERE o.uid=accounts.uid)');
     for(const [nonce,expires] of this.challenges)if(expires<=now)this.challenges.delete(nonce);
-    for(const [id,request] of this.pendingContacts)if(request.expires<=now)this.pendingContacts.delete(id);
+    for(const [id,request] of this.pendingContacts)if(request.expires<=now)this.removeRequest(id);
+  }
+  private removeRequest(id:string){
+    const request=this.pendingContacts.get(id);
+    if(!request)return;
+    this.pendingContacts.delete(id);
+    const ids=this.requestsByTarget.get(request.target)!;
+    ids.delete(id);
+    if(!ids.size)this.requestsByTarget.delete(request.target);
   }
   resolveContactCode(code:string):{uid:string;code:string}|null{
     const legacy=this.legacy?.contactForCode(code);
@@ -82,19 +91,33 @@ export class DeviceOnlyAccountStore extends OwnedAccountStore {
     if(!from||!target)throw new AccountError(404,'Contact not found. Check the PAKSAP ID.');
     if(sender===target.uid)throw new AccountError(400,'You cannot add your own PAKSAP ID.');
     const id=target.uid+':'+sender,now=this.now();
-    for(const [key,r] of this.pendingContacts)if(r.expires<=now)this.pendingContacts.delete(key);
+    // Fixed TTL, insertion order and no renewal on duplicates. Normally only
+    // the expired prefix needs work. The minute sweep also handles clock jumps.
+    for(const [key,r] of this.pendingContacts){
+      if(r.expires>now)break;
+      this.removeRequest(key);
+    }
     if(!this.pendingContacts.has(id)){
-      if(this.pendingContacts.size>=10000||[...this.pendingContacts.values()].filter(r=>r.target===target.uid).length>=100)
+      const ids=this.requestsByTarget.get(target.uid)??new Set<string>();
+      if(this.pendingContacts.size>=10000||ids.size>=100)
         throw new AccountError(429,'Please retry the contact request later.');
       this.pendingContacts.set(id,{target:target.uid,uid:sender,code:from.paksapCode,expires:now+7*24*60*60*1000});
+      ids.add(id);
+      this.requestsByTarget.set(target.uid,ids);
     }
     return target;
   }
   contactRequests(owner:string){
-    return [...this.pendingContacts.values()].filter(r=>r.target===owner&&r.expires>this.now()).map(({uid,code})=>({uid,code}));
+    const result:{uid:string;code:string}[]=[],now=this.now();
+    for(const id of this.requestsByTarget.get(owner)??[]){
+      const {uid,code,expires}=this.pendingContacts.get(id)!;
+      if(expires>now)result.push({uid,code});
+      else this.removeRequest(id);
+    }
+    return result;
   }
   acknowledgeContactRequests(owner:string,senders:string[]){
-    for(const sender of senders)this.pendingContacts.delete(owner+':'+sender);
+    for(const sender of senders)this.removeRequest(owner+':'+sender);
   }
   setOnline(uid:string,online:boolean){
     if(online)this.db.prepare('INSERT OR IGNORE INTO online_directory VALUES(?)').run(uid);
@@ -103,7 +126,11 @@ export class DeviceOnlyAccountStore extends OwnedAccountStore {
   isOnline(uid:string){return !!this.db.prepare('SELECT 1 FROM online_directory WHERE uid=?').get(uid);}
   challenge(){
     const now=this.now();
-    for(const [nonce,expires] of this.challenges)if(expires<=now)this.challenges.delete(nonce);
+    // Every challenge has the same TTL and consumption only deletes entries.
+    for(const [nonce,expires] of this.challenges){
+      if(expires>now)break;
+      this.challenges.delete(nonce);
+    }
     if(this.challenges.size>=10000)throw new AccountError(429,'Connection service is busy. Retry shortly.');
     const nonce=randomBytes(32).toString('base64url');
     this.challenges.set(nonce,now+120000);return {nonce,epoch:this.epoch};
