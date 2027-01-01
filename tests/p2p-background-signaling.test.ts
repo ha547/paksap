@@ -110,3 +110,56 @@ test('do not restart healthy ICE while waiting for DTLS',()=>{
   assert.equal(initialIceStalled({connectionState:'connecting',iceConnectionState:'checking'}),true);
   assert.equal(initialIceStalled({connectionState:'failed',iceConnectionState:'failed'}),true);
 });
+
+test('pooled calls bundle media and keep only STUN, even on a legacy fallback',async t=>{
+  const {createDirectCallPeer}=await import('../src/services/signalingRecovery.ts');
+  const configs:RTCConfiguration[]=[];
+  const original=Object.getOwnPropertyDescriptor(globalThis,'RTCPeerConnection');
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'RTCPeerConnection',original);
+    else Reflect.deleteProperty(globalThis,'RTCPeerConnection');
+  });
+  Object.defineProperty(globalThis,'RTCPeerConnection',{configurable:true,value:class {
+    constructor(config:RTCConfiguration){
+      configs.push(config);
+      if(config.iceCandidatePoolSize)throw Error('Unsupported option');
+    }
+  }});
+  createDirectCallPeer([{urls:['turn:relay.invalid','stun:direct.invalid']}],[]);
+  const iceServers=[{urls:['stun:direct.invalid']}];
+  assert.deepEqual(configs,[{iceServers,bundlePolicy:'max-bundle',iceCandidatePoolSize:1},{iceServers}]);
+});
+
+test('receive-first video reserves both senders and falls back for an incomplete offer',async()=>{
+  const {reserveCallSenders}=await import('../src/services/signalingRecovery.ts');
+  const make=(kind:string)=>({receiver:{track:{kind}},sender:{replaceTrack:async()=>{}},direction:'recvonly'} as unknown as RTCRtpTransceiver);
+  const audio=make('audio'),video=make('video');
+  assert.equal(reserveCallSenders({getTransceivers:()=>[audio]}),null);
+  assert.equal(audio.direction,'recvonly');
+  const senders=reserveCallSenders({getTransceivers:()=>[video,audio]});
+  assert.equal(senders?.video,video.sender);
+  assert.equal(senders?.audio,audio.sender);
+  assert.deepEqual([audio.direction,video.direction],['sendrecv','sendrecv']);
+});
+
+test('direct candidates follow SDP and retry once only for a stalled initial generation',async()=>{
+  const {directCallCandidates}=await import('../src/services/signalingRecovery.ts');
+  for(const scenario of ['stalled','healthy','restarted','closed','replaced','ringing']){
+    const pc={signalingState:'stable',connectionState:'connecting',iceConnectionState:'checking',remoteDescription:{}} as RTCPeerConnection;
+    const sent:string[]=[];
+    const batch=directCallCandidates(pc,c=>sent.push(c.candidate!));
+    const emit=(type:string)=>pc.onicecandidate?.({candidate:{type,toJSON:()=>({candidate:type})}} as RTCPeerConnectionIceEvent);
+    emit('host');emit('relay');
+    assert.deepEqual(sent,[]);
+    batch.announce();
+    emit('srflx');
+    assert.deepEqual(sent,['host','srflx']);
+    if(scenario==='healthy')Object.assign(pc,{iceConnectionState:'completed'});
+    if(scenario==='restarted')Object.assign(pc,{signalingState:'have-local-offer'});
+    if(scenario==='closed')Object.assign(pc,{connectionState:'closed'});
+    if(scenario==='replaced')batch.clear();
+    if(scenario==='ringing')Object.assign(pc,{remoteDescription:null});
+    batch.replay();batch.replay();
+    assert.deepEqual(sent,scenario==='stalled'?['host','srflx','host','srflx']:['host','srflx']);
+  }
+});
