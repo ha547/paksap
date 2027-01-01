@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DirectCallRouter} from '../src/server/directCallRouter';
-import {callDiscoveryServers,directRemoteDescription,isRelayCandidate} from '../src/services/signalingRecovery';
+import {callDiscoveryServers,directRemoteDescription,isRelayCandidate,directCallCandidates,waitForMappedRoute} from '../src/services/signalingRecovery';
 import {directRoomSession} from '../src/services/directRoomSession';
 
 test('one-to-one calls keep direct discovery on different UDP ports without adding providers or relays',()=>{
@@ -80,7 +80,7 @@ function fixture(offerer:boolean){
     createOffer:async({iceRestart}:{iceRestart:boolean})=>({type:'offer',sdp:iceRestart?'again':'initial'}),
     createAnswer:async()=>({type:'answer',sdp:'response'}),
     async setLocalDescription(s:RTCSessionDescriptionInit){
-      this.localDescription=s;
+      this.localDescription=s.type==='rollback'?null:{...s,sdp:s.sdp+'\r\na='+srflx+'\r\n'};
       this.signalingState=s.type==='offer'?'have-local-offer':'stable';
       if(s.type!=='rollback')this.onicecandidate({candidate:{type:'srflx',toJSON:()=>({candidate:srflx})}});
     },
@@ -147,4 +147,64 @@ test('guest answer retry keeps the same negotiation when the first reply is lost
   assert.equal(link.repeatSetup(),false);
   await link.receive(offer);
   assert.equal(messages.length,4);
+});
+
+function networkPeer(){
+  const state=Object.assign(new EventTarget(),{
+    signalingState:'stable',iceGatheringState:'complete',connectionState:'connecting',
+    iceConnectionState:'checking',remoteDescription:{type:'offer',sdp:'peer'},
+    localDescription:null as RTCSessionDescriptionInit|null,
+    async setLocalDescription(sdp:RTCSessionDescriptionInit){this.localDescription=sdp;}
+  });
+  const pc=state as unknown as RTCPeerConnection;
+  const emit=(candidate:string)=>{
+    pc.onicecandidate?.({candidate:{toJSON:()=>({candidate})}} as RTCPeerConnectionIceEvent);
+    state.dispatchEvent(new Event('icecandidate'));
+  };
+  return {pc,state,emit};
+}
+test('both restart descriptions carry a late Wi-Fi mapping before trickled addresses, even after a stale complete state',async()=>{
+  for(const type of ['offer','answer'] as const){
+    const {pc,state,emit}=networkPeer(),events:string[]=[];
+    const batch=directCallCandidates(pc,c=>events.push(c.candidate!));
+    batch.announce();
+    const base='v=0\r\na=ice-ufrag:new\r\n';
+    const started=batch.restart({type,sdp:base},()=>true,d=>events.push(d.sdp!));
+    await Promise.resolve();
+    state.iceGatheringState='gathering';
+    state.dispatchEvent(new Event('icegatheringstatechange'));
+    emit(ipv6);emit(relay);
+    await Promise.resolve();
+    assert.deepEqual(events,[]);
+    const mapped=base+'a='+srflx+'\r\n';
+    state.localDescription={type,sdp:mapped};
+    emit(srflx);
+    await started;
+    assert.deepEqual(events,[mapped,ipv6,srflx]);
+  }
+});
+test('slow external addresses are retried once each, with no relay or repeats after connection',()=>{
+  const {pc,state,emit}=networkPeer(),sent:string[]=[];
+  const batch=directCallCandidates(pc,c=>sent.push(c.candidate!));
+  batch.announce();
+  emit(ipv6);batch.replay();emit(srflx);emit(relay);
+  batch.replay();batch.replay();
+  assert.deepEqual(sent,[ipv6,ipv6,srflx,srflx]);
+  state.connectionState='connected';state.iceConnectionState='connected';
+  emit(ipv6);batch.replay();
+  assert.equal(sent.length,5);
+});
+test('no STUN response has a deadline and a closed or replaced call cannot publish a queued restart',async()=>{
+  const {pc,state,emit}=networkPeer();
+  await waitForMappedRoute(pc,5);
+  let active=true;
+  const sent:string[]=[];
+  const batch=directCallCandidates(pc,()=>sent.push('ice'));
+  const started=batch.restart({type:'offer',sdp:'v=0'},()=>active,()=>sent.push('sdp'));
+  await Promise.resolve();
+  emit(ipv6);
+  active=false;state.signalingState='closed';
+  state.dispatchEvent(new Event('signalingstatechange'));
+  await started;
+  assert.deepEqual(sent,[]);
 });

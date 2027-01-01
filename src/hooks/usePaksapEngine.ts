@@ -1849,9 +1849,9 @@ export function usePaksapEngine() {
               initialCandidatesRef.current?.clear();
               await pc.setRemoteDescription(directRemoteDescription(sdp));if(pcRef.current!==pc)return;
               for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
-              const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
-              await waitForCallIceGathering(pc);
-              if(pcRef.current===pc)sendCallControl({type:'call:restart_answer',targetUid:cur.peerUid,callId:cur.callId,sdp:pc.localDescription});
+              const batch=initialCandidatesRef.current;
+              if(batch)await batch.restart(await pc.createAnswer(),()=>pcRef.current===pc&&activeCallRef.current?.callId===cur.callId,
+                sdp=>sendCallControl({type:'call:restart_answer',targetUid:cur.peerUid,callId:cur.callId,sdp}));
             }else if(type==='call:restart_answer'&&cur.direction==='outgoing'&&sdp?.type==='answer'&&pc.signalingState==='have-local-offer'){
               await pc.setRemoteDescription(directRemoteDescription(sdp));if(pcRef.current!==pc)return;for(const cand of pendingIceCandidatesRef.current.splice(0))await pc.addIceCandidate(cand).catch(()=>{});
             }
@@ -3184,9 +3184,9 @@ export function usePaksapEngine() {
       try{
         if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'});
         if(pc.signalingState!=='stable'||pcRef.current!==pc)return;
-        const offer=await pc.createOffer({iceRestart:true});await pc.setLocalDescription(offer);
-        await waitForCallIceGathering(pc);
-        if(pcRef.current===pc)sendCallControl({type:'call:restart_offer',targetUid:call.peerUid,callId:call.callId,sdp:pc.localDescription});
+        const batch=initialCandidatesRef.current;
+        if(batch)await batch.restart(await pc.createOffer({iceRestart:true}),()=>pcRef.current===pc&&activeCallRef.current?.callId===call.callId,
+          sdp=>sendCallControl({type:'call:restart_offer',targetUid:call.peerUid,callId:call.callId,sdp}));
       }catch{setCallReconnectNotice('Connection interrupted. Retrying…');}
       finally{if(pcRef.current===pc)restartBusy.current=false;}
     })();
@@ -3208,20 +3208,20 @@ export function usePaksapEngine() {
     return()=>{clearInterval(timer);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',wake);window.removeEventListener('pageshow',wake);window.removeEventListener('focus',wake);};
   },[activeCall?.callId,activeCall?.status,callConnectionEpoch]);
 
-  // Resend early candidates once before attempting a full ICE restart.
+  // Give slow address discovery one more chance before replacing the ICE session.
   useEffect(()=>{
     if(activeCall?.status!=='connecting')return;
     const batch=initialCandidatesRef.current;
     if(!batch)return;
-    const timer=window.setTimeout(()=>{
+    const timers=[1250,3600].map(delay=>window.setTimeout(()=>{
       if(initialCandidatesRef.current===batch&&activeCallRef.current?.callId===activeCall.callId&&
         activeCallRef.current.status==='connecting'){
         retryAnswerRef.current?.();
         roomRef.current?.peer?.session.repeatSetup();
         batch.replay();
       }
-    },1250);
-    return ()=>{window.clearTimeout(timer);batch.clear();if(initialCandidatesRef.current===batch)retryAnswerRef.current=null;};
+    },delay));
+    return ()=>{timers.forEach(timer=>window.clearTimeout(timer));batch.clear();if(initialCandidatesRef.current===batch)retryAnswerRef.current=null;};
   },[activeCall?.callId,activeCall?.status]);
 
   // A lost restart offer must not consume the only chance to connect.
