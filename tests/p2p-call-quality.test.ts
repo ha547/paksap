@@ -38,3 +38,42 @@ test('new/restarted RTP counters wait for a valid delta instead of producing bog
   assert.equal(next.bitrateKbps,null);assert.equal(next.receiveKbps,null);
   assert.equal(formatCallRate(1234),'1.2 Mbps');assert.equal(formatCallRate(25),'25 kbps');assert.equal(formatCallRate(null),'—');
 });
+
+test('only successful, explicitly selected pairs at both ends establish the direct route',()=>{
+  const rows=[
+    r('t','transport',1000,{selectedCandidatePairId:'pair'}),
+    r('pair','candidate-pair',1000,{state:'succeeded',localCandidateId:'l',remoteCandidateId:'r',nominated:true}),
+    r('l','local-candidate',1000,{candidateType:'srflx',address:'192.0.2.2'}),
+    r('r','remote-candidate',1000,{candidateType:'prflx'}),
+  ];
+  const route=(list:typeof rows,state='connected')=>summarizeCallStats(list,new Map(),state,true).stats.mediaRoute;
+  assert.equal(route(rows),'direct');
+  assert.equal(route(rows,'disconnected'),'unknown');
+  assert.equal(route(rows.slice(1)),'unknown');
+  assert.equal(route(rows.slice(0,3)),'unknown');
+  assert.equal(route([...rows,r('t2','transport',1000,{})]),'unknown');
+  assert.equal(route([...rows,r('pair','candidate-pair',1000,{state:'in-progress'})]),'unknown');
+  assert.equal(route([...rows,r('l','local-candidate',1000,{candidateType:'relay'})]),'relay');
+  assert.equal(route([...rows,r('r','remote-candidate',1000,{candidateType:'relay'})]),'relay');
+  const unused=[
+    r('other','candidate-pair',1000,{state:'succeeded',nominated:true,localCandidateId:'l',remoteCandidateId:'relay'}),
+    r('relay','remote-candidate',1000,{candidateType:'relay'}),
+  ];
+  assert.equal(route([...unused,...rows]),'direct');
+  assert.equal(route([...rows,...unused,r('t2','transport',1000,{selectedCandidatePairId:'other'})]),'relay');
+  assert.ok(!JSON.stringify(summarizeCallStats(rows,new Map(),'connected',true)).includes('192.0.2.2'));
+});
+
+test('call details count only incoming audio packets and decoded video frames in this sample',()=>{
+  const first=summarizeCallStats([
+    ...sample(1000,1),
+    r('extra','inbound-rtp',1000,{mediaType:'audio',packetsReceived:5}),
+    r('decoded','inbound-rtp',1000,{kind:'video',framesDecoded:23,packetsReceived:1000}),
+    r('sent','outbound-rtp',1000,{kind:'video',framesDecoded:80}),
+  ],new Map(),'connected',true);
+  assert.equal(first.stats.audioPacketsReceived,105);
+  assert.equal(first.stats.videoFramesDecoded,23);
+  const next=summarizeCallStats(sample(2000,0),first.history,'connected',true);
+  assert.equal(next.stats.audioPacketsReceived,0);
+  assert.equal(next.stats.videoFramesDecoded,null);
+});

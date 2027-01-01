@@ -1820,7 +1820,9 @@ export function usePaksapEngine() {
         }
 
         if(type==='call:peer_disconnected'){
-          const cur=activeCallRef.current;if(!cur?.startedAtMs||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid)return;
+          // The caller can drop off Wi-Fi before receiving the signed answer.
+          // Remember the outage even before media starts, so retries survive it.
+          const cur=activeCallRef.current;if(!cur||!callCanRecover(cur.status)||cur.callId!==msg.callId||cur.peerUid!==msg.fromUid)return;
           missingSignalRef.current=cur.callId;
           checkInterruptedPeer();return;
         }
@@ -3522,7 +3524,7 @@ export function usePaksapEngine() {
     // any addresses learned since Accept. Never retry after ICE succeeds.
     let remaining=3, lastRetry=-Infinity;
     retryAnswerRef.current=(resumed=false)=>{
-      if(!current()||!remaining||activeCallRef.current?.status!=='connecting'||
+      if(!current()||!remaining||missingSignalRef.current===call.callId||activeCallRef.current?.status!=='connecting'||
          pc.signalingState!=='stable'||pc.localDescription?.type!=='answer'||!initialIceStalled(pc))return;
       const ws=authenticatedSocket(wsRef.current,registeredWsRef.current);
       if(!ws||(!resumed&&Date.now()-lastRetry<500))return;

@@ -491,6 +491,9 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           {videoStage&&<div className="flex justify-center mt-1"><VideoQualitySelect disabled={call.isScreenSharing}/></div>}
           {showNetworkDetails&&(
             <div className="paksap-call-network-details">
+              <span>Media route <b>{call.isLoopbackEcho?'Local test':callStats.mediaRoute==='relay'?'Relay':callStats.mediaRoute==='direct'&&!reconnectNotice?'Direct P2P':'Unverified'}</b></span>
+              <span>Audio packets received <b>{callStats.audioPacketsReceived??'—'}</b></span>
+              {videoStage&&<span>Video frames decoded <b>{callStats.videoFramesDecoded??'—'}</b></span>}
               <span>Estimated upload capacity <b>{formatCallRate(callStats.availableKbps)}</b></span>
               <span>Latency <b>{callStats.rttMs===null?'—':callStats.rttMs+' ms'}</b></span>
               <span>Packet loss <b>{callStats.lossPercent===null?'—':callStats.lossPercent+'%'}</b></span>
