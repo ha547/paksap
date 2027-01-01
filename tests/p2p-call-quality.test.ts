@@ -39,7 +39,7 @@ test('new/restarted RTP counters wait for a valid delta instead of producing bog
   assert.equal(formatCallRate(1234),'1.2 Mbps');assert.equal(formatCallRate(25),'25 kbps');assert.equal(formatCallRate(null),'—');
 });
 
-test('only successful, explicitly selected pairs at both ends establish the direct route',()=>{
+test('only active, explicitly selected pairs at both ends establish the direct route',()=>{
   const rows=[
     r('t','transport',1000,{selectedCandidatePairId:'pair'}),
     r('pair','candidate-pair',1000,{state:'succeeded',localCandidateId:'l',remoteCandidateId:'r',nominated:true}),
@@ -53,6 +53,12 @@ test('only successful, explicitly selected pairs at both ends establish the dire
   assert.equal(route(rows.slice(0,3)),'unknown');
   assert.equal(route([...rows,r('t2','transport',1000,{})]),'unknown');
   assert.equal(route([...rows,r('pair','candidate-pair',1000,{state:'in-progress'})]),'unknown');
+  const recheck=r('pair','candidate-pair',1000,{state:'in-progress',nominated:true,bytesReceived:500,bytesSent:300,localCandidateId:'l',remoteCandidateId:'r'});
+  assert.equal(route([...rows,recheck]),'unknown');
+  const liveTransport=r('t','transport',1000,{selectedCandidatePairId:'pair',dtlsState:'connected'});
+  assert.equal(route([liveTransport,recheck,...rows.slice(2)]),'direct');
+  const idle={...recheck,bytesSent:0};
+  assert.equal(route([liveTransport,idle,...rows.slice(2)]),'unknown');
   assert.equal(route([...rows,r('l','local-candidate',1000,{candidateType:'relay'})]),'relay');
   assert.equal(route([...rows,r('r','remote-candidate',1000,{candidateType:'relay'})]),'relay');
   const unused=[

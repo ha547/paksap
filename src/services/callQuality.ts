@@ -1,5 +1,5 @@
 // Camera capture and WebRTC transport statistics. All samples stay on-device.
-import {applyMediaTier,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,clampTier} from './adaptiveMedia.js';
+import {activeSelectedPair,applyMediaTier,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,clampTier} from './adaptiveMedia.js';
 export {VIDEO_QUALITY_EVENT,getVideoQualityPreference,resolveManualVideoHeight,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,needsMediaUpdate,groupMediaTier,MEDIA_TIERS,shouldRetuneCapture} from './adaptiveMedia.js';
 export const adaptiveCameraConstraints=()=>tierConstraints(deviceMediaPolicy().startTier) as MediaTrackConstraints;
 export const acquireCallMedia=(video:boolean)=>captureAdaptiveMedia(navigator.mediaDevices,video);
@@ -51,8 +51,8 @@ const dimensions = (r: Stat): string | null => {
 function selectedRoute(transports:Stat[], byId:Map<string,Stat>):CallStats['mediaRoute'] {
   let complete=transports.length>0;
   for(const transport of transports){
-    const pair=byId.get(String(transport.selectedCandidatePairId));
-    if(pair?.type!=='candidate-pair'||pair.state!=='succeeded'){complete=false;continue;}
+    const pair=activeSelectedPair(transport,byId);
+    if(!pair){complete=false;continue;}
     for(const side of ['local','remote']){
       const candidate=byId.get(String(pair[side+'CandidateId']));
       if(candidate?.type!==side+'-candidate'){complete=false;continue;}
@@ -74,7 +74,7 @@ export function summarizeCallStats(
   const transports=rows.filter(r=>r.type==='transport');
   if(connectionState==='connected')result.mediaRoute=selectedRoute(transports,byId);
   // Retain the legacy nominated-pair fallback for quality estimates only.
-  const selected=transports.map(r=>byId.get(String(r.selectedCandidatePairId))).find(r=>r?.type==='candidate-pair'&&r.state==='succeeded')
+  const selected=transports.map(r=>activeSelectedPair(r,byId)).find(Boolean)
     || rows.find(r=>r.type==='candidate-pair'&&r.state==='succeeded'&&r.nominated===true);
   if(selected){
     const rtt=numeric(selected.currentRoundTripTime);
