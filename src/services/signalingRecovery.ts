@@ -104,3 +104,55 @@ export function watchInitialCall(
   },45000));
   return ()=>timers.forEach(timer=>clearTimeout(timer));
 }
+
+// Gather one set of direct addresses for bundled audio, video and data.
+// Older WebViews may reject candidate pooling or max-bundle.
+export function createDirectCallPeer(servers:readonly RTCIceServer[],fallback:readonly RTCIceServer[]) {
+  const iceServers=directMediaIceServers(servers,fallback);
+  try{return new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle',iceCandidatePoolSize:1});}
+  catch{return new RTCPeerConnection({iceServers});}
+}
+
+// Reserve both senders from a video offer. This lets the caller start sending
+// while local capture opens, without a second negotiation or a placeholder track.
+export function reserveCallSenders(pc:Pick<RTCPeerConnection,'getTransceivers'>) {
+  const tracks=pc.getTransceivers();
+  const audio=tracks.find(t=>t.receiver.track.kind==='audio');
+  const video=tracks.find(t=>t.receiver.track.kind==='video');
+  if(!audio?.sender.replaceTrack||!video?.sender.replaceTrack)return null;
+  try{
+    audio.direction='sendrecv';
+    video.direction='sendrecv';
+    if(audio.direction!=='sendrecv'||video.direction!=='sendrecv')return null;
+  }catch{return null;}
+  return {audio:audio.sender,video:video.sender};
+}
+
+// Keep candidates behind the matching SDP. If early signaling was lost,
+// replay the first batch once, only for an unanswered ICE check on this peer.
+export function directCallCandidates(pc:RTCPeerConnection,send:(candidate:RTCIceCandidateInit)=>void) {
+  let announced=false;
+  const pending:RTCIceCandidateInit[]=[];
+  let retry:RTCIceCandidateInit[]|null=[];
+  pc.onicecandidate=({candidate})=>{
+    if(!candidate||candidate.type==='relay')return;
+    const data=candidate.toJSON();
+    if(retry&&retry.length<24)retry.push(data);
+    if(announced)send(data);
+    else pending.push(data);
+  };
+  return {
+    announce(){
+      announced=true;
+      pending.splice(0).forEach(send);
+    },
+    replay(){
+      const batch=retry;
+      retry=null;
+      if(announced&&pc.signalingState==='stable'&&pc.remoteDescription&&initialIceStalled(pc)){
+        batch?.forEach(send);
+      }
+    },
+    clear(){retry=null;}
+  };
+}

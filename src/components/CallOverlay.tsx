@@ -323,7 +323,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         </div>
         <div className="ps-mini-actions">
           {onOpenChat&&call.status==='connected'&&<button type="button" aria-label="Open chat from floating call" title="Open chat" onClick={onOpenChat}><MessageSquare size={18}/></button>}
-          <button type="button" onClick={onToggleMic} aria-label={call.isMicMuted?'Unmute microphone':'Mute microphone'}
+          <button type="button" onClick={onToggleMic} disabled={!localStream} aria-label={call.isMicMuted?'Unmute microphone':'Mute microphone'}
             title={call.isMicMuted?'Unmute microphone':'Mute microphone'} aria-pressed={call.isMicMuted}>
             {call.isMicMuted?<MicOff size={18}/>:<Mic size={18}/>}
           </button>
@@ -609,7 +609,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                 if(call.status!=='connected'){setScreenShareNotice('Wait for the call to connect first.');return;}
                 setScreenShareNotice('');onToggleScreenShare();
               }}
-              disabled={screenSharePending||cameraSwitching}
+              disabled={!localStream||screenSharePending||cameraSwitching}
               title={screenCaptureAvailable?'Share screen':'See screen-sharing options for this device'}
               aria-pressed={call.isScreenSharing}
               aria-label={call.isScreenSharing ? 'Stop screen sharing' : screenSharePending?'Requesting screen sharing':'Share screen'}
@@ -640,7 +640,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             {isVideo ? (
               <button
                 onClick={onToggleCamera}
-                disabled={call.isScreenSharing||screenSharePending||cameraSwitching}
+                disabled={!localStream||call.isScreenSharing||screenSharePending||cameraSwitching}
                 title={call.isScreenSharing?'Stop screen sharing to change camera':''}
                 aria-pressed={call.isCameraOff}
                 aria-label={call.isCameraOff ? 'Turn camera on' : 'Turn camera off'}
@@ -671,7 +671,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             </button>}
 
             <button
-              onClick={onToggleMic}
+              onClick={onToggleMic} disabled={!localStream}
               aria-pressed={call.isMicMuted}
               aria-label={call.isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
               className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors ${
