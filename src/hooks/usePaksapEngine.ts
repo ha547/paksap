@@ -68,7 +68,7 @@ import { readLocalMessages, readLocalMessage, saveLocalMessage, clearLocalHistor
 
 import {isVoiceRecallPacket,signVoiceRecall,verifyVoiceRecall} from '../services/voiceRecall';
 import {loadCallRejoin,saveCallRejoin,clearCallRejoin,validCallRejoin,canReplaceInterruptedCall,REJOIN_TTL_MS,type CallRejoin} from '../services/callRejoin';
-import { signalingStalled, authenticatedSocket, shouldPingSignaling, preferCallSocket, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering } from '../services/signalingRecovery';
+import { signalingStalled, authenticatedSocket, shouldPingSignaling, preferCallSocket, callIceNeedsRecovery, callCanRecover, callMediaConnected, directMediaIceServers, waitForCallIceGathering, initialIceStalled, watchInitialCall } from '../services/signalingRecovery';
 import { PeerCallControl, PEER_CALL_CONTROL_LABEL, hasPinnedCallIdentity } from '../services/peerCallControl';
 import { fitsReactionEnvelope, canRelayDeviceMessage, canRelayEnvelope, LIVE_MAX_FILE_CHUNKS, LIVE_SOCKET_BUFFER_BYTES } from '../services/liveDelivery';
 
@@ -479,6 +479,7 @@ export function usePaksapEngine() {
     processingAnswerRef.current=null;acceptingCallRef.current='';
     callEphPrivRef.current = null;
     callFrameKeyRef.current = null;
+    roomPeerIdRef.current = '';
     roomTargetPeerIdRef.current = '';
     cameraOperation.current=null;setCameraSwitching(false);setCameraFacing('user');setCameraNotice('');
     setLocalStream(null);
@@ -1806,7 +1807,8 @@ export function usePaksapEngine() {
           if(type==='call:resumed'){
             if(msg.peerOnline===true){
               missingSignalRef.current='';interruptedPeerRef.current='';
-              if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);
+              if(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState)||
+                 (cur.status==='connecting'&&initialIceStalled(pc)))restartCallRef.current(true);
               else if(callMediaConnected(pc.connectionState,pc.iceConnectionState))setCallReconnectNotice('');
             }else if(msg.peerOnline===false){
               missingSignalRef.current=cur.callId;checkInterruptedPeer();
@@ -1925,6 +1927,7 @@ export function usePaksapEngine() {
           }
           if(type==='call:hangup'&&msg.interrupted===true&&peerCallControlRef.current?.ready&&pcRef.current&&callMediaConnected(pcRef.current.connectionState,pcRef.current.iceConnectionState))return;
           if(type==='call:decline'||type==='call:hangup'&&msg.interrupted!==true){const saved=rejoinRef.current;if(saved?.peerUid===cur.peerUid)forgetRejoin(saved.callId,saved.owner);forgetRejoin(cur.callId);}
+          if(type==='call:hangup'&&msg.reason==='direct-unavailable'&&cur.status==='connecting')setAuthError(directUnavailable);
           if(type==='call:hangup'&&msg.interrupted===true)setAuthError('Call connection was lost. Rejoin when you are both online.');
           if(type==='call:unavailable')setAuthError(cur.peerName+' is offline or unavailable. Call again when they are online.');
           else if(type==='call:busy')setAuthError(cur.peerName+' is on another call.');
@@ -3170,13 +3173,20 @@ export function usePaksapEngine() {
     }catch{/* Use the last successful configuration. */}
     return directMediaIceServers(iceServersRef.current,DEFAULT_ICE_SERVERS);
   };
+  const directUnavailable='No direct connection. Try switching Wi-Fi or mobile data on either device, then call again.';
   const callConnectionFailed=(pc:RTCPeerConnection)=>{
     if(pcRef.current!==pc)return;
     const call=activeCallRef.current;
-    if(call&&wsRef.current?.readyState===WebSocket.OPEN&&registeredWsRef.current===wsRef.current)
-      wsRef.current.send(JSON.stringify({type:'call:hangup',targetUid:call.peerUid,callId:call.callId}));
+    const socket=authenticatedSocket(wsRef.current,registeredWsRef.current);
+    try{
+      if(roomPeerIdRef.current){
+        if(wsRef.current?.readyState===WebSocket.OPEN)wsRef.current.send(JSON.stringify({type:'room:leave'}));
+      }else if(call&&socket){
+        socket.send(JSON.stringify({type:'call:hangup',targetUid:call.peerUid,callId:call.callId,reason:'direct-unavailable'}));
+      }
+    }catch{/* Always release the microphone and camera if the socket closes. */}
     if(call)void logCallRecord({peerUid:call.peerUid,peerName:call.peerName,mediaType:call.mediaType,direction:call.direction,outcome:'missed',durationSeconds:0,sasCode:call.sasCode});
-    setAuthError('A direct connection could not be established. Try a different Wi-Fi or mobile network, or try again later.');
+    setAuthError(directUnavailable);
     cleanupCallMedia();setActiveCall(null);
   };
   restartCallRef.current=(force=false)=>{
@@ -3187,6 +3197,8 @@ export function usePaksapEngine() {
       (pc.iceConnectionState==='checking'||pc.signalingState==='have-local-offer')&&
       !callMediaConnected(pc.connectionState,pc.iceConnectionState);
     if(!force&&!stalledRestart&&!callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))return;
+    // The peer's retry request and our own deadline can fire together.
+    if(call.status==='connecting'&&!initialIceStalled(pc))return;
     if(elapsed<(force?3000:6500))return;
     lastRestart.current=Date.now();
     if(call.direction==='incoming'){sendCallControl({type:'call:restart_request',targetUid:call.peerUid,callId:call.callId});return;}
@@ -3211,22 +3223,27 @@ export function usePaksapEngine() {
     const wake=()=>restartCallRef.current();
     const online=()=>{
       const pc=pcRef.current;
-      if(pc&&callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);
+      if(pc&&(callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState)||
+        (activeCallRef.current?.status==='connecting'&&initialIceStalled(pc))))restartCallRef.current(true);
     };
     window.addEventListener('online',online);document.addEventListener('visibilitychange',wake);
     window.addEventListener('pageshow',wake);window.addEventListener('focus',wake);
     return()=>{clearInterval(timer);window.removeEventListener('online',online);document.removeEventListener('visibilitychange',wake);window.removeEventListener('pageshow',wake);window.removeEventListener('focus',wake);};
   },[activeCall?.callId,activeCall?.status,callConnectionEpoch]);
 
-  // Avoid leaving users on Connecting indefinitely. Restarting a negotiation
-  // requires both peers; this timeout reports the actual connection outcome.
+  // A lost restart offer must not consume the only chance to connect.
   useEffect(()=>{
     if(activeCall?.status!=='connecting'||activeCall.isLoopbackEcho)return;
     const pc=pcRef.current;
-    // A slow first negotiation may stay in checking instead of reporting failed.
-    const retry=window.setTimeout(()=>{if(pc&&pcRef.current===pc&&!callMediaConnected(pc.connectionState,pc.iceConnectionState))restartCallRef.current(true);},15000);
-    const timer=window.setTimeout(()=>{if(pc&&pcRef.current===pc&&!callMediaConnected(pc.connectionState,pc.iceConnectionState))callConnectionFailed(pc);},45000);
-    return ()=>{window.clearTimeout(retry);window.clearTimeout(timer);};
+    if(!pc)return;
+    const current=()=>pcRef.current===pc&&activeCallRef.current?.callId===activeCall.callId&&
+      activeCallRef.current.status==='connecting';
+    return watchInitialCall(pc,current,attempt=>{
+      if(roomPeerIdRef.current)return;
+      setCallReconnectNotice(attempt===1?'Retrying the direct connection…':
+        'Still trying to connect directly. Try switching between Wi-Fi and mobile data.');
+      restartCallRef.current(true);
+    },()=>callConnectionFailed(pc));
   },[activeCall?.callId,activeCall?.status]);
 
   useEffect(()=>{
