@@ -1096,7 +1096,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
         if (room) {
           room.delete(roomCtx.peerId);
           for (const other of room.values()) {
-            safeSend(other.ws, { type: 'room:peer_left', roomId: roomCtx.roomId, peerId: roomCtx.peerId });
+            safeSend(other.ws, { type: 'room:peer_left', roomId: roomCtx.roomId, peerId: roomCtx.peerId, interrupted:true });
           }
           if (room.size === 0) rooms.delete(roomCtx.roomId);
         }

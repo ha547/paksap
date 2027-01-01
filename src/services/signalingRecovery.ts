@@ -105,10 +105,35 @@ export function watchInitialCall(
   return ()=>timers.forEach(timer=>clearTimeout(timer));
 }
 
+// Keep address discovery on the same providers. An additional STUN port
+// helps when a network filters 3478 and 19302. Never add TURN credentials.
+export function callDiscoveryServers(servers:readonly RTCIceServer[],fallback:readonly RTCIceServer[]) {
+  const direct=directMediaIceServers(servers,fallback);
+  const urls=direct.flatMap(s=>s.urls);
+  const alternate='stun:stun.cloudflare.com:443';
+  if(!urls.includes('stun:stun.cloudflare.com:3478')||urls.includes(alternate))return direct;
+  // Prefer port diversity to a third alias of the same Google service.
+  const redundant=direct.findIndex(s=>Array.isArray(s.urls)&&s.urls.length===1&&s.urls[0]==='stun:stun2.l.google.com:19302');
+  if(redundant>=0&&urls.includes('stun:stun.l.google.com:19302'))direct[redundant]={urls:[alternate]};
+  else direct.push({urls:[alternate]});
+  return direct;
+}
+
+// Older clients may include relay candidates in the initial SDP or in a
+// later ICE restart. Preserve IPv4, IPv6, TCP and mDNS direct candidates.
+export function isRelayCandidate(line:string|undefined) {
+  return typeof line==='string'&&/(?:^|\s)typ\s+relay(?:\s|$)/i.test(line);
+}
+export function directRemoteDescription(description:RTCSessionDescriptionInit):RTCSessionDescriptionInit {
+  if(!description?.sdp)return description;
+  const sdp=description.sdp.split('\n').filter(line=>!/^a=candidate:/i.test(line)||!isRelayCandidate(line)).join('\n');
+  return {type:description.type,sdp};
+}
+
 // Gather one set of direct addresses for bundled audio, video and data.
 // Older WebViews may reject candidate pooling or max-bundle.
 export function createDirectCallPeer(servers:readonly RTCIceServer[],fallback:readonly RTCIceServer[]) {
-  const iceServers=directMediaIceServers(servers,fallback);
+  const iceServers=callDiscoveryServers(servers,fallback);
   try{return new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle',iceCandidatePoolSize:1});}
   catch{return new RTCPeerConnection({iceServers});}
 }
@@ -135,13 +160,14 @@ export function directCallCandidates(pc:RTCPeerConnection,send:(candidate:RTCIce
   const pending:RTCIceCandidateInit[]=[];
   let retry:RTCIceCandidateInit[]|null=[];
   pc.onicecandidate=({candidate})=>{
-    if(!candidate||candidate.type==='relay')return;
+    if(!candidate||candidate.type==='relay'||isRelayCandidate(candidate.candidate))return;
     const data=candidate.toJSON();
     if(retry&&retry.length<24)retry.push(data);
     if(announced)send(data);
-    else pending.push(data);
+    else if(pending.length<128)pending.push(data);
   };
   return {
+    pause(){announced=false;pending.length=0;retry=[];},
     announce(){
       announced=true;
       pending.splice(0).forEach(send);
