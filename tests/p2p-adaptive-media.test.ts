@@ -210,6 +210,25 @@ test('senders probe after a stale estimate, never infer congestion from quiet sc
  assert.equal(probe.mode,'narrow');
  assert.equal(advanceMediaAdaptation(probe,{},strong,null,36000).mode,'normal');
 });
+test('a speech-only estimate recovers with small frames only after sustained clean audio',()=>{
+ let s=newMediaAdaptation(strong),time=0;
+ const sample=(availableKbps:number,audioLoss=0,audioConcealedPercent=0)=>{
+  s=advanceMediaAdaptation(s,{availableKbps,audioLoss,audioConcealedPercent,measured:true},strong,null,time+=1500);
+  return s.mode;
+ };
+ for(const kbps of [1,2,8,16,8,16,1,2,8,16,16])assert.equal(sample(kbps),'speech');
+ for(const loss of [0,0,8,0,0])assert.equal(sample(34,loss),'speech');
+ assert.equal(sample(35),'sparse');
+ assert.equal(sample(66),'sparse');
+ assert.equal(sample(60,0,8),'speech');
+ assert.equal(sample(125),'narrow');
+ assert.equal(sample(50),'sparse');
+ assert.equal(sample(80),'sparse');
+ assert.equal(sample(80),'narrow');
+ assert.equal(sample(70),'narrow');
+ assert.equal(sample(16),'speech');
+});
+
 test('temporary speech budget leaves camera and mic controls alone and restores sender limits',async()=>{
  const make=(kind:string,original:any)=>{
   let saved={encodings:[original]};
@@ -222,9 +241,18 @@ test('temporary speech budget leaves camera and mic controls alone and restores 
  assert.equal(video.getParameters().encodings[0].active,false);
  assert.equal(audio.getParameters().encodings[0].active,true);
  assert.equal(audio.getParameters().encodings[0].maxBitrate,10000);
+ await applyMediaTier(pc,0,{mode:'sparse'});
+ assert.equal(video.getParameters().encodings[0].active,true);
+ assert.equal(video.getParameters().encodings[0].maxFramerate,2);
+ assert.equal(video.getParameters().encodings[0].maxBitrate,8000);
+ assert.equal((video.getParameters() as any).degradationPreference,'maintain-resolution');
+ assert.equal(audio.getParameters().encodings[0].maxBitrate,10000);
+ await applyMediaTier(pc,0,{mode:'sparse',manualHeight:0});
+ assert.equal(video.getParameters().encodings[0].active,false);
  await applyMediaTier(pc,0,{mode:'narrow'});
  assert.equal(video.getParameters().encodings[0].active,true);
  assert.equal(video.getParameters().encodings[0].maxBitrate,32000);
+ assert.equal(video.getParameters().encodings[0].maxFramerate,6);
  assert.equal(video.getParameters().encodings[0].scaleResolutionDownBy,8);
  await applyMediaTier(pc,0,{mode:'low'});
  assert.equal(video.getParameters().encodings[0].maxFramerate,30);

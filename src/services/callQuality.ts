@@ -1,5 +1,5 @@
 // Camera capture and WebRTC transport statistics. All samples stay on-device.
-import {applyMediaTier,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,clampTier} from './adaptiveMedia.js';
+import {activeSelectedPair,applyMediaTier,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,clampTier} from './adaptiveMedia.js';
 export {VIDEO_QUALITY_EVENT,getVideoQualityPreference,resolveManualVideoHeight,deviceMediaPolicy,tierConstraints,captureAdaptiveMedia,newMediaAdaptation,advanceMediaAdaptation,mediaObservation,needsMediaUpdate,groupMediaTier,MEDIA_TIERS,shouldRetuneCapture} from './adaptiveMedia.js';
 export const adaptiveCameraConstraints=()=>tierConstraints(deviceMediaPolicy().startTier) as MediaTrackConstraints;
 export const acquireCallMedia=(video:boolean)=>captureAdaptiveMedia(navigator.mediaDevices,video);
@@ -12,12 +12,16 @@ export type CallStats = {
   rttMs: number | null; bitrateKbps: number | null; resolution: string | null;
   receiveKbps: number | null; availableKbps: number | null; lossPercent: number | null;
   remoteResolution: string | null;
+  mediaRoute: 'direct' | 'relay' | 'unknown';
+  audioPacketsReceived: number | null;
+  videoFramesDecoded: number | null;
   prioritizingAudio?: boolean;
   quality: 'measuring' | 'good' | 'weak';
 };
 export const EMPTY_CALL_STATS: CallStats = {
   rttMs: null, bitrateKbps: null, resolution: null, receiveKbps: null, availableKbps: null,
   lossPercent: null, remoteResolution: null, quality: 'measuring',
+  mediaRoute: 'unknown', audioPacketsReceived: null, videoFramesDecoded: null,
 };
 
 // Keep the current tier across camera changes and upgrades. All operations
@@ -41,6 +45,25 @@ const dimensions = (r: Stat): string | null => {
   const w=numeric(r.frameWidth), h=numeric(r.frameHeight);
   return w && h && w>0 && h>0 ? `${w}×${h}` : null;
 };
+
+// Only an explicitly selected pair is evidence of the current media path.
+// Check both ends of every transport. Do not expose addresses or candidate IDs.
+function selectedRoute(transports:Stat[], byId:Map<string,Stat>):CallStats['mediaRoute'] {
+  let complete=transports.length>0;
+  for(const transport of transports){
+    const pair=activeSelectedPair(transport,byId);
+    if(!pair){complete=false;continue;}
+    for(const side of ['local','remote']){
+      const candidate=byId.get(String(pair[side+'CandidateId']));
+      if(candidate?.type!==side+'-candidate'){complete=false;continue;}
+      const kind=candidate.candidateType;
+      if(kind==='relay')return 'relay';
+      if(kind!=='host'&&kind!=='srflx'&&kind!=='prflx')complete=false;
+    }
+  }
+  return complete?'direct':'unknown';
+}
+
 export function summarizeCallStats(
   reports: Iterable<Stat>, previous: CallStatsHistory, connectionState: string,
   isVideo: boolean,
@@ -48,8 +71,10 @@ export function summarizeCallStats(
   const rows=[...reports], byId=new Map(rows.map(r=>[r.id,r]));
   const next:CallStatsHistory=new Map();
   const result:CallStats={...EMPTY_CALL_STATS};
-  // Do not accidentally pick an old successful but unselected candidate pair.
-  const selected=rows.filter(r=>r.type==='transport').map(r=>byId.get(String(r.selectedCandidatePairId))).find(r=>r?.type==='candidate-pair'&&r.state==='succeeded')
+  const transports=rows.filter(r=>r.type==='transport');
+  if(connectionState==='connected')result.mediaRoute=selectedRoute(transports,byId);
+  // Retain the legacy nominated-pair fallback for quality estimates only.
+  const selected=transports.map(r=>activeSelectedPair(r,byId)).find(Boolean)
     || rows.find(r=>r.type==='candidate-pair'&&r.state==='succeeded'&&r.nominated===true);
   if(selected){
     const rtt=numeric(selected.currentRoundTripTime);
@@ -63,6 +88,13 @@ export function summarizeCallStats(
     if(!outgoing&&!incoming)continue;
     const kind=row.kind??row.mediaType;
     if(kind!=='audio'&&kind!=='video')continue;
+    if(incoming){
+      const count=numeric(kind==='audio'?row.packetsReceived:row.framesDecoded);
+      if(count!==null&&count>=0){
+        const field=kind==='audio'?'audioPacketsReceived':'videoFramesDecoded';
+        result[field]=(result[field]??0)+count;
+      }
+    }
     const byteCount=numeric(outgoing?row.bytesSent:row.bytesReceived);
     if(byteCount===null||!Number.isFinite(row.timestamp))continue;
     const sample:Sample={bytes:byteCount,received:numeric(row.packetsReceived)??0,lost:numeric(row.packetsLost)??0,time:row.timestamp};

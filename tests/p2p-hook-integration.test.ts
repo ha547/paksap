@@ -48,3 +48,14 @@ test('answered direct calls get bounded first negotiation recovery on both ends'
   assert.match(hook,/return watchInitialCall\(pc,current,attempt=>\{[^}]*restartCallRef\.current\(true\);\s*\},\(\)=>callConnectionFailed\(pc\)\)/);
   assert.match(hook,/cur\.status==='connecting'&&initialIceStalled\(pc\)/);
 });
+
+test('pre-media signaling outages preserve answer retries until the same caller resumes',()=>{
+  const offline=hook.slice(hook.indexOf("if(type==='call:peer_disconnected')"),hook.indexOf("if(type==='call:resumed'"));
+  assert.ok(offline.includes('callCanRecover(cur.status)'));
+  assert.ok(!offline.includes('startedAtMs'));
+  assert.ok(offline.includes('cur.callId!==msg.callId||cur.peerUid!==msg.fromUid'));
+  assert.ok(offline.includes('missingSignalRef.current=cur.callId'));
+  const retry=hook.slice(hook.indexOf('retryAnswerRef.current=(resumed=false)'),hook.indexOf('remaining--;lastRetry'));
+  assert.ok(retry.includes('missingSignalRef.current===call.callId'));
+  assert.match(hook,/if\(msg\.peerOnline===true\)\{\s*missingSignalRef\.current='';[^}]+retryAnswerRef\.current\?\.\(true\)/);
+});

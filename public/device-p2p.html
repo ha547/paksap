@@ -202,7 +202,9 @@ async function captureAdaptiveMedia(devices,video,policy=deviceMediaPolicy(),pro
 // peer's 0..5 budget protocol or stopping/reopening a device's camera.
 const LOW_RATE_VIDEO={
  low:{width:256,height:144,fps:30,bitrate:104000},
- narrow:{width:160,height:90,fps:12,bitrate:32000},
+ narrow:{width:160,height:90,fps:6,bitrate:32000},
+ // 1 KB/s is a video payload target. Speech and packet headers are extra.
+ sparse:{width:160,height:90,fps:2,bitrate:8000},
  speech:{width:160,height:90,fps:5,bitrate:16000}
 };
 function newMediaAdaptation(policy=deviceMediaPolicy()){
@@ -212,13 +214,27 @@ function newMediaAdaptation(policy=deviceMediaPolicy()){
 function adaptUplink(s,o,now){
  const kbps=finite(o.availableKbps);
  const change=mode=>{s.mode=mode;s.modeSince=now;s.recovery=0;};
+ const voiceTrouble=o.audioLoss>=5||o.audioConcealedPercent>=4||o.disconnected===true;
+ const clearVoice=finite(o.audioLoss)!==null&&o.audioLoss<2&&!voiceTrouble;
  // The candidate pair reports the budget for *all* streams. A small number
  // of bytes sent on a static scene is not evidence of a small budget.
  if(s.mode==='speech'){
-  if(kbps!==null&&kbps>=85)change(kbps>=190?'low':'narrow');
-  // Some engines stop estimating capacity when every video encoding is
-  // inactive. Briefly probe with a small frame, never a full-size keyframe.
-  else if(now-s.modeSince>=12000&&o.disconnected!==true&&!(o.audioLoss>=5))change('narrow');
+  // With video paused the estimate may reflect audio alone. After clean
+  // audio samples try a small video stream on the existing camera track.
+  s.recovery=clearVoice&&kbps!==null&&kbps>=20?s.recovery+1:0;
+  if(voiceTrouble)return;
+  if(kbps!==null&&kbps>=90)change(kbps>=190?'low':'narrow');
+  else if(s.recovery>=3||(kbps!==null&&kbps>=35&&now-s.modeSince>=12000))change('sparse');
+  else if(kbps===null&&now-s.modeSince>=12000)change('narrow');
+  return;
+ }
+ if(s.mode==='sparse'){
+  if(voiceTrouble||kbps!==null&&kbps<20){change('speech');return;}
+  // A capped encoder can stop raising the estimate around 80 kbps.
+  // Step up at 75 and step back down below 60 to avoid oscillating.
+  s.recovery=kbps!==null&&kbps>=75?s.recovery+1:0;
+  if(s.recovery>=2)change(kbps>=190?'low':'narrow');
+  else if(kbps===null&&now-s.modeSince>=12000)change('narrow');
   return;
  }
  if(kbps===null){
@@ -227,7 +243,12 @@ function adaptUplink(s,o,now){
   if(s.mode!=='normal'&&now-s.modeSince>=15000&&o.disconnected!==true)change('normal');
   s.recovery=0;return;
  }
- if(kbps<60){change('speech');return;}
+ if(kbps<90){
+  if(voiceTrouble||kbps<35||(kbps<60&&!clearVoice))change('speech');
+  else if(s.mode==='narrow'&&kbps>=60)s.recovery=0;
+  else change('sparse');
+  return;
+ }
  if(kbps<155&&s.mode!=='narrow'){change('narrow');return;}
  if(kbps<350&&s.mode==='normal'){change('low');return;}
  if(s.mode==='normal')return;
@@ -287,10 +308,18 @@ function advanceMediaAdaptation(previous,observation,policy=deviceMediaPolicy(),
 // Avoid reconfiguring physical cameras during a short-lived network downgrade.
 // Use sender scaling first; retune capture for sustained CPU trouble or upgrades.
 function shouldRetuneCapture(previousTier,nextTier,o){return nextTier>previousTier||o?.cpuLimited===true||o?.encodeOverloaded===true;}
+// Connectivity checks can momentarily mark the selected, active path
+// in-progress. Don't lose its estimate or treat an unselected path as live.
+function activeSelectedPair(transport,byId){
+ const pair=byId.get(transport.selectedCandidatePairId);
+ if(pair?.type!=='candidate-pair')return;
+ if(pair.state==='succeeded'||(pair.state==='in-progress'&&pair.nominated===true&&
+    transport.dtlsState==='connected'&&pair.bytesReceived>0&&pair.bytesSent>0))return pair;
+}
 function mediaObservation(iterable,previous=new Map()){
  const rows=[...iterable],byId=new Map(rows.map(r=>[r.id,r])),history=new Map();
  const o={availableKbps:null,rttMs:null,audioLoss:null,inboundAudioLoss:null,audioConcealedPercent:null,inboundVideoActive:false,outboundLoss:null,outgoingVideoKbps:null,sourceFps:null,encodedFps:null,cpuLimited:false,bandwidthLimited:false,encodeOverloaded:false,decodeOverloaded:false,decodingMeasured:false,measured:false};
- const pair=rows.filter(r=>r.type==='transport').map(r=>byId.get(r.selectedCandidatePairId)).find(r=>r?.state==='succeeded')||rows.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');
+ const pair=rows.filter(r=>r.type==='transport').map(r=>activeSelectedPair(r,byId)).find(Boolean)||rows.find(r=>r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded');
  if(pair){const b=finite(pair.availableOutgoingBitrate),rtt=finite(pair.currentRoundTripTime);o.availableKbps=b===null?null:Math.round(b/1000);o.rttMs=rtt===null?null:Math.round(rtt*1000);o.measured=b!==null||rtt!==null;}
  let videoRate=0,videoRateKnown=false;
  for(const r of rows){
@@ -394,7 +423,7 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
   const track=sender.track;if(!track||track.readyState==='ended')return;
   if(track.kind==='audio'){
    try{if('contentHint' in track)track.contentHint='speech';}catch{}
-   const cap=mode==='speech'?10000:mode==='narrow'?16000:null;
+   const cap=mode==='speech'||mode==='sparse'?10000:mode==='narrow'?16000:null;
    const prior=audioConfigured.get(sender);
    if(prior?.cap===cap)return;
    // Some engines support bitrate priority but reject network priority.
@@ -417,7 +446,8 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
    return;
   }
   if(track.kind!=='video')return;
-  try{track.contentHint=screenSharing?'detail':'motion';}catch{}
+  const preserveDetail=screenSharing||mode==='sparse'||mode==='narrow'||mode==='low';
+  try{track.contentHint=screenSharing?'detail':preserveDetail?'':'motion';}catch{}
   if(capture&&!screenSharing&&mode==='normal'&&manualHeight!==0)await adaptCapture(track,t,manualHeight);
   if(sender.track!==track)return;
   const settings=trackSettings(track);
@@ -446,7 +476,7 @@ async function applyMediaTier(pc,tier,{screenSharing=false,capture=true,mode='no
      if(['full','motion','scaled'].includes(style))e.scaleResolutionDownBy=scale;
      if(style==='full'){e.priority='low';e.networkPriority='low';}
     }
-    if(style==='full'||style==='motion')params.degradationPreference=screenSharing?'maintain-resolution':'maintain-framerate';
+    if(style==='full'||style==='motion')params.degradationPreference=preserveDetail?'maintain-resolution':'maintain-framerate';
     await sender.setParameters(params);
     if(pause&&style!=='limit')pausedVideo.add(sender);else pausedVideo.delete(sender);
     resumePending.delete(sender);
