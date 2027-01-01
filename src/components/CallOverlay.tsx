@@ -112,13 +112,13 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [audioLevels, setAudioLevels] = useState<number[]>([12, 16, 22, 14, 24, 18, 12]);
   const [showSasInfo, setShowSasInfo] = useState(false);
   const [showSelf,setShowSelf]=useState(false);
-  const [fitFrame,setFitFrame]=useState(true);
+  const [fitFrame,setFitFrame]=useState(false);
   const preview=useCameraPreview(localStream,cameraFacing,dualCamera||!!call?.isScreenSharing);
   // Echo returns our own camera. Real participants and presentations always
   // keep their transmitted orientation, including in the floating window.
   const echoPreview=call?.isLoopbackEcho?preview.className:'';
   const sharedContent=call?.isLoopbackEcho?call.isScreenSharing||dualCamera:!!call?.remoteFullFrame;
-  useEffect(()=>{setFitFrame(true);},[call?.callId]);
+  useEffect(()=>{setFitFrame(false);},[call?.callId]);
   const selfPreview=useFloatingPreview(showSelf&&!minimized);
   const [showNetworkDetails, setShowNetworkDetails] = useState(false);
   const [screenShareNotice,setScreenShareNotice]=useState('');

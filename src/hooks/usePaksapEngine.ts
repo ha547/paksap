@@ -1356,9 +1356,9 @@ export function usePaksapEngine() {
            (!fitsReactionEnvelope(envelope)||action.action!=='react'||(action.emoji!==''&&!MESSAGE_REACTIONS.some(emoji=>emoji===action.emoji))))return;
         const localId=ownerUid+':'+action.targetId;
         if(action.action==='burn'){
-          const rows=await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(ownerUid,peerUid),ownerUid);
-          const row=rows.find(r=>r.id===localId&&burnMatches(r.payload,ownerUid,peerUid,action.signature));
-          if(row&&!row.payload.burned){
+          const row=await readLocalMessage<PaksapLocalMessage>(localId,ownerUid);
+          if(row&&row.conversationId===getDeterministicConvId(ownerUid,peerUid)&&
+             burnMatches(row.payload,ownerUid,peerUid,action.signature)&&!row.payload.burned){
             await purgeBurnedAttachment(row.payload);
             const result=await mutateLocalMessage<PaksapLocalMessage>(localId,ownerUid,p=>!p.burned&&burnMatches(p,ownerUid,peerUid,action.signature)?burnedMessage(p,false):undefined);
             if(result.changed&&activeUidRef.current===ownerUid)setMessages(prev=>prev.filter(m=>m.id!==action.targetId));
@@ -1411,9 +1411,9 @@ export function usePaksapEngine() {
       const conversationId = getDeterministicConvId(ownerUid, peerUid);
       // A retry may arrive after the previous receipt was lost. Re-acknowledge
       // the original message without replacing its local state.
-      const existing = (await readLocalMessages<PaksapLocalMessage>(conversationId, ownerUid))
-        .find(row => row.payload.envelope.id === envelope.id);
+      const existing = await readLocalMessage<PaksapLocalMessage>(ownerUid+':'+envelope.id,ownerUid);
       if (existing) {
+        if(existing.conversationId!==conversationId||existing.payload.envelope.id!==envelope.id)return;
         if(existing.payload.burned){if(existing.payload.envelope.signature===envelope.signature)receipt(envelope.id,'delivered');return;}
         const prior = existing.payload.envelope;
         if (prior.senderUid !== peerUid || prior.recipientUid !== ownerUid ||
@@ -2636,8 +2636,9 @@ export function usePaksapEngine() {
   const messageActionRow=async(id:string)=>{
     const owner=activeUidRef.current,peer=activePeerUidRef.current;
     if(!owner||!peer||peer===ECHO_BOT_UID||blockedUidSetRef.current.has(peer)||isPendingContact(contactsRef.current.find(c=>c.contactUid===peer)))throw Error('Choose a real, unblocked contact.');
-    const row=(await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(owner,peer),owner)).find(r=>r.payload.envelope.id===id);
-    if(!row||row.payload.burned||row.payload.envelope.retention||row.payload.envelope.msgType!=='text'||!row.payload.verifiedSignature)throw Error('Text message not found.');
+    const row=await readLocalMessage<PaksapLocalMessage>(owner+':'+id,owner);
+    if(!row||row.conversationId!==getDeterministicConvId(owner,peer)||row.payload.envelope.id!==id||
+       row.payload.burned||row.payload.envelope.retention||row.payload.envelope.msgType!=='text'||!row.payload.verifiedSignature)throw Error('Text message not found.');
     if(row.payload.envelope.expiresAtMs&&row.payload.envelope.expiresAtMs<=Date.now())throw Error('This message has expired.');
     return {owner,peer,row};
   };
@@ -3054,8 +3055,8 @@ export function usePaksapEngine() {
     if(!owner||!peer||!identity||peer===ECHO_BOT_UID)return {ok:false,error:'Select the original conversation.'};
     try{
       const rowId=owner+':'+messageId;
-      const row=(await readLocalMessages<PaksapLocalMessage>(getDeterministicConvId(owner,peer),owner)).find(r=>r.id===rowId);
-      if(!row||row.payload.burned||row.payload.envelope.retention||!storedVoice(row.payload)||row.payload.envelope.senderUid!==owner||row.payload.envelope.recipientUid!==peer)return {ok:false,error:'Recording is not available.'};
+      const row=await readLocalMessage<PaksapLocalMessage>(rowId,owner);
+      if(!row||row.conversationId!==getDeterministicConvId(owner,peer)||row.payload.burned||row.payload.envelope.retention||!storedVoice(row.payload)||row.payload.envelope.senderUid!==owner||row.payload.envelope.recipientUid!==peer)return {ok:false,error:'Recording is not available.'};
       const eligible=(p:PaksapLocalMessage)=>p.envelope.senderUid===owner&&p.envelope.recipientUid===peer&&!p.burned&&storedVoice(p)&&p.envelope.signature===row.payload.envelope.signature&&p.envelope.status!=='read'&&!p.voiceRecallState;
       const removed=await mutateLocalMessage<PaksapLocalMessage>(rowId,owner,p=>eligible(p)&&p.pendingDelivery===true&&p.deliveryAttempted===false?null:undefined);
       if(removed.changed){

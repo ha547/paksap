@@ -1,6 +1,6 @@
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
-export function buildDeviceDiscovery(directory=resolve('dist')){
+export function renderDeviceDiscovery(directory){
  const source=readFileSync(join(directory,'device-p2p.html'),'utf8');
  const node=readFileSync(join(directory,'paksap-discovery-node.mjs'),'utf8');
  const client=readFileSync(new URL('./device-discovery-client.js',import.meta.url),'utf8');
@@ -29,6 +29,9 @@ export function buildDeviceDiscovery(directory=resolve('dist')){
  replace("window.addEventListener('pagehide',()=>{if(active)stop(false);});","window.addEventListener('pagehide',()=>{if(active)stop(false);});\n"+client);
  replace("}catch(e){status(e.message);}update();})();","}catch(e){status(e.message);}await initDiscovery();update();})();");
  replace("el('self-test').onclick=()=>task(localMediaSelfTest);","el('self-test').onclick=()=>task(()=>{if(!newCallAllowed())throw Error('Finish the regular Paksap call first.');return localMediaSelfTest();});");
- writeFileSync(join(directory,'device-discovery.html'),s);
+ return s;
+}
+export function buildDeviceDiscovery(directory=resolve('dist')){
+ writeFileSync(join(directory,'device-discovery.html'),renderDeviceDiscovery(directory));
 }
 if(process.argv[1]?.endsWith('build-device-discovery.mjs'))buildDeviceDiscovery(process.argv[2]||resolve('dist'));

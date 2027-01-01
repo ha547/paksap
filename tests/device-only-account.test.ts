@@ -192,3 +192,38 @@ test('guest recovery records are scoped to a single device-owned account',()=>{
   assert.equal(validGuestRecord({...record,username:'guest'},uid),false);
   assert.notEqual(guestRecordId(uid),guestRecordId('pk_'+'c'.repeat(32)));
 });
+
+test('recipient index keeps duplicates, acknowledgements, expiry and capacity isolated',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'paksap-inbox-'));
+  let now=Date.now();
+  const store=new DeviceOnlyAccountStore(join(dir,'counter.db'),secret,()=>now);
+  try{
+    const target=allocate(store,device()),other=allocate(store,device());
+    const senders=Array.from({length:101},()=>{
+      const d=device(),id=allocate(store,d);
+      connect(store,d,id);
+      return id.uid;
+    });
+    for(const sender of senders.slice(0,100))store.requestContact(sender,'PK-000001');
+    store.requestContact(senders[0],'PK-000001');
+    assert.deepEqual(store.contactRequests(target.uid).map(r=>r.uid),senders.slice(0,100));
+    assert.throws(()=>store.requestContact(senders[100],'PK-000001'),/retry/i);
+    now+=1000;
+    store.requestContact(senders[0],'PK-000002');
+    store.acknowledgeContactRequests(target.uid,[senders[0],senders[0]]);
+    store.requestContact(senders[100],'PK-000001');
+    assert.deepEqual(store.contactRequests(target.uid).map(r=>r.uid),senders.slice(1));
+    assert.equal(store.contactRequests(other.uid).length,1);
+    assert.equal(store.profiles.byCode('PK-0000003',target.uid)?.uid,senders[0]);
+    now+=7*24*60*60*1000-1000;
+    store.requestContact(senders[1],'PK-000001');
+    assert.deepEqual(store.contactRequests(target.uid).map(r=>r.uid),[senders[100],senders[1]]);
+    now+=1000;
+    assert.deepEqual(store.contactRequests(other.uid),[]);
+    assert.deepEqual(store.contactRequests(target.uid).map(r=>r.uid),[senders[1]]);
+    for(let i=0;i<10000;i++)store.challenge();
+    assert.throws(()=>store.challenge(),/busy/i);
+    now+=120000;
+    assert.ok(store.challenge().nonce);
+  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
+});
