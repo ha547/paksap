@@ -45,6 +45,6 @@ test('answered direct calls get bounded first negotiation recovery on both ends'
   assert.match(hook,/callCanRecover\(cur\.status\)/);
   assert.match(hook,/!pc\.remoteDescription\|\|processingAnswerRef\.current===pc/);
   assert.equal((hook.match(/pc\.oniceconnectionstatechange=onCallConnectionState/g)||[]).length,2);
-  assert.match(hook,/restartCallRef\.current\(true\);\},15000\)/);
-  assert.match(hook,/callConnectionFailed\(pc\);\},45000\)/);
+  assert.match(hook,/return watchInitialCall\(pc,current,attempt=>\{[^}]*restartCallRef\.current\(true\);\s*\},\(\)=>callConnectionFailed\(pc\)\)/);
+  assert.match(hook,/cur\.status==='connecting'&&initialIceStalled\(pc\)/);
 });

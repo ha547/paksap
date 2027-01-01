@@ -79,3 +79,28 @@ export function waitForCallIceGathering(pc:Pick<RTCPeerConnection,'iceGatheringS
     check();
   });
 }
+
+// A peer can stay in "new" or "checking" forever when its first candidates
+// disappear during a network switch. No failure event is guaranteed.
+type CallPath = Pick<RTCPeerConnection, 'connectionState'|'iceConnectionState'>;
+export function initialIceStalled(pc:CallPath):boolean {
+  if (pc.connectionState==='closed'||pc.iceConnectionState==='closed') return false;
+  if (callMediaConnected(pc.connectionState,pc.iceConnectionState)) return false;
+  // Give DTLS time to finish on a working candidate pair.
+  return callIceNeedsRecovery(pc.connectionState,pc.iceConnectionState)||
+    (pc.iceConnectionState!=='connected'&&pc.iceConnectionState!=='completed');
+}
+
+// Keep one deadline across all restarts. The caller creates the offer and
+// the recipient requests it, so either end can run this with an older peer.
+export function watchInitialCall(
+  pc:CallPath, current:()=>boolean, retry:(attempt:number)=>void, fail:()=>void
+):()=>void {
+  const timers=[6000,15000,29000].map((delay,index)=>setTimeout(()=>{
+    if(current()&&initialIceStalled(pc))retry(index+1);
+  },delay));
+  timers.push(setTimeout(()=>{
+    if(current()&&!callMediaConnected(pc.connectionState,pc.iceConnectionState))fail();
+  },45000));
+  return ()=>timers.forEach(timer=>clearTimeout(timer));
+}

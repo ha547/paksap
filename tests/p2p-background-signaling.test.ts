@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {shouldPingSignaling,callIceNeedsRecovery,callCanRecover,callMediaConnected,directMediaIceServers,waitForCallIceGathering,SIGNAL_PING_INTERVAL_MS} from '../src/services/signalingRecovery.ts';
+import {watchInitialCall,initialIceStalled,shouldPingSignaling,callIceNeedsRecovery,callCanRecover,callMediaConnected,directMediaIceServers,waitForCallIceGathering,SIGNAL_PING_INTERVAL_MS} from '../src/services/signalingRecovery.ts';
 
 test('authenticated background-capable sockets retain an ordinary heartbeat',()=>{
   assert.equal(shouldPingSignaling(true,1,true,SIGNAL_PING_INTERVAL_MS,0),true);
@@ -69,4 +69,44 @@ test('restart signaling escapes a stalled data channel even before aggregate ICE
  assert.equal(preferCallSocket('call:ice',broken),true);
  assert.equal(preferCallSocket('call:ice',healthy),false);
  assert.equal(preferCallSocket('call:upgrade_video',healthy),false);
+});
+
+test('lost first restart can recover with no ICE failure event, within one deadline',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const pc={connectionState:'new',iceConnectionState:'new'} as const;
+  const events:number[]=[];
+  const stop=watchInitialCall(pc,()=>true,n=>events.push(n),()=>events.push(-1));
+  t.after(stop);
+  for(const [advance,expected] of [[5999,[]],[1,[1]],[9000,[1,2]],[14000,[1,2,3]],
+    [15999,[1,2,3]],[1,[1,2,3,-1]],[45000,[1,2,3,-1]]] as const){
+    t.mock.timers.tick(advance);
+    assert.deepEqual(events,expected);
+  }
+});
+
+test('stop initial retries after connection, replacement or cleanup',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const reason of ['connected','replaced','stopped']){
+    const pc:Pick<RTCPeerConnection,'connectionState'|'iceConnectionState'>={
+      connectionState:'connecting',iceConnectionState:'checking'
+    };
+    let current=true;
+    const events:number[]=[];
+    const stop=watchInitialCall(pc,()=>current,n=>events.push(n),()=>events.push(-1));
+    t.mock.timers.tick(6000);
+    if(reason==='stopped')stop();
+    if(reason==='connected')Object.assign(pc,{connectionState:'connected',iceConnectionState:'completed'});
+    if(reason==='replaced')current=false;
+    t.mock.timers.tick(60000);
+    assert.deepEqual(events,[1]);
+    stop();
+  }
+});
+
+test('do not restart healthy ICE while waiting for DTLS',()=>{
+  assert.equal(initialIceStalled({connectionState:'connecting',iceConnectionState:'connected'}),false);
+  assert.equal(initialIceStalled({connectionState:'connecting',iceConnectionState:'completed'}),false);
+  assert.equal(initialIceStalled({connectionState:'closed',iceConnectionState:'closed'}),false);
+  assert.equal(initialIceStalled({connectionState:'connecting',iceConnectionState:'checking'}),true);
+  assert.equal(initialIceStalled({connectionState:'failed',iceConnectionState:'failed'}),true);
 });
