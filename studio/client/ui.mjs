@@ -39,6 +39,8 @@ function update(data) {
   if(!p||changed||p.enabled!==data.enabled)dropdown($('lang'),data.blockedLanguages);
   p=data;$('badge').textContent=data.enabled?(data.model?.status==='preparing'?'Model preparing':'On device'):'Paused';
   $('badge').classList.toggle('online',data.enabled);
+  const neural=data.model?.neural;
+  $('neuralStatus').textContent=neural?.status==='ready'?'Neural model ready · '+neural.parameters.toLocaleString()+' parameters · '+neural.training.steps.toLocaleString()+' training updates. Held-out next-byte accuracy: '+(neural.training.byteAccuracy*100).toFixed(1)+'% (not program correctness).':neural?.status==='training'?'Training the neural model on approved corpus entries'+(neural.progress?' · '+neural.progress.steps.toLocaleString()+' updates completed.':'.'):'Neural model '+(neural?.status==='preparing'?'preparing.':'not available.')+ ' The standard compiler and example search remain separate.';
   $('workspace').hidden=!data.enabled;$('unavailable').hidden=data.enabled;
   $('pauseText').textContent=data.enabled?'':data.message||'New requests are unavailable. Check back shortly.';
   $('write').disabled=generating||!data.generation;$('notice').textContent=data.notice;

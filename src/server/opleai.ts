@@ -7,9 +7,12 @@ import {join,resolve} from 'node:path';
 import {brotliCompress,brotliDecompressSync,constants} from 'node:zlib';
 import {setImmediate as yieldTurn} from 'node:timers/promises';
 import {promisify} from 'node:util';
+import {Worker} from 'node:worker_threads';
 import {categories,languages,inspect} from '../../studio/client/guard.mjs';
 import {makeTrainer,validModel} from '../../studio/client/atlas-model.mjs';
 import {makeSequenceTrainer,validSequence} from '../../studio/client/atlas-sequence.mjs';
+import {validPacked,productionArch} from '../../studio/client/atlas-neural.mjs';
+import {makeDataset} from '../../studio/tools/atlas-neural-train.mjs';
 
 type RuleSet={revision:number,enabled:boolean,generation:boolean,notice:string,phrases:string[],categories:string[],blockedLanguages:string[],updated:string};
 type Shelf={id:string,scope:string,lang:string,n:number,terms:string,file:string,offset:number,length:number};
@@ -38,7 +41,7 @@ function protect(res:Response,nonce=''){
 }
 const verifyCode=(pass:string,salt:string)=>new Promise<string>((resolve,reject)=>scrypt(pass,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024},(err,buf)=>err?reject(err):resolve(buf.toString('hex'))));
 
-export function installOpleai(app:Express, options:{config?:string,root?:string,folder?:string,localTesting?:boolean}={}) {
+export function installOpleai(app:Express, options:{config?:string,root?:string,folder?:string,localTesting?:boolean,neuralTraining?:boolean}={}) {
   const root=options.root??resolve('studio');
   const folder=options.folder??join(process.env.RAILWAY_VOLUME_MOUNT_PATH||resolve('.paksap-data'),'opleai');
   const file=join(folder,'policy.json');
@@ -114,24 +117,68 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   // Yield between small batches so other PAKSAP features remain responsive.
   let atlasModel:(ReturnType<ReturnType<typeof makeTrainer>['finish']>&{sequence:ReturnType<ReturnType<typeof makeSequenceTrainer>['finish']>})|undefined;
   let atlasStatus=cfg?'preparing':'unavailable';
+  // Training is bounded, isolated from request processing, and uses only screened public Core rows.
+  // Persist numerical weights on the private volume, authenticated against the corpus/version.
+  const useNeural=options.neuralTraining??(options.config===undefined);
+  const checkpointPath=join(folder,'atlas-neural-1.json');
+  const fingerprint=hash(JSON.stringify(publicList)+JSON.stringify(productionArch)+':screened-neural-v1');
+  let neuralModel:any,neuralProgress:any;
+  let neuralStatus=cfg&&useNeural?'preparing':'unavailable';
+  function trainedNeural(model:any){
+    return validPacked(model)&&JSON.stringify(model.arch)===JSON.stringify(productionArch)&&
+      Number.isSafeInteger(model.training.steps)&&model.training.steps>0&&
+      Number.isFinite(model.training.validationLoss)&&Number.isFinite(model.training.initialLoss)&&
+      model.training.validationLoss<model.training.initialLoss&&model.training.validationTokens>0;
+  }
+  function readCheckpoint(){
+    try{
+      if(!useNeural||!cfg||!existsSync(checkpointPath))return;
+      const stored=JSON.parse(readFileSync(checkpointPath,'utf8'));
+      if(stored.fingerprint===fingerprint&&same(stored.mac,mac(cfg.pepper,fingerprint+JSON.stringify(stored.model)))&&trainedNeural(stored.model)){
+        neuralModel=stored.model;neuralStatus='ready';
+      }
+    }catch{/* A missing or invalid checkpoint is retrained; never serve it. */}
+  }
+  function startNeural(dataset:ReturnType<ReturnType<typeof makeDataset>['finish']>){
+    if(!cfg||!useNeural||neuralModel)return;
+    neuralStatus='training';
+    try{
+      const worker=new Worker(resolve(root,'tools','atlas-neural-worker.mjs'),{workerData:{dataset},env:{},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:128,maxYoungGenerationSizeMb:32}});
+      const failed=()=>{if(neuralStatus==='training'){neuralStatus='unavailable';console.warn('OPLEAI neural training unavailable');}};
+      worker.on('message',message=>{
+        if(message.type==='progress'){neuralProgress=message.stats;return;}
+        if(message.type!=='complete'||!trainedNeural(message.model)){failed();return;}
+        neuralModel=message.model;neuralStatus='ready';neuralProgress=undefined;
+        try{
+          const pending=checkpointPath+'.'+fresh()+'.tmp';
+          writeFileSync(pending,JSON.stringify({fingerprint,model:neuralModel,mac:mac(cfg!.pepper,fingerprint+JSON.stringify(neuralModel))}),{mode:0o600,flag:'wx'});
+          renameSync(pending,checkpointPath);
+        }catch{console.warn('OPLEAI neural checkpoint not persisted');}
+        console.info('OPLEAI neural training ready',JSON.stringify(neuralModel.training));
+      });
+      worker.on('error',failed);worker.on('exit',failed);worker.unref();
+    }catch{neuralStatus='unavailable';console.warn('OPLEAI neural worker unavailable');}
+  }
+  readCheckpoint();
   async function trainAtlas(){
     try{
-      if(!cfg||!publicList.length){atlasStatus='unavailable';return;}
-      const trainer=makeTrainer(),sequence=makeSequenceTrainer();
+      if(!cfg||!publicList.length){atlasStatus='unavailable';if(!neuralModel)neuralStatus='unavailable';return;}
+      const trainer=makeTrainer(),sequence=makeSequenceTrainer(),dataset=useNeural&&!neuralModel?makeDataset():undefined;
       for(const shelf of publicList){
         const rows=JSON.parse(brotliDecompressSync(await decrypt(shelf)).toString('utf8'));
         for(let i=0;i<rows.length;i++){
           if(i%64===0)await yieldTurn();
           const row=rows[i];
-          if(row[9]==='Core'&&!inspect(row[6],row[1],defaults)&&!inspect(row[7],row[1],defaults,true)){trainer.observe(row);sequence.observe(row);}
+          if(row[9]==='Core'&&!inspect(row[6],row[1],defaults)&&!inspect(row[7],row[1],defaults,true)){trainer.observe(row);sequence.observe(row);dataset?.observe(row);}
         }
       }
       const trained={...trainer.finish(),sequence:sequence.finish()};
       if(!validModel(trained)||!validSequence(trained.sequence))throw Error('No eligible training records');
       atlasModel=trained;atlasStatus='ready';
       console.info('OPLEAI Atlas model ready',JSON.stringify({ranking:trained.training,sequence:trained.sequence.training}));
+      if(dataset)startNeural(dataset.finish());
     }catch{
-      atlasStatus='unavailable';
+      atlasStatus='unavailable';if(!neuralModel)neuralStatus='unavailable';
       console.warn('OPLEAI Atlas training unavailable');
     }
   }
@@ -176,9 +223,13 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/opleai/assets/:name',(req,res)=>{
     const name=req.params.name;
-    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','atlas-weights.json','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
+    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','atlas-weights.json','atlas-neural.mjs','atlas-neural-weights.json','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
     headers(res);
-    if(['model.mjs','atlas-weights.json','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
+    if(['model.mjs','atlas-weights.json','atlas-neural.mjs','atlas-neural-weights.json','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
+    if(name==='atlas-neural-weights.json'){
+      if(!neuralModel)return res.sendStatus(503);
+      return res.json(neuralModel);
+    }
     if(name==='atlas-weights.json'){
       if(!atlasModel)return res.sendStatus(503);
       return res.json(atlasModel);
@@ -193,7 +244,7 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/api/opleai/state',(_req,res)=>{
     headers(res);
-    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-2",status:atlasStatus,training:atlasModel?.training,sequenceTraining:atlasModel?.sequence.training}});
+    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-3",status:atlasStatus,training:atlasModel?.training,sequenceTraining:atlasModel?.sequence.training,neural:{version:"atlas-neural-1",status:neuralStatus,progress:neuralProgress,parameters:neuralModel?.parameters,architecture:neuralModel?.arch,training:neuralModel?.training}}});
   });
   app.get('/api/opleai/library/:id',(req,res)=>{
     headers(res);

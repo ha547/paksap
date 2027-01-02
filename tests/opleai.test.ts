@@ -91,7 +91,7 @@ test('Owner authentication, policy persistence and collection boundaries',async 
     await new Promise(resolve=>setTimeout(resolve,30));
   }
   assert.ok(validModel(weights));assert.ok(validSequence(weights.sequence));
-  assert.equal((await(await fetch(host+'/api/opleai/state')).json()).model.version,'atlas-2');
+  assert.equal((await(await fetch(host+'/api/opleai/state')).json()).model.version,'atlas-3');
   assert.equal(weights.training.seen,1);
   assert.equal(weights.training.trainRows,1);
   assert.equal((await fetch(host+'/opleai/runtime/transformers.min.js')).status,404);
@@ -105,6 +105,8 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-builder.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-sequence.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/atlas-neural.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/atlas-neural-weights.json')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/expression-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/portable-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/schema-compiler.mjs')).status,503);
@@ -342,4 +344,46 @@ test('Learned decoder stops at the input closing delimiter and rejects invalid s
   const m=t.finish();
   assert.equal(nextTokens(m,'Python','def total(values):\n    return sum(values')?.code,'def total(values):\n    return sum(values)');
   assert.equal(nextTokens(m,'Python','return sum(values))'),null);
+});
+
+import {initModel,forward,packModel,unpackModel,validPacked,parameterCount,productionArch,nextByte,instructionTokens} from '../studio/client/atlas-neural.mjs';
+import {lossAndGrad,makeDataset,trainNetwork} from '../studio/tools/atlas-neural-train.mjs';
+
+test('Independent neural Transformer is causal, has valid gradients and serializes portable weights',()=>{
+  const arch={width:8,heads:2,context:12,layers:2,hidden:16},model=initModel(arch,19);
+  const ids=Uint16Array.from([256,65,66,257,97,98]),samePrefix=Uint16Array.from([256,65,66,257,120,121]);
+  const a=forward(model,ids,true).logits,b=forward(model,samePrefix,true).logits;
+  assert.deepEqual(a.slice(0,4*259),b.slice(0,4*259));
+  const w={ids,targets:Uint16Array.from([65,66,257,97,98,258]),mask:Uint8Array.from([0,0,0,1,1,1])};
+  const {g}=lossAndGrad(model,w,true);
+  for(const name of ['embedding','position','b0q','b0k','b0v','b0o','b1up','b1down','output','bias']){
+    const values=g![name];let i=0;
+    for(let j=1;j<values.length;j++)if(Math.abs(values[j])>Math.abs(values[i]))i=j;
+    const old=model.p[name][i],eps=.0005;
+    model.p[name][i]=old+eps;const high=lossAndGrad(model,w,false).loss;
+    model.p[name][i]=old-eps;const low=lossAndGrad(model,w,false).loss;
+    model.p[name][i]=old;
+    assert.ok(Math.abs((high-low)/(2*eps)-values[i])<.003,name);
+  }
+  const packed=packModel(model,{});assert.ok(validPacked(packed));assert.equal(packed.parameters,parameterCount(arch));
+  const restored=unpackModel(packed),before=nextByte(model,ids),after=nextByte(restored,ids);
+  assert.ok(before.every((value,i)=>Math.abs(value-after[i])<.0001));
+  assert.ok(!validPacked({...packed,parameters:0}));
+  assert.equal(parameterCount(productionArch),66595);
+});
+
+test('Neural training improves held-out loss from random initialization using screened corpus pairs',async()=>{
+  const dataset=makeDataset();
+  for(let i=0;i<320;i++)dataset.observe(['neural-'+i,i%2?'Python':'JavaScript','','','','Total values','Calculate sum',i%2?'def total(values):\n    return sum(values)\n':'function total(values) { return values.reduce((a,b) => a+b,0); }',[],'Core']);
+  dataset.observe(['private','Python','','','','private','private','print(1)',[],'Extended']);
+  // A synthetic placeholder resembling a secret is excluded; it is not a real credential.
+  dataset.observe(['secret','Python','','','','secret','Test fixture','password = "placeholder-value-123456"',[],'Core']);
+  const split=dataset.finish();assert.equal(split.excluded,2);assert.equal(split.seen,320);assert.ok(split.train.length&&split.held.length);
+  const arch={width:24,heads:4,context:48,layers:1,hidden:48};
+  const packed=await trainNetwork(split,{arch,steps:180,window:40,pauseMs:0,deadlineMs:30000});
+  assert.ok(validPacked(packed));assert.equal(packed.training.steps,180);
+  assert.ok(packed.training.validationLoss<packed.training.initialLoss*.8);
+  assert.equal(packed.training.trainedRows,180);assert.ok(packed.training.validationTokens>0);
+  const p=nextByte(unpackModel(packed),instructionTokens('Python','Calculate sum','def total('));
+  assert.ok(Math.abs(p.reduce((a,b)=>a+b,0)-1)<1e-5);
 });

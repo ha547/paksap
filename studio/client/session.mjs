@@ -126,5 +126,5 @@ export function bindOutput(container){
     selected:()=>project?.files[chosen]?.content||ai?.code||rows[chosen]?.[7]||''
   };
 }
-export const sizes={small:'OPLEAI Atlas 2 · trained code completion and local compiler.'};
+export const sizes={small:'OPLEAI Atlas 3 · neural drafts, code completion and local project builder.'};
 export function approve(mode){return mode==='small';}
