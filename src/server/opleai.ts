@@ -118,6 +118,7 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   let atlasModel:(ReturnType<ReturnType<typeof makeTrainer>['finish']>&{sequence:ReturnType<ReturnType<typeof makeSequenceTrainer>['finish']>})|undefined;
   let atlasStatus=cfg?'preparing':'unavailable';
   // Training is bounded, isolated from request processing, and uses only screened public Core rows.
+  // Browser draft quality gates are updated independently of the trained checkpoint.
   // Persist numerical weights on the private volume, authenticated against the corpus/version.
   const useNeural=options.neuralTraining??(options.config===undefined);
   const checkpointPath=join(folder,'atlas-neural-1.json');

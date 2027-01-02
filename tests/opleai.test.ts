@@ -346,7 +346,7 @@ test('Learned decoder stops at the input closing delimiter and rejects invalid s
   assert.equal(nextTokens(m,'Python','return sum(values))'),null);
 });
 
-import {initModel,forward,packModel,unpackModel,validPacked,parameterCount,productionArch,nextByte,instructionTokens} from '../studio/client/atlas-neural.mjs';
+import {initModel,forward,packModel,unpackModel,validPacked,parameterCount,productionArch,nextByte,instructionTokens,validDraftShape} from '../studio/client/atlas-neural.mjs';
 import {lossAndGrad,makeDataset,trainNetwork} from '../studio/tools/atlas-neural-train.mjs';
 
 test('Independent neural Transformer is causal, has valid gradients and serializes portable weights',()=>{
@@ -386,4 +386,15 @@ test('Neural training improves held-out loss from random initialization using sc
   assert.equal(packed.training.trainedRows,180);assert.ok(packed.training.validationTokens>0);
   const p=nextByte(unpackModel(packed),instructionTokens('Python','Calculate sum','def total('));
   assert.ok(Math.abs(p.reduce((a,b)=>a+b,0)-1)<1e-5);
+});
+
+
+test('Neural draft gate rejects unclosed delimiters and repetitive operator loops',()=>{
+  const prefix='def total(values):\n    return sum(values';
+  assert.equal(validDraftShape(prefix,'; = = = = = = = = = 0;'),false);
+  assert.equal(validDraftShape(prefix,' + 2'),false);
+  assert.equal(validDraftShape(prefix,')'),true);
+  assert.equal(validDraftShape('print(','"hello)'),false);
+  assert.equal(validDraftShape('print(','"hello")'),true);
+  assert.equal(validDraftShape('const x = ','= = = = 1;'),false);
 });

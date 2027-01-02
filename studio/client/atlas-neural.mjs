@@ -133,6 +133,14 @@ function simpleShape(text){
   }
   return {stack,quote};
 }
+export function validDraftShape(prefix,suffix){
+  if(typeof prefix!=='string'||typeof suffix!=='string'||!suffix.trim())return false;
+  // Unclosed groups, quoted strings, or collapsed repetitive operator loops must not
+  // reach the user as code drafts. This remains a structural check, not compilation.
+  if(/(.)\1{8}/.test(suffix)||/([=+*\/|&;:])(?:\s*\1){3,}/.test(suffix)||/\b([A-Za-z_][A-Za-z0-9_]*)\b(?:\s+\1\b){3,}/.test(suffix))return false;
+  const shape=simpleShape(prefix+suffix);
+  return !!shape&&!shape.stack.length&&!shape.quote;
+}
 export function neuralDraft(model,lang,prompt,prefix='',maxBytes=128){
   const original=String(prefix||''),context=instructionTokens(lang,prompt,original);
   const before=simpleShape(original);if(!before)return null;
@@ -150,8 +158,8 @@ export function neuralDraft(model,lang,prompt,prefix='',maxBytes=128){
     if(output.length>=12&&output.slice(-12).every(b=>b===output.at(-1)))break;
   }
   let suffix;try{suffix=decoder.decode(Uint8Array.from(output));}catch{return null;}
-  if(!suffix.trim()||/(.)\1{8}/.test(suffix))return null;
-  const code=original+suffix,after=simpleShape(code);if(!after||after.stack.length>before.stack.length||after.quote!==before.quote)return null;
+  if(!validDraftShape(original,suffix))return null;
+  const code=original+suffix,after=simpleShape(code);
   if(!original&&(!/\b(?:def|class|function|return|const|let|var|if|for|while|fn|func|public|select|SELECT|print|import|include)\b/.test(code)||code.trim().length<16||after.stack.length||after.quote))return null;
   return {code,suffix,bytes:output.length,meanConfidence:confidences.reduce((a,b)=>a+b,0)/confidences.length};
 }
