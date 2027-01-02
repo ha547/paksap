@@ -9,6 +9,7 @@ import {setImmediate as yieldTurn} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {categories,languages,inspect} from '../../studio/client/guard.mjs';
 import {makeTrainer,validModel} from '../../studio/client/atlas-model.mjs';
+import {makeSequenceTrainer,validSequence} from '../../studio/client/atlas-sequence.mjs';
 
 type RuleSet={revision:number,enabled:boolean,generation:boolean,notice:string,phrases:string[],categories:string[],blockedLanguages:string[],updated:string};
 type Shelf={id:string,scope:string,lang:string,n:number,terms:string,file:string,offset:number,length:number};
@@ -111,24 +112,24 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   // Train the original model from the authorized, baseline-screened Core corpus.
   // This work is one-time per process and is never driven by or given user prompts.
   // Yield between small batches so other PAKSAP features remain responsive.
-  let atlasModel:ReturnType<ReturnType<typeof makeTrainer>['finish']>|undefined;
+  let atlasModel:(ReturnType<ReturnType<typeof makeTrainer>['finish']>&{sequence:ReturnType<ReturnType<typeof makeSequenceTrainer>['finish']>})|undefined;
   let atlasStatus=cfg?'preparing':'unavailable';
   async function trainAtlas(){
     try{
       if(!cfg||!publicList.length){atlasStatus='unavailable';return;}
-      const trainer=makeTrainer();
+      const trainer=makeTrainer(),sequence=makeSequenceTrainer();
       for(const shelf of publicList){
         const rows=JSON.parse(brotliDecompressSync(await decrypt(shelf)).toString('utf8'));
         for(let i=0;i<rows.length;i++){
           if(i%64===0)await yieldTurn();
           const row=rows[i];
-          if(row[9]==='Core'&&!inspect(row[6],row[1],defaults)&&!inspect(row[7],row[1],defaults,true))trainer.observe(row);
+          if(row[9]==='Core'&&!inspect(row[6],row[1],defaults)&&!inspect(row[7],row[1],defaults,true)){trainer.observe(row);sequence.observe(row);}
         }
       }
-      const trained=trainer.finish();
-      if(!validModel(trained))throw Error('No eligible training records');
+      const trained={...trainer.finish(),sequence:sequence.finish()};
+      if(!validModel(trained)||!validSequence(trained.sequence))throw Error('No eligible training records');
       atlasModel=trained;atlasStatus='ready';
-      console.info('OPLEAI Atlas model ready',JSON.stringify(trained.training));
+      console.info('OPLEAI Atlas model ready',JSON.stringify({ranking:trained.training,sequence:trained.sequence.training}));
     }catch{
       atlasStatus='unavailable';
       console.warn('OPLEAI Atlas training unavailable');
@@ -175,9 +176,9 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/opleai/assets/:name',(req,res)=>{
     const name=req.params.name;
-    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','composer.mjs','atlas-weights.json','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
+    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','atlas-weights.json','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
     headers(res);
-    if(['model.mjs','atlas-weights.json','atlas-model.mjs','composer.mjs','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
+    if(['model.mjs','atlas-weights.json','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
     if(name==='atlas-weights.json'){
       if(!atlasModel)return res.sendStatus(503);
       return res.json(atlasModel);
@@ -192,7 +193,7 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/api/opleai/state',(_req,res)=>{
     headers(res);
-    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-1",status:atlasStatus,training:atlasModel?.training}});
+    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-2",status:atlasStatus,training:atlasModel?.training,sequenceTraining:atlasModel?.sequence.training}});
   });
   app.get('/api/opleai/library/:id',(req,res)=>{
     headers(res);

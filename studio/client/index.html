@@ -20,7 +20,7 @@
 <select id="lang" aria-label="Programming language"></select></div>
 <label class="sr" for="prompt">Coding request</label>
 <textarea maxlength="5000" id="prompt" rows="4" spellcheck="false" placeholder="Find a Python function that merges overlapping calendar bookings…"></textarea>
-<div id="modelOptions" class="options" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas</option></select><span id="size"></span></div>
+<div id="modelOptions" class="options" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas 2</option></select><span id="size"></span></div>
 <div class="actions"><span id="helper">Search by feature, algorithm or language</span><button class="primary" id="send">Search <span aria-hidden="true">↑</span></button><button class="danger" id="stop" hidden>Stop</button></div>
 </div>
 <div class="ideas" id="ideas">
@@ -29,7 +29,9 @@
 <button data-sample="Build a timed coding quiz with three questions in HTML, CSS and JavaScript.">Timed quiz</button>
 <button data-sample="Make a to-do app with local storage in HTML.">To-do app</button>
 <button data-sample="Write a Python function for an LRU cache.">Python cache</button>
-<button data-sample="Write a SQL query to rank teams with ties using dense rank.">SQL rankings</button>
+<button data-sample="Define function invoice(price, quantity, discount) = price * quantity * (1 - discount)">Custom formula</button>
+<button data-sample="Complete code in Python:
+values = sorted(">Code completion</button>
 </div>
 <div class="progress" id="progress" aria-live="polite"></div>
 <p class="previous" id="prior" hidden></p>
@@ -47,8 +49,8 @@
 <p id="notice"></p><p>Use OPLEAI for legitimate development on systems you are authorized to work with. No credential theft, malicious software, evasion, fraud, unauthorized access, surveillance or destructive tasks.</p>
 <p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>For generation, the browser downloads OPLEAI’s original model from PAKSAP. Inference uses your device’s CPU and memory; no external AI service is called. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
 <dialog id="sources"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Data &amp; models</h2>
-<p>OPLEAI Atlas 1 is an original statistical prompt/code model trained on the baseline-screened CodeAtlas Core. It learns associations from examples and uses a typed program composer for supported combinations. It does not use pretrained weights or external AI providers.</p>
-<p>The project builder assembles downloadable applications with custom data collections, typed fields and relationships as well as video platforms, stores, messaging, quizzes and websites. For a custom app, try: entities: clients(name, email); visits(client ref clients, date, status [New|Complete]). Python, JavaScript and TypeScript numeric pipelines can also be composed and checked before output. Other tasks may return a relevant existing example rather than new code. This is a compact model, not a general-purpose cloud LLM; verify every answer.</p>
+<p>OPLEAI Atlas 2 combines the original learned prompt/code ranker with a corpus-trained sequence model that predicts code tokens from context. Both train from scratch on baseline-screened CodeAtlas Core. It also uses typed program compilers. No pretrained weights or external AI providers.</p>
+<p>The project builder assembles downloadable applications with custom data collections, typed fields and relationships as well as video platforms, stores, messaging, quizzes and websites. For a custom app, try: entities: clients(name, email); visits(client ref clients, date, status [New|Complete]). Numeric pipelines compile to Python, JavaScript, TypeScript, C++, Perl and jq; user-defined typed formulas also support C. For example: Define function invoice(price, quantity, discount) = price * quantity * (1 - discount). Use Complete code in Python: followed by a code prefix for an experimental learned continuation. Other tasks may return an existing example. This compact model is not an unrestricted general-purpose language model; verify every answer.</p>
 <p><a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus sources and attribution</a></p></dialog>
 </body></html>
 

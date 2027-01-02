@@ -60,7 +60,7 @@ export function fragment(answer) {
   const start=String.fromCharCode(96).repeat(3),parts=answer.split(start);
   if(parts.length<2)return {code:answer.trim(),intro:'',extension:''};
   const tag=parts[1].split('\n')[0].trim().toLowerCase();
-  const map={python:'py',javascript:'js',typescript:'ts',kotlin:'kt',rust:'rs',bash:'sh',shell:'sh','c++':'cpp'};
+  const map={python:'py',javascript:'js',typescript:'ts',kotlin:'kt',rust:'rs',bash:'sh',shell:'sh','c++':'cpp',perl:'pl',cpp:'cpp',sqlite:'sql'};
   const code=parts[1].includes('\n')?parts[1].slice(parts[1].indexOf('\n')+1).trim():parts[1].trim();
   return {code,intro:[parts[0],...parts.slice(2)].join('\n').trim(),extension:map[tag]||tag};
 }
@@ -126,5 +126,5 @@ export function bindOutput(container){
     selected:()=>project?.files[chosen]?.content||ai?.code||rows[chosen]?.[7]||''
   };
 }
-export const sizes={small:'OPLEAI Atlas · complete projects and code, running locally.'};
+export const sizes={small:'OPLEAI Atlas 2 · trained code completion and local compiler.'};
 export function approve(mode){return mode==='small';}

@@ -90,7 +90,8 @@ test('Owner authentication, policy persistence and collection boundaries',async 
     if(r.ok){weights=await r.json();break;}
     await new Promise(resolve=>setTimeout(resolve,30));
   }
-  assert.ok(validModel(weights));
+  assert.ok(validModel(weights));assert.ok(validSequence(weights.sequence));
+  assert.equal((await(await fetch(host+'/api/opleai/state')).json()).model.version,'atlas-2');
   assert.equal(weights.training.seen,1);
   assert.equal(weights.training.trainRows,1);
   assert.equal((await fetch(host+'/opleai/runtime/transformers.min.js')).status,404);
@@ -103,6 +104,9 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await fetch(host+'/opleai/assets/model.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-builder.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/atlas-sequence.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/expression-compiler.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/portable-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/schema-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-runtime.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-zip.mjs')).status,200);
@@ -293,4 +297,41 @@ test('Custom generated application enforces data types, cross-collection referen
   await req('/api/records/'+d.id+'?entity=deliveries',200,'DELETE',undefined,a.token);
   assert.equal((await req(deliveries,200,'GET',undefined,a.token)).total,1);
   const storage=JSON.parse(readFileSync(join(folder,'storage','store.json'),'utf8'));assert.equal(storage.records.length,2);
+});
+
+
+import {makeSequenceTrainer,validSequence,nextTokens,completionRequest,VOCAB} from '../studio/client/atlas-sequence.mjs';
+test('Atlas 2 learns contextual code sequences from scratch, using a family holdout',()=>{
+  const trainer=makeSequenceTrainer();
+  for(let i=0;i<300;i++)trainer.observe(['case-'+i,'Python','','','','','Sum values','def solve(values):\n    return sum(values)',[],'Core']);
+  const m=trainer.finish();
+  assert.ok(validSequence(m));assert.equal(m.training.seen,300);
+  assert.ok(m.training.trainRows>0&&m.training.heldOutRows>0&&m.training.evaluationTokens>0);
+  assert.ok(m.training.top1!>m.training.unigramBaseline!);
+  assert.equal(nextTokens(m,'Python','def solve(values):\n    return sum(')?.code,'def solve(values):\n    return sum(values)');
+  assert.equal(nextTokens(m,'Rust','fn helper('),null);
+  assert.equal(validSequence({...m,table:'broken'}),false);
+  assert.ok(VOCAB.length<255);
+  assert.equal(completionRequest('Complete code in SQL:\nSELECT * FROM','SQLite')?.lang,'SQLite');
+  assert.ok(completionRequest('Complete code in Python:\nreturn sum(','C++')?.error);
+});
+test('Typed expression compiler validates arbitrary ASTs, types, names and short-circuit behavior',()=>{
+  for(const lang of ['Python','JavaScript','TypeScript','C','C++','Perl','jq']){
+    const task='Define function total(price, amount, active: boolean) = active ? price * amount - 2 : 0';
+    const result=compose(task,lang);assert.ok(result?.code,lang);
+    assert.equal(fixedCheck(result.code,true),'',lang);
+    assert.ok(compose('Define function bad(x) = x / 0',lang)?.error);
+    assert.ok(compose('Define function bad(x: boolean) = x + 1',lang)?.error);
+    assert.ok(compose('Define function bad(x) = y + x',lang)?.error);
+    assert.ok(compose('Define function main(x) = x',lang)?.error);
+    assert.ok(compose('Define function bad(x) = x; return 1',lang)?.error);
+  }
+  let n=0;
+  for(const a of [-3,0,2,8])for(const b of [0,1,2,-3])for(const active of [true,false]){
+    const source=compose('Define function ratio(a, b, active: boolean) = active && b != 0 ? a / b : 0','JavaScript')?.code;
+    assert.ok(source);
+    const result=runInNewContext(source+'\nratio(a,b,active)',{a,b,active});
+    assert.equal(result,active&&b!==0?a/b:0);n++;
+  }
+  assert.equal(n,32);
 });

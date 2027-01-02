@@ -26,7 +26,7 @@ function choose(m){
   mode=m;const search=m==='search';
   $('find').setAttribute('aria-pressed',String(search));$('write').setAttribute('aria-pressed',String(!search));
   $('modelOptions').hidden=search;
-  $('prompt').placeholder=search?'Find a Python function that merges overlapping calendar bookings…':'Build a custom app with entities: clients(name, email); visits(client ref clients, date)…';
+  $('prompt').placeholder=search?'Find a Python function that merges overlapping calendar bookings…':'Describe a project, define a function, or complete a code prefix…';
   $('send').firstChild.nodeValue=search?'Search ':'Generate ';
   $('helper').textContent=search?'Search by feature, algorithm or language':'Your prompt stays on this device';
 }

@@ -1,3 +1,5 @@
+import {compileExpression} from './expression-compiler.mjs';
+import {portableCode,portableLanguages} from './portable-compiler.mjs';
 // Conservative typed composition: no execution of supplied code and no dynamic evaluation.
 const n='(-?\\d+(?:\\.\\d+)?)';
 const operations=[
@@ -34,7 +36,7 @@ const listOnly=new Set(['filterEven','filterOdd','filterPositive','filterNegativ
 const aggregate=new Set(['sum','count','average','median','minimum','maximum']);
 const arithmetic=new Set(['multiply','add','subtract','divide','square','absolute']);
 const filler=new Set('a an the i me my please write writes create build make implement generate develop code coding programming python py javascript js typescript ts function named called solve that which takes accepts receives given input an array arrays list lists sequence of integers integer number numbers numerical numeric values value elements element data then and after followed by finally next first second third also do use using in on with to from for all each every them it result results return returns output outputs export exports calculate computes compute calculates as into produces produce take process processing modify change now can you would want need should must be is this these those its their our your order array integer list sequence'.split(' '));
-function languageOk(lang){return !lang||['Python','JavaScript','TypeScript'].includes(lang);}
+function languageOk(lang){return !lang||['Python','JavaScript','TypeScript',...portableLanguages].includes(lang);}
 export function plan(prompt,history=[]){
   let raw=String(prompt||'').trim();
   const previous=history.findLast?.(x=>x.role==='user')?.content;
@@ -157,11 +159,14 @@ function connector(prompt,lang){
 /** @returns {{code?:string,error?:string,lang?:string,summary?:string,steps?:string[]}|null} */
 export function compose(prompt,lang='Python',history=[]){
   lang=lang||'Python';
+  const expression=compileExpression(prompt,lang);if(expression)return expression;
   if(!languageOk(lang))return null;
-  const link=connector(prompt,lang);
+  const link=['Python','JavaScript','TypeScript'].includes(lang)?connector(prompt,lang):null;
   if(link)return {...link,lang};
   const p=plan(prompt,history);
   if(!p)return null;
   if(p.error)return p;
-  return {code:lang==='Python'?pyCode(p):jsCode(p,lang==='TypeScript'),lang,summary:'Composed '+p.steps.length+' compatible operation'+(p.steps.length===1?'':'s')+' in the requested order. Output: '+p.output+'. Review and test with your own inputs.',steps:p.steps.map(h=>h.op)};
+  const emitted=portableLanguages.includes(lang)?portableCode(p,lang):{code:lang==='Python'?pyCode(p):jsCode(p,lang==='TypeScript')};
+  if(!emitted||emitted.error)return emitted;
+  return {...emitted,lang,summary:'Composed '+p.steps.length+' compatible operation'+(p.steps.length===1?'':'s')+' in the requested order. Output: '+p.output+'. Review and test with your own inputs.',steps:p.steps.map(h=>h.op)};
 }
