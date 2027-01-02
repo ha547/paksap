@@ -1,3 +1,4 @@
+import {compileCalculations} from './calculations.mjs';
 // Compile user-defined data models rather than matching an inventory of project kinds.
 // All schema values are data, not executable source. The generated server enforces them.
 const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,48);
@@ -105,6 +106,12 @@ function inferredFields(entity,entities){
   return raw?raw.filter(Boolean).map((s,i)=>field(s,i,entities)):genericFields(entity.key);
 }
 function field(raw,index,entities){
+  const formula=/^([A-Za-z][\w -]{0,45}?)\s*=(?!=)\s*(.*)$/.exec(raw.trim());
+  if(formula&&!/\bref(?:erence)?$/i.test(formula[1])){
+    const key=slug(formula[1]);
+    if(reserved.has(key)||!formula[2].trim())throw Error('Choose a valid result name and formula.');
+    return {key,label:title(key),type:'number',required:false,formula:formula[2].trim().toLowerCase()};
+  }
   let s=raw.trim(), required=index===0||/\brequired\b/i.test(s), unique=/\bunique\b/i.test(s);
   s=s.replace(/\b(?:required|optional|unique)\b/gi,'').trim();
   if(/\boptional\b/i.test(raw))required=false;
@@ -129,27 +136,81 @@ function field(raw,index,entities){
   return {key,label:title(key),type:type==='integer'?'number':type,required,...(type==='integer'?{integer:true}:{}),...(type==='choice'?{options}:{}),...(type==='ref'?{ref}:{}),...(unique?{unique:true}:{})};
 }
 function fields(raw){return (raw.match(/(?:[^,\[]|\[[^\]]*\])+/g)||[]).map(x=>x.trim()).filter(Boolean);}
+// Only treat parentheses outside choice lists as grouping. Arithmetic inside
+// a collection can use nested expressions without ending the schema early.
+function collectionEntries(rest){
+  const rows=[];
+  const start=/(?:^|[;\n,])\s*([A-Za-z][A-Za-z0-9 _-]{0,44})\s*\(/g;
+  let match;
+  while((match=start.exec(rest))){
+    const from=start.lastIndex;
+    let i=from,depth=1,choice=false;
+    for(;i<rest.length&&depth;i++){
+      const c=rest[i];
+      if(c==='[')choice=true;
+      if(c===']')choice=false;
+      if(!choice){if(c==='(')depth++;else if(c===')')depth--;}
+    }
+    if(depth||choice)throw Error('Close the field list for '+match[1].trim()+'.');
+    const raw=rest.slice(from,i-1).trim();
+    if(!raw||raw.length>4000)throw Error('Use a nonempty field list up to 4,000 characters per collection.');
+    rows.push({name:match[1].trim(),raw});
+    start.lastIndex=i;
+  }
+  return rows;
+}
+const calculators=[
+  [/\b(?:time ?sheet|hourly pay|billable hours)\b/i,'Time sheets','time entries(description, hours number required, hourly rate number required, pay = hours * hourly_rate, date required)'],
+  [/\b(?:profit margin|gross margin|profit calculator)\b/i,'Margin tracker','products(name, cost number required, price number required, profit = price - cost, margin percent = price == 0 ? 0 : 100 * profit / price)'],
+  [/\b(?:grade ?book|grade calculator|marks calculator)\b/i,'Gradebook','results(student, earned number required, possible number required, percentage = 100 * earned / possible, subject, date)'],
+  [/\b(?:invoice calculator|quote (?:builder|calculator)|quotation (?:builder|calculator)|price estimator)\b/i,'Quote desk','quotes(description, quantity number required, unit price number required, tax percent number required, subtotal = quantity * unit_price, total = subtotal * (1 + tax_percent / 100))'],
+  [/\b(?:room area|flooring (?:cost|calculator|estimator)|area calculator)\b/i,'Area planner','rooms(name, length number required, width number required, unit cost number required, area = length * width, cost = area * unit_cost)'],
+  [/\b(?:fuel economy|fuel efficiency|mileage calculator)\b/i,'Fuel log','trips(name, distance number required, fuel number required, distance per unit = distance / fuel, date)'],
+  [/\b(?:event budget|budget calculator)\b/i,'Budget planner','events(name, guests integer required, cost per guest number required, fixed cost number required, budget number required, total = fixed_cost + guests * cost_per_guest, balance = budget - total)']
+];
+function calculationSchema(prompt){
+  const custom=/\binputs?\s*:\s*([^;\n]+)[;\n]\s*(?:formulas?|calculations?|outputs?)\s*:\s*([\s\S]+)/i.exec(prompt);
+  if(custom){
+    const inputs=list(custom[1]).map(v=>/\b(?:integer|number|boolean|bool)$/i.test(v)?v+' required':v+' number required');
+    const formulas=custom[2].split(/[;,\n]/).map(v=>v.trim().replace(/\.$/,'')).filter(s=>s&&!/^(?:add|also|rename|change|use)\b/i.test(s));
+    if(!inputs.length||!formulas.length||formulas.some(s=>!s.includes('=')))throw Error('List inputs followed by formulas such as total = price * units.');
+    return ['Calculator',[{name:'calculations',raw:[...inputs,...formulas].join(', ')}]];
+  }
+  const selected=calculators.find(([re])=>re.test(prompt));
+  if(selected)return [selected[1],collectionEntries(selected[2])];
+  return null;
+}
 export function compileSchema(prompt){
   const marker=/\b(?:entities|collections|tables|data models)\s*:\s*/i.exec(prompt);
-  let entries=[], inferred=false;
+  let entries=[], inferred=false,defaultTitle;
   if(marker){
     const rest=prompt.slice(marker.index+marker[0].length);
-    const rows=[...rest.matchAll(/(?:^|[;\n,])\s*([A-Za-z][A-Za-z0-9 _-]{0,44})\s*\(([^()]{1,1400})\)/g)];
-    if(rows.length)entries=rows.map(m=>({name:m[1].trim(),raw:m[2]}));
-    else entries=list(rest.split(/[;\n.]/)[0]).map(name=>({name}));
+    entries=collectionEntries(rest);
+    if(!entries.length)entries=list(rest.split(/[;\n.]/)[0]).map(name=>({name}));
   }else{
+    const calc=calculationSchema(prompt);
     entries=naturalEntries(prompt);
-    if(entries.length<2)return null;
-    inferred=true;
+    if(calc&&(entries.length<2||/\binputs?\s*:/i.test(prompt)))[defaultTitle,entries]=calc;
+    else if(entries.length<2)return null;
+    inferred=!/\binputs?\s*:/i.test(prompt);
   }
   if(!entries.length||entries.length>24)throw Error('Describe 1–24 collections, e.g. clients(name, email); visits(client ref clients, date, notes).');
   const entities=entries.map(({name})=>({key:slug(name),label:title(slug(name)),singular:title(singular(slug(name))).toLowerCase()}));
   if(entities.some(e=>!e.key||! /^[a-z][a-z0-9_]*$/.test(e.key)||reserved.has(e.key))||new Set(entities.map(e=>e.key)).size!==entities.length)throw Error('Collection names must be distinct, non-reserved names.');
+  const additions=new Map(entities.map(e=>[e.key,[]]));
+  for(const match of prompt.matchAll(/(?:^|[;\n])\s*(?:also\s+)?add\s+(?:a\s+)?(?:computed\s+)?(?:formula|field)\s+([\w -]+?\s*=[^;\n]+?)(?:\s+to\s+([\w -]+))?\s*\.?(?=[;\n]|$)/ig)){
+    const target=match[2]?slug(match[2]):entities.length===1?entities[0].key:'';
+    if(!additions.has(target))throw Error('Name the collection for the new formula.');
+    additions.get(target).push(match[1]);
+  }
   for(let i=0;i<entities.length;i++){
     const raw=entries[i].raw;
     const values=raw?fields(raw).map((s,index)=>field(s,index,entities)):inferredFields(entities[i],entities);
+    for(const raw of additions.get(entities[i].key))values.push(field(raw,values.length,entities));
     if(!values.length||values.length>30||new Set(values.map(f=>f.key)).size!==values.length)throw Error('Use 1–30 distinct fields for each collection.');
     entities[i].fields=values;
+    const plan=compileCalculations(values);
+    if(plan.length)entities[i].calculations=plan;
   }
-  return {entities,inferred:inferred||entries.some(e=>!e.raw)};
+  return {entities,defaultTitle,inferred:inferred||entries.some(e=>!e.raw)};
 }

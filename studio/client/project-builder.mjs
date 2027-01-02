@@ -1,3 +1,4 @@
+import {calculate,showResults,runtimeSource} from './calculations.mjs';
 // Project synthesis: an explicit feature graph selects original, reusable components.
 // Generated programs are returned as source files; OPLEAI never runs them.
 import {compileSchema} from './schema-compiler.mjs';
@@ -31,7 +32,7 @@ export function projectIntent(prompt){
   if(/^(?:youtube|video sharing(?: platform)?|video streaming(?: platform)?|whatsapp|instagram|facebook|amazon)(?:\s*\.|\s*)$/.test(s))return true;
   const action=/\b(?:make|create|build|develop|design|generate|implement|write|want|need|clone|construct)\b/.test(s);
   const project=/\b(?:app(?:lication)?|website|web site|platform|system|software|workspace|portal|dashboard|store|marketplace|project|management|youtube|whatsapp|instagram|facebook|netflix|amazon|quiz|exam|game|blog|portfolio|api server)\b/.test(s);
-  return action&&(project||/\b(?:entities|collections|tables|data models)\s*:/.test(s));
+  return action&&(project||/\b(?:calculator|estimator|time ?sheet|grade ?book|quote builder|quotation builder|inputs?\s*:)/.test(s)||/\b(?:entities|collections|tables|data models)\s*:/.test(s));
 }
 function chooseKind(prompt){
   const p=prompt.toLowerCase();
@@ -88,11 +89,16 @@ const safeThemes={blue:'#245ac9',purple:'#6941c6',violet:'#6941c6',orange:'#b64c
 function spec(prompt){
   if(!projectIntent(prompt))return null;
   const schema=compileSchema(prompt);
+  if(!schema&&/\b(?:calculator|estimator)\b/i.test(prompt)){
+    if(!/\b(?:app|application|workspace|project|website|software|system)\b/i.test(prompt))return null;
+    throw Error('Describe the inputs and calculations. Try “Build a calculator with inputs: price, units; formulas: total = price * units”.');
+  }
   const kind=schema?'custom':chooseKind(prompt), cfg={kind,...clone(configs[kind]||configs.records)};
   if(schema){
     const first=schema.entities[0];
-    Object.assign(cfg,{title:'Custom Workspace',heading:'Workspace overview',subtitle:'Manage related collections, review totals and export your data.',singular:first.singular,plural:first.label.toLowerCase(),fields:first.fields,entities:schema.entities,inferredSchema:schema.inferred,privateRecords:true,features:['Custom collections: '+schema.entities.map(e=>e.label).join(', '),'Typed fields and server-side validation','Private accounts and persistent CRUD API','Collection navigation, search, filters and pagination','Reference integrity and unique field validation','Cross-collection dashboard and record totals','Full collection CSV and private JSON data export','Standalone offline edition with local storage and JSON import/export']});
+    Object.assign(cfg,{title:schema.defaultTitle||'Custom Workspace',heading:'Workspace overview',subtitle:'Manage related collections, review totals and export your data.',singular:first.singular,plural:first.label.toLowerCase(),fields:first.fields,entities:schema.entities,inferredSchema:schema.inferred,privateRecords:true,features:['Custom collections: '+schema.entities.map(e=>e.label).join(', '),'Typed fields and server-side validation','Private accounts and persistent CRUD API','Collection navigation, search, filters and pagination','Reference integrity and unique field validation','Cross-collection dashboard and record totals','Full collection CSV and private JSON data export','Standalone offline edition with local storage and JSON import/export']});
   }
+  if(cfg.entities?.some(e=>e.calculations))cfg.features.push('Live formulas with recalculation on save and import');
   const title=/\b(?:named|called|name it|rename it to|rename to)\s+(?:["“']([^"”'\n]{2,70})["”']|([A-Za-z0-9][A-Za-z0-9 _-]{1,58}?)(?=\s+(?:with|including|using|for|and|in|theme|color|colour)\b|[;,.\n]|$))/ig;
   const found=[...prompt.matchAll(title)].at(-1);
   if(found){const t=cleanTitle(found[1]||found[2]);if(t)cfg.title=t;}
@@ -131,16 +137,17 @@ function notes(config,prompt){
     education:'Basic private student records, not a complete school management or certification system.',
     social:'Text-post feed, not third-party social network integration, image hosting or an automatic moderation system.'
   };
-  if(config.kind==='custom')return 'A working custom data application with the listed collections and fields. '+(config.inferredSchema?'The field structure was inferred; edit config.json or specify exact fields. ':'')+'The server reference picker shows the most recent 300 records per collection. The offline edition is single-device, stores data in browser storage when available, and supports a local JSON backup. CSV exports cover the whole selected collection; JSON export contains only your own records from all collections. Specialized calculations, third-party services, shared team permissions and workflows not listed are not implemented. Uses Node.js and HTML/CSS/JavaScript.';
+  if(config.kind==='custom')return 'A working custom data application with the listed collections and fields. '+(config.inferredSchema?'The field structure was inferred; edit config.json or specify exact fields. ':'')+'The server reference picker shows the most recent 300 records per collection. The offline edition is single-device, stores data in browser storage when available, and supports a local JSON backup. CSV exports cover the whole selected collection; JSON export contains only your own records from all collections. Only declared formulas are calculated. Extra integrations, team permissions and unlisted workflows are outside this project. Uses Node.js and HTML/CSS/JavaScript.';
   let result=limitations[config.kind]||'A single-server CRUD starter. It covers the listed features, not every possible project-specific requirement.';
   if(/\b(?:python|django|flask|java|kotlin|rust|golang|typescript|c\+\+|swift|php)\b/i.test(prompt)&&config.kind!=='site')result+=' The complete project uses Node.js and HTML/CSS/JavaScript; the alternate stack is not implemented.';
   return result;
 }
 function readme(config,limitations){
-  const schema=config.entities?'\n## Collections\n\n'+config.entities.map(e=>'- '+e.label+' (/api/records?entity='+e.key+'): '+e.fields.map(f=>f.label+' ('+f.type+(f.ref?' → '+f.ref:'')+(f.required?', required':'')+(f.unique?', unique':'')+')').join(', ')).join('\n')+'\n':'';
+  const schema=config.entities?'\n## Collections\n\n'+config.entities.map(e=>'- '+e.label+' (/api/records?entity='+e.key+'): '+e.fields.map(f=>f.formula?f.label+' = '+f.formula:f.label+' ('+f.type+(f.ref?' → '+f.ref:'')+(f.required?', required':'')+(f.unique?', unique':'')+')').join(', ')).join('\n')+'\n':'';
 
+  const calculationNote=config.entities?.some(e=>e.calculations)?'## Calculations\n\nResults update while you type. Saved data and restored backups are recalculated from inputs. Formulas use ordinary floating-point arithmetic. Check rounding and domain rules before relying on values. To change a formula, regenerate the project so the compiled operations also change.\n\n':'';
   const local=config.entities?'## Instant local edition\n\nOpen offline.html directly in a modern browser (no installation or server required). It provides the collections, dashboard, search, editing and exports. Use JSON export regularly; browser storage depends on device capacity and browser behavior. The offline edition is single-user, has no account or shared-server security, and supports up to 25,000 local records. Import a matching workspace JSON after verifying the source.\n\n':'';
-  return '# '+config.title+'\n\nOriginal software project generated on your device by OPLEAI.\n\n'+local+'## Run locally\n\n1. Extract all files into one folder.\n2. Install Node.js 22 or newer if needed.\n3. Run: node server.mjs\n4. Open the address shown in the terminal (usually http://localhost:8080/).\n\nNo npm packages or external services are required. Run the included functional smoke test: node --test test.mjs\n\n## Included features\n\n'+config.features.map(x=>'- '+x).join('\n')+schema+'\n\n## Project files\n\n- server.mjs — built-in HTTP server, storage and API routes\n- config.json — editable app data, settings and fields\n- index.html — original page structure\n- app.js — interactive browser logic\n- styles.css — responsive styling\n- test.mjs — local health, authentication and data smoke test\n\n## Before deploying publicly\n\n'+limitations+'\n\nThe server listens only on the local machine by default. For a real shared service, use a properly configured TLS reverse proxy, access rules, tested storage/backups, moderation and resource monitoring. Configure HOST, PORT, DATA_DIR and MAX_VIDEO_BYTES as needed. The starter is not a security or scalability guarantee.\n\nReview and test all source before going live. Only upload content that you own or have permission to share.\n';
+  return '# '+config.title+'\n\nOriginal software project generated on your device by OPLEAI.\n\n'+local+calculationNote+'## Run locally\n\n1. Extract all files into one folder.\n2. Install Node.js 22 or newer if needed.\n3. Run: node server.mjs\n4. Open the address shown in the terminal (usually http://localhost:8080/).\n\nNo npm packages or external services are required. Run the included functional smoke test: node --test test.mjs\n\n## Included features\n\n'+config.features.map(x=>'- '+x).join('\n')+schema+'\n\n## Project files\n\n- server.mjs — built-in HTTP server, storage and API routes\n- config.json — editable app data, settings and fields\n- index.html — original page structure\n- app.js — interactive browser logic\n- styles.css — responsive styling\n- test.mjs — local health, authentication and data smoke test\n\n## Before deploying publicly\n\n'+limitations+'\n\nThe server listens only on the local machine by default. For a real shared service, use a properly configured TLS reverse proxy, access rules, tested storage/backups, moderation and resource monitoring. Configure HOST, PORT, DATA_DIR and MAX_VIDEO_BYTES as needed. The starter is not a security or scalability guarantee.\n\nReview and test all source before going live. Only upload content that you own or have permission to share.\n';
 }
 const testCode=String.raw`import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -170,7 +177,7 @@ test('local service starts and protected routes work',async t=>{
     assert.equal((await fetch(base+endpoint)).status,401);
     const list=await (await fetch(base+endpoint,{headers:{Authorization:'Bearer '+auth.token}})).json();assert.equal(list.total,0);
     assert.equal((await fetch(base+'/api/records?entity=unknown',{headers:{Authorization:'Bearer '+auth.token}})).status,404);
-    const standalone=config.entities.find(e=>e.fields.every(f=>f.type!=='ref'));
+    const standalone=config.entities.find(e=>!e.calculations&&e.fields.every(f=>f.type!=='ref'));
     if(standalone){
       const values=Object.fromEntries(standalone.fields.map(f=>[f.key,f.type==='choice'?f.options[0]:f.type==='number'?2:f.type==='date'?'2030-01-01':f.type==='email'?'test@example.test':f.type==='boolean'?true:'Test record']));
       const endpoint='/api/records?entity='+encodeURIComponent(standalone.key);
@@ -193,16 +200,19 @@ export function generateProject(prompt,history=[]){
   if(!cfg)return null;
   const limitations=notes(cfg,request);
   const name=cfg.title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'opleai-project';
+  const preview=cfg.entities?.filter(e=>e.calculations)||[];
+  const runtime=preview.length?runtimeSource(calculate):'';
+  const view=preview.length?runtimeSource(calculate,showResults):'';
   const files=[
     {name:'README.md',content:readme(cfg,limitations),language:'Markdown'},
     {name:'package.json',content:JSON.stringify({name,version:'1.0.0',private:true,type:'module',engines:{node:'>=22'},scripts:{start:'node server.mjs',test:'node --test test.mjs'}},null,2)+'\n',language:'JSON'},
     {name:'config.json',content:JSON.stringify(cfg,null,2)+'\n',language:'JSON'},
-    {name:'server.mjs',content:serverCode,language:'JavaScript'},
+    {name:'server.mjs',content:runtime+serverCode,language:'JavaScript'},
     {name:'index.html',content:htmlCode,language:'HTML + CSS + JavaScript'},
-    {name:'app.js',content:clientCode,language:'JavaScript'},
+    {name:'app.js',content:view+clientCode,language:'JavaScript'},
     {name:'styles.css',content:styleCode.replace('--accent:#245ac9','--accent:'+cfg.accent),language:'HTML + CSS + JavaScript'},
     {name:'test.mjs',content:testCode,language:'JavaScript'}
   ];
   if(cfg.entities)files.push({name:'offline.html',content:offlineHtml(cfg),language:'HTML + CSS + JavaScript'});
-  return {title:cfg.title,kind:cfg.kind,name,features:cfg.features,limitations,files,request,summary:cfg.features.join(' · ')+'. '+limitations+' Download all '+files.length+' files together, then follow README.md.'};
+  return {title:cfg.title,kind:cfg.kind,preview,name,features:cfg.features,limitations,files,request,summary:cfg.features.join(' · ')+'. '+limitations+' Download all '+files.length+' files together, then follow README.md.'};
 }

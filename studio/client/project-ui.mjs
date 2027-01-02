@@ -202,6 +202,7 @@ async function customDialog(record=null){
   try{
     const form=el('form',null,'stack'), inputs=[];
     for(const f of entity.fields){
+      if(f.formula)continue;
       const existing=record?.values[f.key]??'';
       let item;
       if(f.type==='ref'||f.type==='boolean'||f.type==='choice'){
@@ -224,6 +225,7 @@ async function customDialog(record=null){
       }
       item.input.required=!!f.required;inputs.push([f.key,item.input]);form.append(item.wrap);
     }
+    if(entity.calculations)showResults(form,entity,inputs);
     if(currentEntity!==entity.key||!modal.open)return;
     const submit=el('button',record?'Save changes':'Create','primary');submit.type='submit';status.textContent='';form.append(status,submit);modalBody.replaceChildren(form);
     form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{

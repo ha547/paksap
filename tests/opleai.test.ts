@@ -85,6 +85,8 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   const panel=await (await fetch(host+path,{headers:{...headers,cookie}})).text();
   assert.match(panel,/Stop public access/);
   assert.match(panel,/data-offline/);
+  assert.match(panel,/Admin AI search/);
+  assert.match(panel,/Test request in policy/);
   assert.equal((await post('read')).status,403);
   csrf=/const boot=\{"csrf":"([a-f0-9]+)"\}/.exec(panel)![1];
   const {policy}=await (await post('read')).json();
@@ -118,6 +120,8 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await fetch(host+'/opleai/assets/expression-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/portable-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/schema-compiler.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/calculations.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/calculations.mjs',{headers:{cookie}})).status,200);
   assert.equal((await fetch(host+'/opleai/assets/project-runtime.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-zip.mjs')).status,200);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json',{headers:{cookie}})).status,200);
@@ -467,4 +471,76 @@ test('Project worker produces and packages software without requesting a model o
     assert.ok(output);assert.equal(fetches,0);assert.equal(output.project.title,'Workshop Desk');assert.ok(output.project.buildMs<2000);
     const zip=projectZip(output.project.files);assert.ok(zip.length>50000);
   }finally{(globalThis as any).self=oldSelf;(globalThis as any).postMessage=oldPost;globalThis.fetch=oldFetch;}
+});
+
+test('Private search ranks existing records locally, even for policy review terms',async()=>{
+  const g=globalThis as any,oldSelf=g.self,oldPost=g.postMessage,oldFetch=g.fetch;
+  const rows=[
+    ['case-1','Go','go','read','review','Policy review','Policy review sample','// classify this example',[],'Core','',''],
+    ['case-2','Python','py','read','review','Policy review','Another policy review sample','# educational example',[],'Core','','']
+  ];
+  const fetched:string[]=[],messages:any[]=[];
+  try{
+    g.self={};
+    g.postMessage=(m:any)=>{
+      if(m.type==='need')queueMicrotask(()=>g.self.onmessage({data:{type:'part',token:m.token,bytes:new TextEncoder().encode(JSON.stringify(rows))}}));
+      else messages.push(m);
+    };
+    const trainer=makeTrainer();
+    for(let i=0;i<60;i++)trainer.observe(['case-'+i,'Python','py','write','math','Test','Sort items','return sorted(values)',[],'Core']);
+    g.fetch=async(url:string)=>{fetched.push(url);return Response.json(trainer.finish())};
+    await import('../studio/client/search.mjs');
+    const job={text:'Policy review',lang:'',catalog:[{id:'p001',lang:'All',scope:'extended',terms:'review'}],owner:true,all:true};
+    await g.self.onmessage({data:job});
+    const answer=messages.at(-1);
+    assert.equal(answer.type,'answer');assert.equal(answer.ranked,true);
+    assert.deepEqual(answer.rows.map((r:any)=>r[0]).sort(),['case-1','case-2']);
+    assert.deepEqual(fetched,['/opleai/assets/atlas-weights.json']);
+    await g.self.onmessage({data:{...job,text:'case-2'}});
+    assert.equal(messages.at(-1).rows[0][0],'case-2');
+    await g.self.onmessage({data:{...job,owner:false,lang:'Go',catalog:[{id:'p002',lang:'All',scope:'starter',terms:'review'}]}});
+    assert.equal(messages.at(-1).ranked,false);
+    assert.deepEqual(messages.at(-1).rows,[rows[0]]);
+  }finally{g.self=oldSelf;g.postMessage=oldPost;g.fetch=oldFetch;}
+});
+
+import {calculate} from '../studio/client/calculations.mjs';
+test('Calculated workspaces resolve dependencies and recalculate edited or imported results',()=>{
+  const request='Build an app named Print with entities: jobs(name, copies integer required, pages number required, premium boolean, total = subtotal * (premium ? 1.2 : 1), subtotal = copies * pages)';
+  const project:any=generateProject('Add formula fee = total * 0.05 to jobs',[{role:'user',content:request}]);
+  const e=project.preview[0];
+  assert.deepEqual(e.calculations.map((x:any)=>x.key),['subtotal','total','fee']);
+  const core=localWorkspace([e]);
+  const record={id:'2'.repeat(32),entity:'jobs',values:{name:'Book',copies:5,pages:20,premium:true,total:9999}};
+  const rows=core.upsert([],record);
+  assert.equal(rows[0].values.total,120);assert.equal(rows[0].values.fee,6);
+  rows[0].values.fee=999;
+  assert.equal(core.validate(rows)[0].values.fee,6);
+  const edited=core.upsert(rows,{...record,values:{...record.values,copies:10,premium:false}});
+  assert.equal(edited[0].values.total,200);
+  assert.ok(core.csv('jobs',edited).includes('200'));
+  for(const f of project.files)assert.equal(fixedCheck(f.content,true),'',f.name);
+  const script=project.files.find((f:any)=>f.name==='offline.html').content.match(/<script>([\s\S]+)<\/script>/)[1];
+  const standalone=runInNewContext(script.slice(0,script.lastIndexOf('boot('))+'\nlocalWorkspace');
+  assert.equal(standalone([e]).validate(rows)[0].values.total,120);
+});
+test('Custom calculators support nested expressions and guard invalid operations',()=>{
+  const project:any=generateProject('Build a calculator named Print Quote with inputs: copies, pages, rate; formulas: subtotal = copies * pages * rate; total = subtotal * 1.05');
+  assert.equal(project.title,'Print Quote');
+  const plan=project.preview[0].calculations;
+  assert.equal(calculate(plan,{copies:2,pages:50,rate:2}).total,210);
+  assert.throws(()=>calculate(plan,{copies:2,pages:50}),/Enter a value/);
+  const create=(expr:string)=>generateProject('Build a calculator with inputs: units, cost; formulas: '+expr);
+  assert.throws(()=>create('a = b; b = a'),/Circular/);
+  assert.throws(()=>create('a = missing * 2'),/Unknown/);
+  assert.throws(()=>create('a = cost.bad'),/Unsupported/);
+  assert.throws(()=>create('a = units > 2'),/needs a number/);
+  assert.throws(()=>create('a = cost / 0'),/zero/);
+  assert.throws(()=>calculate((create('a = cost / units') as any).preview[0].calculations,{units:0,cost:2}),/zero/);
+  assert.equal(calculate((create('a = units == 0 ? 0 : cost / units') as any).preview[0].calculations,{units:0,cost:2}).a,0);
+  for(const task of ['timesheet','profit margin','gradebook','quote builder','flooring estimator','fuel economy','event budget']){
+    const p:any=generateProject('Build a '+task+' app');
+    assert.equal(p.preview.length,1,task);
+    for(const file of p.files)assert.equal(fixedCheck(file.content,true),'',file.name);
+  }
 });

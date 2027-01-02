@@ -81,6 +81,28 @@ function score(row,query) {
   return score*(hits?1+Math.min(1,hits/Math.max(1,query.raw.length)):.22);
 }
 function fits(lang,choice){return !choice||lang===choice||choice==='SQLite'&&lang==='SQL'||choice==='JavaScript'&&lang==='HTML + CSS + JavaScript';}
+// A second pass ranks existing candidates. It never generates or executes code.
+// Missing weights must leave regular corpus access available.
+let ranker;
+async function rankExisting(candidates,query){
+  try{
+    if(!ranker){
+      const {validModel,learnedScore}=await import('./atlas-model.mjs');
+      const res=await fetch('/opleai/assets/atlas-weights.json',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(6000)});
+      if(!res.ok)return false;
+      const model=await res.json();
+      if(!validModel(model))return false;
+      ranker=(text,code)=>learnedScore(model,text,code);
+    }
+    const rescored=candidates.map(({row,score})=>{
+      if(score>=1e6)return score;
+      const affinity=ranker(query,String(row[7]).slice(0,4000));
+      return score*(1+0.22*Math.tanh(affinity));
+    });
+    candidates.forEach((item,i)=>item.score=rescored[i]);
+    return true;
+  }catch{return false;}
+}
 async function search(job){
   const q=terms(job.text);
   q.task=/\b(fix|debug|bug|repair)\b/i.test(job.text)?'debug':/\b(translate|port)\b/i.test(job.text)?'translate':'';
@@ -94,7 +116,7 @@ async function search(job){
     return {...b,score:w+(b.scope==='starter'?500:b.scope==='verified'?1:0)};
   }).sort((a,b)=>b.score-a.score);
   const selected=job.all?blocks:blocks.slice(0,job.limit||7);
-  const results=new Map();
+  const results=new Map(),windowSize=job.owner?64:16;
   for(let i=0;i<selected.length;i++){
     const block=selected[i];
     postMessage({type:'status',text:'Searching collection '+(i+1)+' of '+selected.length+'…'});
@@ -107,14 +129,16 @@ async function search(job){
       const key=job.owner?row[0]:row[0].startsWith('series-')||row[0].startsWith('text-')||row[0].startsWith('report-')?row[0].slice(0,row[0].lastIndexOf('-')):row[0];
       if(value<=(results.get(key)?.score||0))continue;
       results.set(key,{score:value,row});
-      if(results.size>16){
+      if(results.size>windowSize){
         let low=Infinity,worst;
         for (const [k,v] of results)if(v.score<low){low=v.score;worst=k;}
         results.delete(worst);threshold=low;
       }
     }
   }
-  return [...results.values()].sort((a,b)=>b.score-a.score).map(v=>v.row);
+  const candidates=[...results.values()];
+  const ranked=!!job.owner&&candidates.length>1&&await rankExisting(candidates,job.text);
+  return {ranked,rows:candidates.sort((a,b)=>b.score-a.score).slice(0,16).map(v=>v.row)};
 }
 self.onmessage=async({data})=>{
   if(data.type==='part'){
@@ -127,6 +151,6 @@ self.onmessage=async({data})=>{
     }catch(e){item.reject(e);}
     return;
   }
-  try{postMessage({type:'answer',rows:await search(data)});}
+  try{postMessage({type:'answer',...await search(data)});}
   catch{postMessage({type:'error',text:'The collection is unavailable. Check the connection and try again.'});}
 };

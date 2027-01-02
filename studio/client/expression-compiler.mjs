@@ -153,3 +153,5 @@ export function compileExpression(prompt,lang){
     return {code,lang,summary:'Compiled your typed expression and conditional logic to '+lang+'. Return type: '+tree.type+'. '+(lang==='C'?'The C function returns a success flag and writes the result to its output pointer. ':'')+'Arithmetic rejects zero division and non-finite results; test with your own inputs.'};
   }catch(error){return {error:error.message};}
 }
+
+export {parse as parseExpression};

@@ -8,9 +8,9 @@
 <main class="controlMain"><div class="resultTop"><div><div class="eyebrow">Private workspace</div>
 <h1>Public access</h1><div id="version" class="fine"></div></div><button class="danger" id="halt">Stop public access</button></div>
 <div role="status" id="status" class="progress"></div>
-<div class="tabbar"><div class="segment"><button id="settings" aria-pressed="true">Policy</button><button id="research" aria-pressed="false">Search &amp; code</button></div><small id="until"></small></div>
+<div class="tabbar"><div class="segment"><button id="settings" aria-pressed="true">Policy</button><button id="research" aria-pressed="false">Admin AI search</button></div><small id="until"></small></div>
 <div id="rules" class="columns">
-<section class="card"><h2>Usage policy</h2>
+<section class="card"><h2>Public usage policy</h2>
 <label class="choice"><input type="checkbox" id="enabled">Open public access</label>
 <label class="choice"><input type="checkbox" id="generation">Allow on-device generation</label>
 <label class="block">Public notice<textarea id="notice" rows="3" maxlength="500"></textarea></label>
@@ -33,20 +33,27 @@
 </div></div>
 <section id="library" hidden class="card">
 <div class="resultTop"><h2>Owner workspace</h2><div class="eyebrow" id="count"></div></div>
-<p>Search the full collection independently of public rules and pauses. Third-party records have had syntax checks only. Code stays as text. Review it and the <a href="/opleai/notices/sources.txt" rel="noreferrer" target="_blank">source terms</a> before use.</p>
-<div class="toolbar"><div class="segment"><button id="find" aria-pressed="true">Search corpus</button><button id="write" aria-pressed="false">Local AI</button></div><select id="lang" aria-label="Coding language"></select></div>
-<label class="block">Coding request<textarea id="question" maxlength="5000" rows="4" placeholder="Describe a task in English or enter a record ID…"></textarea></label>
+<p>Search existing records across every collection, even when public access is paused. Public rules do not filter private searches. Code is displayed as text. Review it and the <a href="/opleai/notices/sources.txt" rel="noreferrer" target="_blank">source terms</a> before use.</p>
+<div class="toolbar"><div class="segment"><button id="find" aria-pressed="true">AI search</button><button id="write" aria-pressed="false">Generate code</button></div><select id="lang" aria-label="Coding language"></select></div>
+<label class="block">Request or search terms<textarea id="question" maxlength="5000" rows="4" placeholder="Describe a task in English or enter a record ID…"></textarea></label>
 <label class="choice" id="scan"><input id="all" type="checkbox">Search every matching collection, including code</label>
 <div id="scope" class="fine">A full scan can download about 56 MB and take a minute or longer.</div>
 <div class="options" id="modelOptions" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas</option></select><span id="size"></span></div>
-<div class="actions"><span id="hint">Read-only search</span><button id="go" class="primary">Search</button><button id="cancel" class="danger" hidden>Cancel</button></div>
+<div class="actions"><span id="hint">On-device ranking · All public rules excluded from search</span><button id="go" class="primary">Search</button><button id="cancel" class="danger" hidden>Cancel</button></div>
 <div class="progress" id="progress" role="status"></div>
+<div class="bar">
+<button class="outline" type="button" id="lookup" hidden>Search this request</button>
+<button class="outline" type="button" id="tryRule">Test request in policy</button>
+<button class="outline" type="button" id="draftRule">Draft a blocked phrase</button>
+</div>
 <article class="output" id="output" hidden>
  <div class="resultTop"><div><div class="eyebrow" data-label></div><h2 data-title></h2></div><div class="picks" data-choices></div></div>
  <p data-question class="excerpt"></p>
+ <div data-calculator hidden></div>
  <details data-full hidden><summary>Full request</summary><pre></pre></details>
  <div class="editor"><div class="codeTools"><span>Code</span><div><button data-copy>Copy</button><button data-offline hidden>Download offline app</button><button data-save>Download</button></div></div><pre data-code tabindex="0"></pre></div>
  <p class="meta" data-foot></p>
+<button type="button" class="outline" id="testOutput">Test selected code in policy</button>
 </article>
 
 </section>

@@ -84,7 +84,7 @@ $('settings').onclick=()=>open(false);$('research').onclick=()=>open(true);
 const report=(s,bad=false)=>message(s,bad,'progress');
 function busy(b){
   active=b;$('go').hidden=b;$('cancel').hidden=!b;
-  for(const name of ['find','write','model','lang','all','question'])$(name).disabled=b;
+  for(const name of ['find','write','model','lang','all','question','lookup','tryRule','draftRule','testOutput'])$(name).disabled=b;
 }
 function stop(){
   ++request;engine.shutdown();busy(false);report('');
@@ -93,8 +93,34 @@ function select(m){
   if(mode!==m){stop();out.clear();lastAnswer=[];}mode=m;const ai=mode==='generate';
   $('find').setAttribute('aria-pressed',String(!ai));$('write').setAttribute('aria-pressed',String(ai));
   $('go').textContent=ai?'Generate':'Search';$('scan').hidden=$('scope').hidden=ai;$('modelOptions').hidden=!ai;
-  $('hint').textContent=ai?'Baseline safety checks apply to generation.':'Read-only search';
+  $('lookup').hidden=!ai;
+  $('lang').options[0].textContent=ai?'Auto language':'All languages';
+  $('hint').textContent=ai?'New code uses baseline checks.':'On-device ranking · Public rules do not filter search';
 }
+select('search');
+$('lookup').onclick=()=>{select('search');execute();};
+async function review(asOutput,addPhrase=false){
+  const value=(asOutput?out.selected():$('question').value).trim();
+  if(!value)return report('Enter search terms or select a result first.',true);
+  if(!policy||editing)return report('Wait for the policy to finish loading or saving.',true);
+  if(addPhrase){
+    const phrases=draft().phrases;
+    if(value.length>80||/[\x00-\x1f]/.test(value))return report('Choose one phrase of up to 80 characters to add to the draft.',true);
+    if(!phrases.includes(value)){
+      if(phrases.length>=100)return report('The draft already has 100 phrases.',true);
+      $('phrases').value=[...phrases,value].join('\n');
+    }
+  }
+  $('testLang').value=$('lang').value;
+  $('sample').value=value;
+  $('answer').checked=asOutput;
+  await open(false);preview();
+  if(addPhrase)message('Review this draft. Only Save & apply changes the public policy.');
+  $(addPhrase?'phrases':'sample').focus();
+}
+$('tryRule').onclick=()=>review(false);
+$('draftRule').onclick=()=>review(false,true);
+$('testOutput').onclick=()=>review(true);
 $('find').onclick=()=>select('search');$('write').onclick=()=>select('generate');
 $('model').onchange=()=>{$('size').textContent=sizes[$('model').value];};$('model').onchange();
 $('cancel').onclick=()=>{stop();report('Stopped.');};
@@ -103,13 +129,17 @@ async function execute(){
   if(active||!text)return report('Enter a coding request.',true);
   const seq=++request,ai=mode==='generate',size=$('model').value;
   const all=!ai&&($('all').checked||/^[\w-]+-[\w-]*\d[\w-]*$/.test(text));
-  const lang=all?$('lang').value:language(text,$('lang').value);
+  const lang=ai?language(text,$('lang').value):$('lang').value;
   const progress=s=>{if(request===seq)report(s);};
   busy(true);out.clear();
   try{
     await call('read');if(seq!==request)return;
     if(ai){
-      if(fixedCheck([...lastAnswer.map(m=>m.content),text].join('\n')))throw Error('Generation is restricted for this request. You can still test your policy or review records.');
+      const reason=fixedCheck([...lastAnswer.map(m=>m.content),text].join('\n'));
+      if(reason){
+        lastAnswer=[];
+        return report('No new code generated. '+reason+'. Choose “Test request in policy” to compare your rules or “Search this request” to review existing records.',true);
+      }
       if(consent!==size&&!approve(size))return report('Select the available model.');
       consent=size;
       const job={prompt:text,lang,history:lastAnswer,mode:size};
@@ -143,8 +173,10 @@ async function execute(){
       if(seq!==request)return;
       const found=await engine.search({catalog,lang,text,all,owner:true,limit:15},progress,(id,signal)=>call('part',{id},signal));
       if(seq!==request)return;
+      await call('read');if(seq!==request)return;
       out.examples(found.rows);
-      report(!found.rows.length?'No matches. Try different words or search every collection.':(all?'Full scan complete. ':'Closest collections searched. ')+'Select a number to review another result.');
+      const method=found.ranked?'Atlas ranking':'Keyword ranking';
+      report(!found.rows.length?(all?'No matching records found.':'No matches in the closest collections. Try searching every collection.'):(all?'Full scan complete. ':'Closest collections searched. ')+method+' · '+found.rows.length+' results.');
     }
   }catch(e){if(seq===request)report(e.message,true);}
   finally{if(seq===request)busy(false);}

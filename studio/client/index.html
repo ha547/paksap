@@ -24,6 +24,7 @@
 <div class="actions"><span id="helper">Search by feature, algorithm or language</span><button class="primary" id="send">Search <span aria-hidden="true">↑</span></button><button class="danger" id="stop" hidden>Stop</button></div>
 </div>
 <div class="ideas" id="ideas">
+<button data-sample="Build a calculator named Print Quote with inputs: copies, pages, rate; formulas: subtotal = copies * pages * rate; total = subtotal * 1.05">Quote calculator</button>
 <button data-sample="Build a workshop management software named Workshop Desk with customers, repair jobs, parts inventory, invoices, dashboard, search and data export.">Custom business software</button>
 <button data-sample="Build an original video-sharing platform with uploads, playback, accounts, comments and search.">Video platform</button>
 <button data-sample="Build an online store with a product catalog, cart and demo checkout.">Online store</button>
@@ -40,6 +41,7 @@ values = sorted(">Code completion</button>
 <article class="output" id="output" hidden>
  <div class="resultTop"><div><div class="eyebrow" data-label></div><h2 data-title></h2></div><div class="picks" data-choices></div></div>
  <p data-question class="excerpt"></p>
+ <div data-calculator hidden></div>
  <div class="editor"><div class="codeTools"><span>Code</span><div><button data-copy>Copy</button><button data-offline hidden>Download offline app</button><button data-save>Download</button></div></div><pre data-code tabindex="0"></pre></div>
  <p class="meta" data-foot></p>
 </article>
@@ -52,6 +54,7 @@ values = sorted(">Code completion</button>
 <p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>Project generation uses the code already delivered to your browser; neural and learned completion download OPLEAI’s original weights only when needed. The device CPU and memory perform all inference, project generation and ZIP packaging, with no external AI service. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
 <dialog id="sources"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Data &amp; models</h2>
 <p>OPLEAI Atlas 3 adds an original byte-level causal Transformer trained from random weights on baseline-screened CodeAtlas Core. It combines neural drafts, learned code completion, typed program compilers, projects and example search. No pretrained weights or external AI providers.</p>
+<p>For projects with calculations, try “Build a timesheet app” or “Build an app with entities: items(name, units integer required, price number required, total = units * price)”. Use underscores for multi-word field names inside expressions. Add a result later with “Add formula fee = total * 0.05 to items”.</p>
 <p id="neuralStatus">Checking neural training status…</p><p>Try <code>Neural draft in Python: write a function to add two numbers</code>, <code>Neural continue in Python: def total(values):</code>, or <code>Neural predict in Python: print(</code>. Neural drafts are experimental, not verified programs. You can name a language in your request even if it is not in the menu; quality varies by language and available examples.</p><p>The project builder assembles downloadable applications with custom data collections, typed fields, relationships, dashboard, full data exports, and a standalone offline edition for custom data software as well as video platforms, stores, messaging, quizzes and websites. For a custom app, try: entities: clients(name, email); visits(client ref clients, date, status [New|Complete]). Numeric pipelines compile to Python, JavaScript, TypeScript, C++, Perl and jq; user-defined typed formulas also support C. For example: Define function invoice(price, quantity, discount) = price * quantity * (1 - discount). Use Complete code in Python: followed by a code prefix for an experimental learned continuation. Other tasks may return an existing example. This compact system is not a complete general-purpose LLM; verify every answer.</p>
 <p><a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus sources and attribution</a></p></dialog>
 </body></html>

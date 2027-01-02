@@ -131,6 +131,7 @@ function fieldValues(payload) {
 function collectionValues(entity,payload,next,owner,recordId) {
   const values = {};
   for(const f of entity.fields) {
+    if(f.formula)continue;
     const v = payload[f.key];
     if(v === undefined || v === null || v === '') {
       if(f.required) throw problem(400,'Required: '+f.label);
@@ -156,6 +157,10 @@ function collectionValues(entity,payload,next,owner,recordId) {
     }
     if(f.unique&&next.records.some(r=>r.owner===owner&&r.entity===entity.key&&r.id!==recordId&&String(r.values[f.key]).toLowerCase()===String(value).toLowerCase()))throw problem(409,'Already exists: '+f.label);
     values[f.key]=value;
+  }
+  if(entity.calculations){
+    try{calculate(entity.calculations,values);}
+    catch(e){throw problem(400,e.message);}
   }
   return values;
 }

@@ -1,3 +1,6 @@
+import {calculate as compute,showResults as renderResults,runtimeSource} from './calculations.mjs';
+// Keep dependency names stable when the builder runs under a module loader.
+const calculate=compute,showResults=renderResults;
 // Portable one-file data software. No network calls, libraries or account service.
 // Same validation core is tested here and shipped as readable browser source.
 export function localWorkspace(schema) {
@@ -12,6 +15,7 @@ export function localWorkspace(schema) {
     for(const row of records){
       const entity=types.get(row.entity),values={};
       for(const f of entity.fields){
+        if(f.formula)continue;
         const v=row.values[f.key];
         if(v==null||v===''){
           if(f.required)throw Error('Required: '+f.label);
@@ -40,6 +44,7 @@ export function localWorkspace(schema) {
         }
         values[f.key]=value;
       }
+      if(entity.calculations)calculate(entity.calculations,values);
       const created=typeof row.created==='string'&&Number.isFinite(Date.parse(row.created))?new Date(row.created).toISOString():new Date().toISOString();
       const updated=typeof row.updated==='string'&&Number.isFinite(Date.parse(row.updated))?new Date(row.updated).toISOString():created;
       result.push({id:row.id,entity:row.entity,values,created,updated});
@@ -112,6 +117,7 @@ function boot(config){
   function edit(row=null){
     show((row?'Edit ':'Add ')+entity.singular);const form=make('form',null,'form'),inputs=[];
     for(const f of entity.fields){
+      if(f.formula)continue;
       const label=make('label',f.label+(f.required?' *':''));let input;
       if(['ref','choice','boolean'].includes(f.type)){
         input=make('select');
@@ -123,6 +129,7 @@ function boot(config){
       else{input=make('input');input.type=f.type==='number'?'number':f.type==='date'?'date':f.type==='email'?'email':'text';if(f.type==='number')input.step=f.integer?'1':'any';}
       input.value=row?.values[f.key]??'';input.required=!!f.required;input.name=f.key;label.append(input);form.append(label);inputs.push([f.key,input]);
     }
+    showResults(form,entity,inputs);
     const err=make('p','','bad'),saveBtn=make('button',row?'Save changes':'Create','primary');saveBtn.type='submit';form.append(err,saveBtn);get('modalBody').append(form);
     form.onsubmit=e=>{e.preventDefault();try{const time=new Date().toISOString();const next=core.upsert(records,{id:row?.id||randomId(),entity:entity.key,values:Object.fromEntries(inputs.map(([key,input])=>[key,input.value])),created:row?.created||time,updated:time});store(next);get('modal').close();offset=0;render();if(saved)note('Record saved.');}catch(e){err.textContent=e.message;}};
   }
@@ -159,5 +166,5 @@ export function offlineHtml(config){
   const data=JSON.stringify({title:config.title,accent:config.accent,entities:config.entities}).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
   const css=`*{box-sizing:border-box}body{margin:0;font:15px system-ui;color:#182438;background:#f2f6fb}header{background:#fff;border-bottom:1px solid #dce5ec;padding:19px clamp(15px,5vw,60px);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1,h2,h3,p{margin:0 0 10px}header strong{font-size:24px;letter-spacing:-.04em}.muted,small{color:#617189}main{max-width:1400px;margin:auto;padding:28px clamp(14px,4vw,48px)}nav,.actions,.tools,.pager{display:flex;gap:8px;align-items:center;flex-wrap:wrap}nav{margin:0 0 24px}button,input,select,textarea{font:inherit;border:1px solid #d4deeb;border-radius:9px;padding:10px 13px;background:white;color:#182438}button{cursor:pointer;min-height:38px}button:hover,button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:#edf3ff}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #95b6f4}textarea{min-height:85px}.tools{margin:15px 0}.tools input{min-width:160px;flex:1}.metric{display:inline-block;padding:12px 15px;margin:4px 5px 12px 0;background:white;border:1px solid #d4deeb;border-radius:10px}.records{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px;margin:15px 0}.record,.summary{padding:18px;border-radius:14px;border:1px solid #dce5ec;background:white;overflow-wrap:anywhere}.record p{line-height:1.4}.record h3{font-size:19px}.empty{grid-column:1/-1;background:white;border:1px dashed #c2d0df;padding:35px;text-align:center;border-radius:14px}.pager{justify-content:center;margin:20px 0}.danger,.bad{color:#ab2441}#notice{margin:10px 0;min-height:18px}dialog{width:min(94vw,580px);max-height:90vh;overflow:auto;border:1px solid #d4deeb;border-radius:18px;padding:22px;color:#182438}dialog::backdrop{background:#18314f80}dialog header{padding:0 0 14px;border:0}.form{display:grid;gap:12px}.form label{display:grid;gap:5px;color:#495b74}.summary{margin:9px 0}[hidden]{display:none!important}@media(max-width:620px){header{align-items:start}.tools input{width:100%}.tools{align-items:stretch}button{font-size:14px}}`;
   // User data is serialized with escaped '<'; no executable prompt fragments.
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Local workspace</title><style>:root{--accent:'+config.accent+'}'+css+'</style></head><body><header><div><strong id="brand">Workspace</strong><br><small id="storage"></small></div><div class="actions"><button id="dashboard">Dashboard</button><button id="export">Export JSON</button><button id="importBtn">Import JSON</button><input type="file" id="inputFile" accept=".json,application/json" hidden></div></header><main><nav id="collections" aria-label="Collections"></nav><h1 id="heading"></h1><div class="tools"><input id="search" type="search" placeholder="Search records" aria-label="Search records"><select id="filter" aria-label="Status"></select><button id="csv">Export collection CSV</button><button class="primary" id="add">Add record</button></div><p id="notice" role="status" aria-live="polite"></p><p id="count" class="muted"></p><div id="metrics"></div><section id="rows" class="records"></section><div class="pager"><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div><p class="muted">Single-device edition. No account system or remote connections. Export JSON regularly.</p></main><dialog id="modal"><header><h2 id="modalTitle"></h2><button id="close">Close</button></header><div id="modalBody"></div></dialog><script>'+localWorkspace.toString()+'\n'+boot.toString()+'\nboot('+data+');</script></body></html>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Local workspace</title><style>:root{--accent:'+config.accent+'}'+css+'</style></head><body><header><div><strong id="brand">Workspace</strong><br><small id="storage"></small></div><div class="actions"><button id="dashboard">Dashboard</button><button id="export">Export JSON</button><button id="importBtn">Import JSON</button><input type="file" id="inputFile" accept=".json,application/json" hidden></div></header><main><nav id="collections" aria-label="Collections"></nav><h1 id="heading"></h1><div class="tools"><input id="search" type="search" placeholder="Search records" aria-label="Search records"><select id="filter" aria-label="Status"></select><button id="csv">Export collection CSV</button><button class="primary" id="add">Add record</button></div><p id="notice" role="status" aria-live="polite"></p><p id="count" class="muted"></p><div id="metrics"></div><section id="rows" class="records"></section><div class="pager"><button id="prev">Previous</button><span id="page"></span><button id="next">Next</button></div><p class="muted">Single-device edition. No account system or remote connections. Export JSON regularly.</p></main><dialog id="modal"><header><h2 id="modalTitle"></h2><button id="close">Close</button></header><div id="modalBody"></div></dialog><script>'+runtimeSource(calculate,showResults,localWorkspace,boot)+'boot('+data+');</script></body></html>';
 }

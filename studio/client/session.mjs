@@ -67,7 +67,16 @@ export function fragment(answer) {
 export function bindOutput(container){
   let rows=[],chosen=0,ai=null,project=null;
   const get=key=>container.querySelector('[data-'+key+']');
+  const preview=get('calculator');
+  let showed=null;
   function render(){
+    if(preview&&showed!==project){
+      showed=project;preview.replaceChildren();preview.hidden=true;
+      const current=project;
+      if(current?.preview?.length)import('./calculations.mjs').then(({previewCalculations})=>{
+        if(project===current)previewCalculations(preview,current.preview);
+      }).catch(()=>{if(project===current){preview.hidden=false;preview.textContent='The preview could not load. Open the downloaded offline edition to try these calculations.';}});
+    }
     const row=rows[chosen];
     if(!row&&!ai&&!project){container.hidden=true;return;}
     container.hidden=false;
