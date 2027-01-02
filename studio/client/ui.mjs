@@ -37,7 +37,7 @@ function update(data) {
     if(!data.generation)choose('search');
   }
   if(!p||changed||p.enabled!==data.enabled)dropdown($('lang'),data.blockedLanguages);
-  p=data;$('badge').textContent=data.enabled?'On device':'Paused';
+  p=data;$('badge').textContent=data.enabled?(data.model?.status==='preparing'?'Model preparing':'On device'):'Paused';
   $('badge').classList.toggle('online',data.enabled);
   $('workspace').hidden=!data.enabled;$('unavailable').hidden=data.enabled;
   $('pauseText').textContent=data.enabled?'':data.message||'New requests are unavailable. Check back shortly.';
@@ -82,35 +82,46 @@ async function submit(){
     if(!codingIntent(text)&&!history.length&&mode==='generate')throw Error('Describe a programming task or name the language you want to use.');
     const size=$('model').value;
     if(mode==='generate'&&unlocked!==size){
-      if(!approve(size)){status('Download cancelled. You can still search examples.');return;}
+      if(!approve(size)){status('Choose the available OPLEAI model.');return;}
       unlocked=size;
     }
     const revision=policy.revision;
     const load=(id,signal)=>fetch('/api/opleai/library/'+encodeURIComponent(id)+'?revision='+revision,{signal,cache:'no-store',credentials:'omit'});
-    if(!catalog){
-      const r=await load('catalog',AbortSignal.timeout(12000));
-      if(!r.ok)throw Error('The collection is unavailable. Try again.');
-      const next=await r.json();if(seq!==epoch)return;catalog=next;
-    }
-    const blocks=catalog.filter(b=>!p.blockedLanguages.includes(b.lang));
     const progress=s=>{if(seq===epoch)status(s);};
-    const found=await engine.search({catalog:blocks,text,lang,limit:mode==='search'?8:3},progress,load);
-    if(seq!==epoch)return;
-    const good=found.rows.filter(r=>!inspect(r[7],r[1],p,true)&&!inspect(r[6],r[1],p)).slice(0,5);
-    let response;
+    const job={prompt:text,mode:size,lang,history};
+    let response,good=[];
     if(mode==='generate'){
-      const ref=good.find(r=>!lang||lang===r[1]);
-      const relevant=ref&&text.toLowerCase().split(/\W+/).some(w=>w.length>4&&ref[5].toLowerCase().includes(w));
-      response=await engine.generate({prompt:text,mode:size,lang,history,reference:relevant?ref[7]:''},progress);
+      response=await engine.generate(job,progress);
       if(seq!==epoch)return;
+    }
+    if(mode==='search'||response?.type==='needExamples'){
+      if(!catalog){
+        const r=await load('catalog',AbortSignal.timeout(12000));
+        if(!r.ok)throw Error('The collection is unavailable. Try again.');
+        const next=await r.json();if(seq!==epoch)return;catalog=next;
+      }
+      const blocks=catalog.filter(b=>!p.blockedLanguages.includes(b.lang));
+      const query=mode==='generate'&&history.length?history[0].content+' '+text:text;
+      const found=await engine.search({catalog:blocks,text:query,lang,limit:mode==='search'?8:7},progress,load);
+      if(seq!==epoch)return;
+      good=found.rows.filter(r=>!inspect(r[7],r[1],p,true)&&!inspect(r[6],r[1],p)).slice(0,12);
+      if(mode==='generate'){
+        response=await engine.generate({...job,references:good},progress);
+        if(seq!==epoch)return;
+      }
     }
     // A fresh check is required before showing any generated content.
     await refresh(true);
     if(seq!==epoch||!p.enabled||p.revision!==revision)return;
-    if(response){
+    if(response?.type==='example'){
+      const matches=response.rows.filter(r=>!inspect(r[7],r[1],p,true)&&!inspect(r[6],r[1],p));
+      if(!p.generation||!matches.length)throw Error(refused);
+      out.examples(matches);status('Relevant existing corpus example, not newly generated code. Check that it meets your requirements.');
+    }else if(response){
       const inferred=language(response.text.split('\n').slice(0,3).join(' '),'');
       if(!p.generation||inspect(response.text,inferred||lang,p,true)||inspect(response.text,lang,p,true))throw Error(refused);
-      history=[{role:'user',content:text},{role:'assistant',content:response.text}];scope=lang;
+      const request=history.length&&/^(?:then|also|now also|add another step|after that)\b/i.test(text)?history[0].content+' then '+text:text;
+      history=[{role:'user',content:request},{role:'assistant',content:response.text}];scope=lang;
       $('prior').textContent=text;$('prior').hidden=false;$('prompt').value='';
       $('prompt').placeholder='Ask for a change to the previous answer…';
       out.generated(response);status('');
@@ -139,4 +150,5 @@ window.addEventListener('pageshow',()=>refresh());
 window.addEventListener('offline',()=>refresh(true));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(true);});
 setInterval(()=>{if(!document.hidden||generating)refresh();},15000);
-$('model').onchange();choose('search');refresh();
+$('model').onchange();choose('generate');refresh();
+

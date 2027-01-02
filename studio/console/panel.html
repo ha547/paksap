@@ -38,7 +38,7 @@
 <label class="block">Coding request<textarea id="question" maxlength="5000" rows="4" placeholder="Describe a task in English or enter a record ID…"></textarea></label>
 <label class="choice" id="scan"><input id="all" type="checkbox">Search every matching collection, including code</label>
 <div id="scope" class="fine">A full scan can download about 56 MB and take a minute or longer.</div>
-<div class="options" id="modelOptions" hidden><select id="model" aria-label="Model size"><option value="small">Qwen Coder · 0.5B</option><option value="large">Qwen Coder · 1.5B</option></select><span id="size"></span></div>
+<div class="options" id="modelOptions" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas 1</option></select><span id="size"></span></div>
 <div class="actions"><span id="hint">Read-only search</span><button id="go" class="primary">Search</button><button id="cancel" class="danger" hidden>Cancel</button></div>
 <div class="progress" id="progress" role="status"></div>
 <article class="output" id="output" hidden>
@@ -53,3 +53,4 @@
 </main><script type="module" nonce="@@NONCE@@">const boot=@@BOOT@@;
 @@SOURCE@@
 </script></body></html>
+

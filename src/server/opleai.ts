@@ -4,10 +4,11 @@ import {createDecipheriv, createHmac, createHash, randomBytes, timingSafeEqual, 
 import {existsSync, mkdirSync, readFileSync, writeFileSync, renameSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {gunzipSync,brotliCompress,brotliDecompressSync,constants} from 'node:zlib';
+import {brotliCompress,brotliDecompressSync,constants} from 'node:zlib';
 import {setImmediate as yieldTurn} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {categories,languages,inspect} from '../../studio/client/guard.mjs';
+import {makeTrainer,validModel} from '../../studio/client/atlas-model.mjs';
 
 type RuleSet={revision:number,enabled:boolean,generation:boolean,notice:string,phrases:string[],categories:string[],blockedLanguages:string[],updated:string};
 type Shelf={id:string,scope:string,lang:string,n:number,terms:string,file:string,offset:number,length:number};
@@ -31,7 +32,7 @@ function headers(res:Response,privateArea=false){
   if(privateArea)res.set('X-Robots-Tag','noindex, nofollow, noarchive, nosnippet');
 }
 function protect(res:Response,nonce=''){
-  // Only a dedicated inference worker contacts the pinned runtime and model hosts.
+  // All scripts, workers and model assets are served by this origin. No external inference.
   res.set('Content-Security-Policy',"default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self'"+(nonce?" 'nonce-"+nonce+"'":"")+"; worker-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'");
 }
 const verifyCode=(pass:string,salt:string)=>new Promise<string>((resolve,reject)=>scrypt(pass,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024},(err,buf)=>err?reject(err):resolve(buf.toString('hex'))));
@@ -107,6 +108,33 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
     decipher.setAAD(Buffer.from(shelf.id));decipher.setAuthTag(bytes.subarray(-16));
     return Buffer.concat([decipher.update(bytes.subarray(12,-16)),decipher.final()]);
   }
+  // Train the original model from the authorized, baseline-screened Core corpus.
+  // This work is one-time per process and is never driven by or given user prompts.
+  // Yield between small batches so other PAKSAP features remain responsive.
+  let atlasModel:ReturnType<ReturnType<typeof makeTrainer>['finish']>|undefined;
+  let atlasStatus=cfg?'preparing':'unavailable';
+  async function trainAtlas(){
+    try{
+      if(!cfg||!publicList.length){atlasStatus='unavailable';return;}
+      const trainer=makeTrainer();
+      for(const shelf of publicList){
+        const rows=JSON.parse(brotliDecompressSync(await decrypt(shelf)).toString('utf8'));
+        for(let i=0;i<rows.length;i++){
+          if(i%64===0)await yieldTurn();
+          const row=rows[i];
+          if(row[9]==='Core'&&!inspect(row[6],row[1],defaults)&&!inspect(row[7],row[1],defaults,true))trainer.observe(row);
+        }
+      }
+      const trained=trainer.finish();
+      if(!validModel(trained))throw Error('No eligible training records');
+      atlasModel=trained;atlasStatus='ready';
+      console.info('OPLEAI Atlas model ready',JSON.stringify(trained.training));
+    }catch{
+      atlasStatus='unavailable';
+      console.warn('OPLEAI Atlas training unavailable');
+    }
+  }
+  if(cfg)void trainAtlas();
   async function screened(shelf:Shelf,rules:RuleSet){
     const rows=JSON.parse(brotliDecompressSync(await decrypt(shelf)).toString('utf8'));
     const good=[];
@@ -147,34 +175,24 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/opleai/assets/:name',(req,res)=>{
     const name=req.params.name;
-    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg'].includes(name))return res.sendStatus(404);
+    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','composer.mjs','atlas-weights.json'].includes(name))return res.sendStatus(404);
     headers(res);
-    if(name==='model.mjs'){
-      if(!canGenerate(req))return res.sendStatus(503);
-      res.set('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval' blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob:; object-src 'none'; base-uri 'none'");
+    if(['model.mjs','atlas-weights.json','atlas-model.mjs','composer.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
+    if(name==='atlas-weights.json'){
+      if(!atlasModel)return res.sendStatus(503);
+      return res.json(atlasModel);
     }
+    if(name==='model.mjs')res.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'");
     if(name.endsWith('.mjs'))res.type('application/javascript');
     res.sendFile(join(root,'client',name));
   });
-  app.get('/opleai/runtime/:name',(req,res)=>{
-    const name=req.params.name;
-    if(!canGenerate(req)||!['transformers.min.js','ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm'].includes(name))return res.sendStatus(404);
-    res.set({'Cache-Control':'private, max-age=0, must-revalidate','Cross-Origin-Resource-Policy':'same-origin'});
-    if(name.endsWith('.wasm')){
-      const gz=join(root,'runtime','ort.wasm.gz');
-      res.type('application/wasm').vary('Accept-Encoding');
-      if(req.acceptsEncodings('gzip'))return res.set('Content-Encoding','gzip').sendFile(gz);
-      return res.send(gunzipSync(readFileSync(gz)));
-    }
-    res.type('application/javascript').sendFile(join(root,'runtime',name));
-  });
   app.get('/opleai/notices/:name',(req,res)=>{
-    if(!['sources.txt','ONNX-Runtime.txt','Transformers-LICENSE.txt','NextCoder-MIT.txt','OpenCodeInstruct-CC-BY-4.0.txt','Gretel-Apache-2.0.txt'].includes(req.params.name))return res.sendStatus(404);
+    if(!['sources.txt','NextCoder-MIT.txt','OpenCodeInstruct-CC-BY-4.0.txt','Gretel-Apache-2.0.txt'].includes(req.params.name))return res.sendStatus(404);
     res.type('text/plain').sendFile(join(root,'notices',req.params.name));
   });
   app.get('/api/opleai/state',(_req,res)=>{
     headers(res);
-    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation});
+    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-1",status:atlasStatus,training:atlasModel?.training}});
   });
   app.get('/api/opleai/library/:id',(req,res)=>{
     headers(res);
@@ -244,3 +262,4 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
     }
   });
 }
+

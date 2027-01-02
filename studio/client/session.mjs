@@ -108,9 +108,5 @@ export function bindOutput(container){
     selected:()=>ai?.code||rows[chosen]?.[7]||''
   };
 }
-export const sizes={small:'Compact model · about 570 MB on compatible GPUs or 875 MB on CPU.',large:'Larger model · about 1.36 GB. Requires WebGPU with 16-bit shaders.'};
-export function approve(mode){
-  if(!sizes[mode])return false;
-  const note=sizes[mode]+'\n\nDownload Qwen2.5-Coder from Hugging Face for local use? The browser may cache it. Generation uses memory, battery and processing power. You can stop it at any time. No prompts go to the model host.';
-  return confirm(note);
-}
+export const sizes={small:'OPLEAI Atlas 1 · compact original coding model, running locally.'};
+export function approve(mode){return mode==='small';}

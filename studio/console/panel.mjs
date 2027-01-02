@@ -110,13 +110,27 @@ async function execute(){
     await call('read');if(seq!==request)return;
     if(ai){
       if(fixedCheck([...lastAnswer.map(m=>m.content),text].join('\n')))throw Error('Generation is restricted for this request. You can still test your policy or review records.');
-      if(consent!==size&&!approve(size))return report('Download cancelled.');
+      if(consent!==size&&!approve(size))return report('Select the available model.');
       consent=size;
-      const response=await engine.generate({prompt:text,lang,history:lastAnswer,mode:size},progress);
+      const job={prompt:text,lang,history:lastAnswer,mode:size};
+      let response=await engine.generate(job,progress);
       if(seq!==request)return;
-      if(fixedCheck(response.text,true))throw Error('Generated code was withheld by the baseline safety check.');
+      if(response.type==='needExamples'){
+        if(!catalog)catalog=await call('catalog');
+        const screened=catalog.filter(x=>x.scope==='starter'||x.scope==='verified');
+        const found=await engine.search({catalog:screened,lang,text,limit:8},progress,(id,signal)=>call('part',{id},signal));
+        if(seq!==request)return;
+        response=await engine.generate({...job,references:found.rows},progress);
+      }
+      if(seq!==request)return;
       await call('read');if(seq!==request)return;
-      out.generated(response);lastAnswer=[{role:'user',content:text},{role:'assistant',content:response.text}];
+      if(response.type==='example'){
+        out.examples(response.rows);report('Retrieved a relevant Core example. It was not newly composed.');return;
+      }
+      if(fixedCheck(response.text,true))throw Error('Generated code was withheld by the baseline safety check.');
+      out.generated(response);
+      const combined=lastAnswer.length&&/^(?:then|also|now also|add another step|after that)\b/i.test(text)?lastAnswer[0].content+' then '+text:text;
+      lastAnswer=[{role:'user',content:combined},{role:'assistant',content:response.text}];
       $('question').value='';report('Generated locally. The previous exchange is included in your next request.');
     }else{
       if(!catalog)catalog=await call('catalog');
@@ -136,3 +150,4 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&until&&Da
 window.addEventListener('pagehide',()=>{stop();document.body.replaceChildren();});
 window.addEventListener('pageshow',e=>{if(e.persisted)lock();});
 update('read');
+

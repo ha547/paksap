@@ -12,7 +12,7 @@
 <main class="stage" id="stage">
 <section class="intro"><img src="/opleai/assets/icon.svg" alt="" class="symbol">
 <h1>What do you want to build?</h1>
-<p>Describe it in English. Find a tested example or generate code on your device.</p></section>
+<p>Describe it in English. Generate supported code combinations or find tested examples. All AI inference runs on your device.</p></section>
 <div id="unavailable" hidden class="paused"><h2>Service paused</h2><p id="pauseText"></p><button id="retry" class="outline">Check again</button></div>
 <section id="workspace" hidden>
 <div class="composer">
@@ -20,7 +20,7 @@
 <select id="lang" aria-label="Programming language"></select></div>
 <label class="sr" for="prompt">Coding request</label>
 <textarea maxlength="5000" id="prompt" rows="4" spellcheck="false" placeholder="Find a Python function that merges overlapping calendar bookings…"></textarea>
-<div id="modelOptions" class="options" hidden><select id="model" aria-label="Model size"><option value="small">Qwen Coder · 0.5B</option><option value="large">Qwen Coder · 1.5B</option></select><span id="size"></span></div>
+<div id="modelOptions" class="options" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas 1</option></select><span id="size"></span></div>
 <div class="actions"><span id="helper">Search by feature, algorithm or language</span><button class="primary" id="send">Search <span aria-hidden="true">↑</span></button><button class="danger" id="stop" hidden>Stop</button></div>
 </div>
 <div class="ideas" id="ideas">
@@ -43,9 +43,10 @@
 <footer><a href="/">PAKSAP</a><span>·</span><button id="openSources">Data &amp; models</button><span>·</span><span>Review code before you run it.</span></footer>
 <dialog id="rules"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Acceptable use</h2>
 <p id="notice"></p><p>Use OPLEAI for legitimate development on systems you are authorized to work with. No credential theft, malicious software, evasion, fraud, unauthorized access, surveillance or destructive tasks.</p>
-<p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>For generation, the browser downloads a model from Hugging Face. Processing uses your device’s battery, CPU and supported GPU. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
+<p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>For generation, the browser downloads OPLEAI’s original model from PAKSAP. Inference uses your device’s CPU and memory; no external AI service is called. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
 <dialog id="sources"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Data &amp; models</h2>
-<p>Search uses the CodeAtlas Core collection of tested coding examples. Results are screened against the current policy. Local AI uses a separately pretrained Qwen2.5-Coder model with relevant examples when available. It can make mistakes.</p>
-<p><a href="https://huggingface.co/onnx-community/Qwen2.5-Coder-0.5B-Instruct" rel="noreferrer" target="_blank">Qwen Coder 0.5B</a> · <a href="https://huggingface.co/onnx-community/Qwen2.5-Coder-1.5B-Instruct" rel="noreferrer" target="_blank">Qwen Coder 1.5B</a></p>
-<p><a href="/opleai/notices/Transformers-LICENSE.txt" target="_blank" rel="noopener">Transformers.js</a> · <a href="/opleai/notices/ONNX-Runtime.txt" target="_blank" rel="noopener">ONNX Runtime</a> · <a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus notes</a></p></dialog>
+<p>OPLEAI Atlas 1 is an original statistical prompt/code model trained on the baseline-screened CodeAtlas Core. It learns associations from examples and uses a typed program composer for supported combinations. It does not use pretrained weights or external AI providers.</p>
+<p>Python, JavaScript and TypeScript numeric pipelines can be composed and checked before output. Other tasks may return a relevant existing example rather than new code. This is a compact model, not a general-purpose cloud LLM; verify every answer.</p>
+<p><a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus sources and attribution</a></p></dialog>
 </body></html>
+
