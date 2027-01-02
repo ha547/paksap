@@ -85,10 +85,23 @@ export function validSequence(model){
   if(!model||model.format!==SEQUENCE_FORMAT||model.vocabulary!==V||model.contexts!==CONTEXTS||!Number.isSafeInteger(model.training?.trainRows)||model.training.trainRows<1||typeof model.table!=='string'||model.table.length!==4*Math.ceil(CONTEXTS*STRIDE/3))return false;
   try{return decodeBytes(model.table).length===CONTEXTS*STRIDE;}catch{return false;}
 }
+// Conservative structural decoding. The learned sequence model cannot validate
+// language semantics; refuse mismatched delimiters and stop at a closed input group.
 export function nextTokens(model,lang,prefix){
   const l=languageId(lang);if(l<0||!validSequence(model))return null;
   const seq=tokenize(prefix,5000);if(seq.length<2)return null;
-  const table=decodeBytes(model.table);let a=seq.at(-2),b=seq.at(-1),suffix='';
+  const opens=new Set(['(','[','{']),closes={')':'(',']':'[','}':'{'};
+  const stack=[];
+  for(const id of seq){
+    const token=VOCAB[id];
+    if(opens.has(token))stack.push(token);
+    else if(Object.hasOwn(closes,token)){
+      if(stack.at(-1)!==closes[token])return null;
+      stack.pop();
+    }
+  }
+  const initialDepth=stack.length,table=decodeBytes(model.table);
+  let a=seq.at(-2),b=seq.at(-1),suffix='',accepted='',acceptedCount=0;
   const predictions=[];
   for(let step=0;step<16;step++){
     const p=predict(table,l,a,b);
@@ -97,14 +110,26 @@ export function nextTokens(model,lang,prefix){
     if(c<=NL||c>=V||p.support<8||p.confidence[0]<.48)break;
     const token=VOCAB[c];
     if(['#','@','$'].includes(token))break;
+    const closing=Object.hasOwn(closes,token);
+    if(closing&&stack.at(-1)!==closes[token])break;
+    if(lang==='Python'&&token===':'&&stack.at(-1)!=='{'){
+      const line=(prefix+suffix).split('\n').at(-1).trim();
+      if(!/^(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with|match|case)\b/.test(line)||stack.length)break;
+    }
+    if(opens.has(token))stack.push(token);
+    else if(closing)stack.pop();
     const prior=(prefix+suffix).at(-1)||'';
     const tight=/^[),.\];}:]/.test(token)||/[(\[.{:]$/.test(prior)||/^\s$/.test(prior)||token==='(';
     suffix+=(tight?'':' ')+token;
     predictions.push({token,confidence:p.confidence[0],support:p.support});
     a=b;b=c;
+    // Only retain a continuation that did not introduce unclosed delimiters.
+    if(stack.length<=initialDepth){accepted=suffix;acceptedCount=predictions.length;}
+    // A close of a group already opened by the input is a strong stopping boundary.
+    if(closing&&stack.length<initialDepth)break;
     if([';',':','}'].includes(token))break;
   }
-  return predictions.length?{code:prefix+suffix,suffix,predictions}:null;
+  return acceptedCount?{code:prefix+accepted,suffix:accepted,predictions:predictions.slice(0,acceptedCount)}:null;
 }
 export function completionRequest(prompt,lang){
   const m=/^\s*(?:complete|continue|finish)\s+(?:the\s+)?code(?:\s+in\s+([^:\n]{1,40}))?\s*:[ \t]*(?:\r?\n)?([\s\S]+)$/i.exec(prompt);

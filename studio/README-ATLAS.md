@@ -67,3 +67,5 @@ Run the cross-language maintainer test with:
     node studio/tools/check-compiler.mjs
 
 This requires local Python, Node 22+, GCC/G++, Perl and jq. The public site does not execute code. The offline training and inference commands above continue to work; retraining now writes both learned models. For offline completion, supply the same code-prefix request to run-atlas.mjs. Retain a backup of the screened corpus, notices, source and weights. Full model or compiler support for every language, algorithm, integration or future platform is not guaranteed.
+
+The completion decoder checks balanced bracket types, stops when it closes an input group, and prevents obvious Python colon placement errors. It does not replace a real language parser or compiler; every continuation remains an explicitly unverified draft.

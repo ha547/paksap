@@ -335,3 +335,11 @@ test('Typed expression compiler validates arbitrary ASTs, types, names and short
   }
   assert.equal(n,32);
 });
+
+test('Learned decoder stops at the input closing delimiter and rejects invalid structural continuations',()=>{
+  const t=makeSequenceTrainer();
+  for(let i=0;i<200;i++)t.observe(['boundary-'+i,'Python','','','','','','if sum(values):\n    return 1',[],'Core']);
+  const m=t.finish();
+  assert.equal(nextTokens(m,'Python','def total(values):\n    return sum(values')?.code,'def total(values):\n    return sum(values)');
+  assert.equal(nextTokens(m,'Python','return sum(values))'),null);
+});
