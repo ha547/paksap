@@ -17,6 +17,9 @@ export const clientCode=String.raw`const config = await (await fetch('/config.js
 const $ = id => document.getElementById(id);
 const brand = $('brand'), heading = $('heading'), subtitle = $('subtitle'), cards = $('cards'), detail = $('detail'), filters = $('filters');
 let token = '', user = null, filter = 'all', query = '', activeVideo = null, currentRecords = [], cart = new Map(), refreshTimer;
+let currentEntity=config.entities?.[0]?.key, offset=0, generation=0, referenceNames=new Map();
+const isCustom=config.kind==='custom';
+function recordEndpoint(id='',entity=currentEntity){return '/api/records'+(id?'/'+id:'')+(isCustom?'?entity='+encodeURIComponent(entity):'');}
 const modal = $('modal'), modalBody = $('modalBody');
 document.title = config.title; brand.textContent = config.title;
 heading.textContent = config.heading; subtitle.textContent = config.subtitle;
@@ -44,7 +47,7 @@ function field(label, name, type = 'text', value = '', options = []) {
   if (type === 'long') input = el('textarea');
   else if (type === 'choice') { input = el('select'); for (const value of options) { const o = el('option',value);o.value = value;input.append(o); } }
   else { input = el('input'); input.type = type; }
-  input.name = name; if(type !== 'file') input.value = value ?? '';
+  input.name = name; input.setAttribute('aria-label',label); if(type !== 'file') input.value = value ?? '';
   if(type === 'number') input.step = 'any';
   wrap.append(input); return {wrap,input};
 }
@@ -67,10 +70,15 @@ function authDialog() {
   form.onsubmit=e=>{e.preventDefault();submit('login');};
 }
 $('account').onclick=authDialog;
-$('searchForm').onsubmit=e=>{e.preventDefault();query=$('search').value.trim();activeVideo=null;detail.hidden=true;load();};
-function selectFilter(id) { filter=id;activeVideo=null;detail.hidden=true;renderFilters();load(); }
+$('searchForm').onsubmit=e=>{e.preventDefault();query=$('search').value.trim();offset=0;activeVideo=null;detail.hidden=true;load();};
+function selectFilter(id) { filter=id;offset=0;activeVideo=null;detail.hidden=true;renderFilters();load(); }
 function renderFilters() {
   filters.replaceChildren();
+  if(isCustom){
+    const navigation=el('div',null,'actions');navigation.setAttribute('aria-label','Collections');navigation.style.width='100%';
+    for(const entity of config.entities){const b=button(entity.label,()=>switchEntity(entity));b.setAttribute('aria-pressed',String(entity.key===currentEntity));navigation.append(b);}
+    filters.append(navigation);
+  }
   const options=config.kind==='video'?[['all','Explore'],['popular','Popular'],['following','Following'],['saved','Saved'],['mine','My uploads']]:
     [['all','All '+config.plural],...((config.fields||[]).find(f=>f.type==='choice')?.options||[]).map(v=>[v,v])];
   for(const [id,label] of options){const b=button(label,()=>selectFilter(id)); b.setAttribute('aria-pressed',String(filter===id));filters.append(b);}
@@ -81,10 +89,33 @@ function stats(data) {
   if(config.kind==='video')return;
   if(config.kind==='chat')return;
   const metrics=[['Records',data.total??data.records.length]];
-  for(const f of config.fields||[]) if(f.type==='number') metrics.push(['Total '+f.label,data.records.reduce((n,r)=>n+(Number(r.values[f.key])||0),0).toLocaleString(undefined,{maximumFractionDigits:2})]);
+  for(const f of config.fields||[]) if(f.type==='number') metrics.push(['Total '+f.label,(data.totals?.[f.key]??data.records.reduce((n,r)=>n+(Number(r.values[f.key])||0),0)).toLocaleString(undefined,{maximumFractionDigits:2})]);
   for(const [label,value] of metrics.slice(0,4)){const box=el('div',null,'stat');box.append(el('strong',String(value)),el('span',label,'meta'));$('stats').append(box);}
 }
+function switchEntity(entity){
+  currentEntity=entity.key;config.fields=entity.fields;config.singular=entity.singular;config.plural=entity.label.toLowerCase();
+  heading.textContent=entity.label;$('create').textContent='Add '+entity.singular;filter='all';offset=0;query='';$('search').value='';renderFilters();load();
+}
+async function loadCustom(){
+  const turn=++generation,selected=currentEntity;
+  if(!user){currentRecords=[];referenceNames.clear();noResults('Sign in to see your private collections.');$('stats').replaceChildren();$('heroActions').replaceChildren();return;}
+  try{
+    const data=await api(recordEndpoint()+'&q='+encodeURIComponent(query)+'&filter='+encodeURIComponent(filter==='all'?'':filter)+'&offset='+offset+'&limit=100');
+    const refFields=config.fields.filter(f=>f.type==='ref'), lookups=new Map();
+    if(turn!==generation)return;
+    const refs=new Map();
+    for(const r of data.records)for(const f of refFields)if(r.values[f.key])refs.set(r.values[f.key],f.ref);
+    await Promise.all([...refs].map(async ([key,entity])=>{try{const item=await api(recordEndpoint(key,entity));const schema=config.entities.find(e=>e.key===entity);lookups.set(key,String(item.values[schema.fields[0].key]??key));}catch{lookups.set(key,'Unavailable reference');}}));
+    if(turn!==generation||selected!==currentEntity)return;
+    referenceNames=lookups;currentRecords=data.records;renderRecords(data);stats(data);
+    const actions=$('heroActions');actions.replaceChildren(button('Export page CSV',csv));
+    if(data.total>data.limit){const previous=button('Previous',()=>{offset=Math.max(0,offset-data.limit);load();});previous.disabled=!offset;const next=button('Next',()=>{offset+=data.limit;load();});next.disabled=offset+data.limit>=data.total;actions.append(previous,el('span',(offset+1)+'–'+Math.min(offset+data.limit,data.total)+' of '+data.total,'meta'),next);}
+    alert('');
+  }catch(error){if(turn===generation)alert(error.message,true);}
+}
+function displayValue(field,value){if(value==null)return '';return field.type==='ref'?(referenceNames.get(value)||value):field.type==='boolean'?(value?'Yes':'No'):value;}
 async function load() {
+  if(isCustom)return loadCustom();
   try {
     if(config.kind==='video'){
       const data=await api('/api/videos?q='+encodeURIComponent(query)+'&filter='+encodeURIComponent(filter));renderVideos(data);
@@ -147,26 +178,65 @@ function renderRecords(data){
   if(!data.records.length){noResults(config.privateRecords&&!user?'Sign in to see your records.':'No '+config.plural+' yet.');return;}
   for(const r of data.records){
     const node=el('article',null,'card'), content=el('div',null,'card-body'), first=config.fields[0];
-    content.append(el('h3',String(r.values[first.key]??config.singular)),el('p',r.author+' · '+new Date(r.created).toLocaleString(),'meta'));
-    for(const field of config.fields.slice(1)){const v=r.values[field.key];if(v!==''&&v!=null){const p=el('p',null);p.append(el('strong',field.label+': '),document.createTextNode(String(v)));content.append(p);}}
+    content.append(el('h3',String(displayValue(first,r.values[first.key])??config.singular)),el('p',r.author+' · '+new Date(r.created).toLocaleString(),'meta'));
+    for(const field of config.fields.slice(1)){const v=r.values[field.key];if(v!==''&&v!=null){const p=el('p',null);p.append(el('strong',field.label+': '),document.createTextNode(String(displayValue(field,v))));content.append(p);}}
     const actions=el('div',null,'actions');
     if(config.kind==='store')actions.append(button('Add to cart',()=>{const amount=cart.get(r.id)||0;if(amount>=r.values.stock){alert('No more in stock.',true);return;}cart.set(r.id,amount+1);renderCart();alert('Added to cart.');},'primary'));
-    if(user?.id===r.owner){actions.append(button('Edit',()=>recordDialog(r)),button('Remove',async()=>{if(!confirm('Remove this record?'))return;try{await api('/api/records/'+r.id,'DELETE');await load();}catch(error){alert(error.message,true);}},'danger'));}
+    if(user?.id===r.owner){actions.append(button('Edit',()=>recordDialog(r)),button('Remove',async()=>{if(!confirm('Remove this record?'))return;try{await api(recordEndpoint(r.id),'DELETE');await load();}catch(error){alert(error.message,true);}},'danger'));}
     content.append(actions);node.append(content);cards.append(node);
   }
 }
 function recordDialog(record=null){
+  if(isCustom)return customDialog(record);
   if(!requireSigned())return;show((record?'Edit ':'Add ')+config.singular);
   const form=el('form',null,'stack'), fields=[];
   for(const f of config.fields){const item=field(f.label,f.key,f.type,record?.values[f.key]??(f.type==='choice'?f.options[0]:''),f.options);item.input.required=!!f.required||f.type==='number';if(f.min!==undefined)item.input.min=f.min;if(f.integer)item.input.step='1';fields.push([f.key,item.input]);form.append(item.wrap);}
   const status=el('p','','muted'), submit=el('button',record?'Save changes':'Create','primary');submit.type='submit';form.append(status,submit);modalBody.append(form);
   form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{const values=Object.fromEntries(fields.map(([k,v])=>[k,v.value]));await api('/api/records'+(record?'/'+record.id:''),record?'PUT':'POST',values);modal.close();await load();}catch(error){status.textContent=error.message;}finally{submit.disabled=false;}};
 }
+async function customDialog(record=null){
+  if(!requireSigned())return;
+  const entity=config.entities.find(e=>e.key===currentEntity);
+  show((record?'Edit ':'Add ')+entity.singular);
+  const status=el('p','Loading fields…','muted');modalBody.append(status);
+  try{
+    const form=el('form',null,'stack'), inputs=[];
+    for(const f of entity.fields){
+      const existing=record?.values[f.key]??'';
+      let item;
+      if(f.type==='ref'||f.type==='boolean'||f.type==='choice'){
+        item=field(f.label,f.key,'choice','',[]);const select=item.input;
+        if(!f.required||f.type==='ref'||f.type==='boolean'){const blank=el('option',f.required?'Choose…':'None');blank.value='';select.append(blank);}
+        if(f.type==='ref'){
+          const target=config.entities.find(e=>e.key===f.ref);
+          const list=await api(recordEndpoint('',f.ref)+'&limit=300');
+          for(const r of list.records){const option=el('option',String(r.values[target.fields[0].key]??r.id));option.value=r.id;select.append(option);}
+          if(existing&&!list.records.some(r=>r.id===existing)){const r=await api(recordEndpoint(existing,f.ref));const option=el('option',String(r.values[target.fields[0].key]??r.id));option.value=r.id;select.append(option);}
+          if(list.total>300)item.wrap.append(el('span','Showing 300 most recent records.','meta'));
+          if(!list.total)item.wrap.append(el('span','Create a '+target.singular+' first.','meta'));
+        }else{
+          for(const value of f.type==='boolean'?['true','false']:f.options){const option=el('option',f.type==='boolean'?(value==='true'?'Yes':'No'):value);option.value=value;select.append(option);}
+        }
+        select.value=String(existing??'');
+      }else{
+        item=field(f.label,f.key,f.type,existing);
+        if(f.integer)item.input.step='1';
+      }
+      item.input.required=!!f.required;inputs.push([f.key,item.input]);form.append(item.wrap);
+    }
+    if(currentEntity!==entity.key||!modal.open)return;
+    const submit=el('button',record?'Save changes':'Create','primary');submit.type='submit';status.textContent='';form.append(status,submit);modalBody.replaceChildren(form);
+    form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{
+      const values=Object.fromEntries(inputs.map(([key,input])=>[key,input.value]));
+      await api(recordEndpoint(record?.id||'',entity.key),record?'PUT':'POST',values);modal.close();offset=0;await load();
+    }catch(error){status.textContent=error.message;}finally{submit.disabled=false;}};
+  }catch(error){status.textContent=error.message;}
+}
 function csv(){
   const sanitize=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
   const columns=config.fields.map(f=>f.label);
-  const text=[columns.map(sanitize).join(','),...currentRecords.map(r=>config.fields.map(f=>sanitize(r.values[f.key])).join(','))].join('\n');
-  const link=el('a');link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));link.download='records.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  const text=[columns.map(sanitize).join(','),...currentRecords.map(r=>config.fields.map(f=>sanitize(displayValue(f,r.values[f.key]))).join(','))].join('\n');
+  const link=el('a');link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));link.download=(isCustom?currentEntity:'records')+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 function renderCart(){
   const hero=$('heroActions');hero.replaceChildren(button('Cart ('+[...cart.values()].reduce((a,b)=>a+b,0)+')',cartDialog,'primary'),button('My orders',ordersDialog));
@@ -220,8 +290,9 @@ else if(config.kind==='site')landing();
 else {
   $('create').onclick=config.kind==='video'?uploadDialog:()=>recordDialog();
   renderFilters();renderAccount();
+  if(isCustom)heading.textContent=config.entities[0].label;
   if(config.kind==='store')renderCart();
-  else if(!['video','chat'].includes(config.kind))$('heroActions').append(button('Export CSV',csv));
+  else if(!['video','chat','custom'].includes(config.kind))$('heroActions').append(button('Export CSV',csv));
   await load();
   if(config.kind==='chat')refreshTimer=setInterval(()=>{if(!modal.open&&!document.hidden)load();},3000);
 }

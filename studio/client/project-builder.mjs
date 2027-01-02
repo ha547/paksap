@@ -1,5 +1,6 @@
 // Project synthesis: an explicit feature graph selects original, reusable components.
 // Generated programs are returned as source files; OPLEAI never runs them.
+import {compileSchema} from './schema-compiler.mjs';
 import {serverCode} from './project-runtime.mjs';
 import {styleCode,htmlCode,clientCode} from './project-ui.mjs';
 const text=(key,label,required=false)=>({key,label,type:'text',required});
@@ -29,7 +30,7 @@ export function projectIntent(prompt){
   if(/^(?:youtube|video sharing(?: platform)?|video streaming(?: platform)?|whatsapp|instagram|facebook|amazon)(?:\s*\.|\s*)$/.test(s))return true;
   const action=/\b(?:make|create|build|develop|design|generate|implement|write|want|need|clone|construct)\b/.test(s);
   const project=/\b(?:app(?:lication)?|website|web site|platform|system|portal|dashboard|store|marketplace|project|management|youtube|whatsapp|instagram|facebook|netflix|amazon|quiz|exam|game|blog|portfolio|api server)\b/.test(s);
-  return action&&project;
+  return action&&(project||/\b(?:entities|collections|tables|data models)\s*:/.test(s));
 }
 function chooseKind(prompt){
   const p=prompt.toLowerCase();
@@ -85,12 +86,17 @@ function customFields(prompt){
 const safeThemes={blue:'#245ac9',purple:'#6941c6',violet:'#6941c6',orange:'#b64c12',slate:'#42566e',red:'#b9394c',black:'#313847'};
 function spec(prompt){
   if(!projectIntent(prompt))return null;
-  const kind=chooseKind(prompt), cfg={kind,...clone(configs[kind])};
+  const schema=compileSchema(prompt);
+  const kind=schema?'custom':chooseKind(prompt), cfg={kind,...clone(configs[kind]||configs.records)};
+  if(schema){
+    const first=schema.entities[0];
+    Object.assign(cfg,{title:'Custom Workspace',heading:'Manage your collections',subtitle:'Organize related information in one private workspace.',singular:first.singular,plural:first.label.toLowerCase(),fields:first.fields,entities:schema.entities,inferredSchema:schema.inferred,privateRecords:true,features:['Custom collections: '+schema.entities.map(e=>e.label).join(', '),'Typed fields and server-side validation','Private accounts and persistent CRUD API','Collection navigation, search, filters and pagination','Reference integrity and unique field validation','Record totals and current-page CSV export']});
+  }
   const title=/\b(?:named|called|name it|rename it to|rename to)\s+["“']([^"”'\n]{2,70})["”']/ig;
   const found=[...prompt.matchAll(title)].at(-1);
   if(found){const t=cleanTitle(found[1]);if(t)cfg.title=t;}
   // Product names are interpreted as capability classes, never as copied branding.
-  if(/\b(?:youtube|facebook|instagram|whatsapp|netflix|amazon)\b/i.test(cfg.title))cfg.title=configs[kind].title;
+  if(/\b(?:youtube|facebook|instagram|whatsapp|netflix|amazon)\b/i.test(cfg.title))cfg.title=(configs[kind]||configs.records).title;
   const color=/\b(?:theme|accent|color|colour)\s*(?:to|is|:)?\s*(blue|purple|violet|orange|slate|red|black)\b/ig;
   cfg.accent=safeThemes[[...prompt.matchAll(color)].at(-1)?.[1]?.toLowerCase()]||safeThemes.blue;
   if(['records','inventory','education','booking','expense','task','library','social','chat'].includes(kind)){
@@ -124,12 +130,15 @@ function notes(config,prompt){
     education:'Basic private student records, not a complete school management or certification system.',
     social:'Text-post feed, not third-party social network integration, image hosting or an automatic moderation system.'
   };
+  if(config.kind==='custom')return 'A working custom data application with the listed collections and fields. '+(config.inferredSchema?'The field structure was inferred; edit config.json or specify exact fields. ':'')+'The reference picker shows the most recent 300 records per collection. Specialized calculations, third-party services and workflows not listed are not implemented. Uses Node.js and HTML/CSS/JavaScript.';
   let result=limitations[config.kind]||'A single-server CRUD starter. It covers the listed features, not every possible project-specific requirement.';
   if(/\b(?:python|django|flask|java|kotlin|rust|golang|typescript|c\+\+|swift|php)\b/i.test(prompt)&&config.kind!=='site')result+=' The complete project uses Node.js and HTML/CSS/JavaScript; the alternate stack is not implemented.';
   return result;
 }
 function readme(config,limitations){
-  return '# '+config.title+'\n\nOriginal software project generated on your device by OPLEAI.\n\n## Run locally\n\n1. Extract all files into one folder.\n2. Install Node.js 22 or newer if needed.\n3. Run: node server.mjs\n4. Open the address shown in the terminal (usually http://localhost:8080/).\n\nNo npm packages or external services are required. To run the included test: node --test test.mjs\n\n## Included features\n\n'+config.features.map(x=>'- '+x).join('\n')+'\n\n## Project files\n\n- server.mjs — built-in HTTP server, storage and API routes\n- config.json — editable app data, settings and fields\n- index.html — original page structure\n- app.js — interactive browser logic\n- styles.css — responsive styling\n- test.mjs — local health, authentication and data smoke test\n\n## Before deploying publicly\n\n'+limitations+'\n\nThe server listens only on the local machine by default. For a real shared service, use a properly configured TLS reverse proxy, access rules, tested storage/backups, moderation and resource monitoring. Configure HOST, PORT, DATA_DIR and MAX_VIDEO_BYTES as needed. The starter is not a security or scalability guarantee.\n\nOnly upload videos or content that you own or have permission to share. Review and test all source before going live.\n';
+  const schema=config.entities?'\n## Collections\n\n'+config.entities.map(e=>'- '+e.label+' (/api/records?entity='+e.key+'): '+e.fields.map(f=>f.label+' ('+f.type+(f.ref?' → '+f.ref:'')+(f.required?', required':'')+(f.unique?', unique':'')+')').join(', ')).join('\n')+'\n':'';
+
+  return '# '+config.title+'\n\nOriginal software project generated on your device by OPLEAI.\n\n## Run locally\n\n1. Extract all files into one folder.\n2. Install Node.js 22 or newer if needed.\n3. Run: node server.mjs\n4. Open the address shown in the terminal (usually http://localhost:8080/).\n\nNo npm packages or external services are required. To run the included test: node --test test.mjs\n\n## Included features\n\n'+config.features.map(x=>'- '+x).join('\n')+schema+'\n\n## Project files\n\n- server.mjs — built-in HTTP server, storage and API routes\n- config.json — editable app data, settings and fields\n- index.html — original page structure\n- app.js — interactive browser logic\n- styles.css — responsive styling\n- test.mjs — local health, authentication and data smoke test\n\n## Before deploying publicly\n\n'+limitations+'\n\nThe server listens only on the local machine by default. For a real shared service, use a properly configured TLS reverse proxy, access rules, tested storage/backups, moderation and resource monitoring. Configure HOST, PORT, DATA_DIR and MAX_VIDEO_BYTES as needed. The starter is not a security or scalability guarantee.\n\nOnly upload videos or content that you own or have permission to share. Review and test all source before going live.\n';
 }
 const testCode=String.raw`import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -153,6 +162,18 @@ test('local service starts and protected routes work',async t=>{
   if(config.kind==='video') {
     assert.equal((await fetch(base+'/api/videos')).status,200);
     assert.equal((await fetch(base+'/api/videos',{method:'POST',headers:{'Content-Type':'video/mp4'},body:'not a video'})).status,401);
+  }else if(config.kind==='custom'){
+    const entity=config.entities[0];
+    const endpoint='/api/records?entity='+encodeURIComponent(entity.key);
+    assert.equal((await fetch(base+endpoint)).status,401);
+    const list=await (await fetch(base+endpoint,{headers:{Authorization:'Bearer '+auth.token}})).json();assert.equal(list.total,0);
+    assert.equal((await fetch(base+'/api/records?entity=unknown',{headers:{Authorization:'Bearer '+auth.token}})).status,404);
+    const standalone=config.entities.find(e=>e.fields.every(f=>f.type!=='ref'));
+    if(standalone){
+      const values=Object.fromEntries(standalone.fields.map(f=>[f.key,f.type==='choice'?f.options[0]:f.type==='number'?2:f.type==='date'?'2030-01-01':f.type==='email'?'test@example.test':f.type==='boolean'?true:'Test record']));
+      const endpoint='/api/records?entity='+encodeURIComponent(standalone.key);
+      assert.equal((await fetch(base+endpoint,json('POST',values,auth.token))).status,201);
+    }
   }else if(!['quiz','site','game'].includes(config.kind)){
     const values=Object.fromEntries(config.fields.map(f=>[f.key,f.type==='choice'?f.options[0]:f.type==='number'?Math.max(f.min||0,2):'Test record']));
     const response=await fetch(base+'/api/records',json('POST',values,auth.token));assert.equal(response.status,201);

@@ -127,7 +127,81 @@ function fieldValues(payload) {
   }
   return result;
 }
+// Schema-defined collections share the authentication and atomic storage layer.
+function collectionValues(entity,payload,next,owner,recordId) {
+  const values = {};
+  for(const f of entity.fields) {
+    const v = payload[f.key];
+    if(v === undefined || v === null || v === '') {
+      if(f.required) throw problem(400,'Required: '+f.label);
+      values[f.key] = null; continue;
+    }
+    let value;
+    if(f.type === 'number') {
+      value = Number(v);
+      if(!['number','string'].includes(typeof v) || !String(v).trim() || !Number.isFinite(value) || Math.abs(value)>1e12 || (f.integer&&!Number.isInteger(value))) throw problem(400,'Invalid '+f.label);
+    } else if(f.type === 'boolean') {
+      if(v===true||v==='true') value=true;
+      else if(v===false||v==='false') value=false;
+      else throw problem(400,'Invalid '+f.label);
+    } else if(f.type === 'choice') {
+      if(!f.options.includes(v))throw problem(400,'Invalid '+f.label);value=v;
+    } else if(f.type === 'ref') {
+      if(typeof v!=='string'||!next.records.some(r=>r.id===v&&r.entity===f.ref&&r.owner===owner))throw problem(400,'Choose an existing '+f.label);
+      value=v;
+    } else {
+      value=text(v,f.type==='long'?4000:180,f.required);
+      if(f.type==='email'&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))throw problem(400,'Invalid '+f.label);
+      if(f.type==='date'&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value))throw problem(400,'Invalid '+f.label);
+    }
+    if(f.unique&&next.records.some(r=>r.owner===owner&&r.entity===entity.key&&r.id!==recordId&&String(r.values[f.key]).toLowerCase()===String(value).toLowerCase()))throw problem(409,'Already exists: '+f.label);
+    values[f.key]=value;
+  }
+  return values;
+}
+async function collections(req,res,path,url) {
+  const user=requireUser(req);
+  const key=url.searchParams.get('entity');
+  const entity=config.entities.find(e=>e.key===key);
+  if(!entity)throw problem(404,'Collection not found');
+  const match=path.match(/^\/api\/records\/([a-f0-9]{32})$/);
+  if(path==='/api/records'&&req.method==='GET') {
+    const q=(url.searchParams.get('q')||'').toLowerCase().slice(0,180),filter=(url.searchParams.get('filter')||'').slice(0,100);
+    const limit=Math.max(1,Math.min(300,Math.trunc(Number(url.searchParams.get('limit'))||100)));
+    const offset=Math.max(0,Math.min(100000,Math.trunc(Number(url.searchParams.get('offset'))||0)));
+    const all=db.records.filter(r=>r.entity===key&&r.owner===user.id);
+    const scope=all.filter(r=>(!q||Object.values(r.values).some(v=>String(v??'').toLowerCase().includes(q)))&&(!filter||Object.values(r.values).includes(filter)));
+    const totals=Object.fromEntries(entity.fields.filter(f=>f.type==='number').map(f=>[f.key,scope.reduce((sum,r)=>sum+(Number(r.values[f.key])||0),0)]));
+    return send(res,200,{records:scope.reverse().slice(offset,offset+limit),total:scope.length,totals,offset,limit});
+  }
+  if(match&&req.method==='GET'){
+    const record=db.records.find(r=>r.id===match[1]&&r.entity===key&&r.owner===user.id);
+    if(!record)throw problem(404,'Record not found');return send(res,200,record);
+  }
+  if(path==='/api/records'&&req.method==='POST') {
+    const payload=await body(req);
+    const record=await mutate(next=>{
+      if(next.records.length>=100000)throw problem(507,'Record storage is full');
+      const values=collectionValues(entity,payload,next,user.id);
+      const r={id:id(),entity:key,owner:user.id,author:user.name,values,created:now(),updated:now()};next.records.push(r);return r;
+    });return send(res,201,record);
+  }
+  if(match&&['PUT','DELETE'].includes(req.method)) {
+    const payload=req.method==='PUT'?await body(req):null;
+    const result=await mutate(next=>{
+      const index=next.records.findIndex(r=>r.id===match[1]&&r.entity===key&&r.owner===user.id);
+      if(index<0)throw problem(404,'Record not found');
+      if(req.method==='DELETE'){
+        if(next.records.some(r=>r.owner===user.id&&r.id!==match[1]&&config.entities.find(e=>e.key===r.entity)?.fields.some(f=>f.type==='ref'&&f.ref===key&&r.values[f.key]===match[1])))throw problem(409,'This record is referenced by another record');
+        next.records.splice(index,1);return {ok:true};
+      }
+      const values=collectionValues(entity,payload,next,user.id,match[1]);return Object.assign(next.records[index],{values,updated:now()});
+    });return send(res,200,result);
+  }
+  return false;
+}
 async function records(req, res, path, url) {
+  if(config.kind==='custom')return collections(req,res,path,url);
   const user = who(req);
   if (req.method === 'GET' && path === '/api/records') {
     const q = (url.searchParams.get('q') || '').toLowerCase().slice(0, 180);

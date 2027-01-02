@@ -103,6 +103,7 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await fetch(host+'/opleai/assets/model.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-builder.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/schema-compiler.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-runtime.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-zip.mjs')).status,200);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json',{headers:{cookie}})).status,200);
@@ -242,4 +243,54 @@ test('Generated video-sharing project has protected uploads, range streaming and
   const stored=JSON.parse(readFileSync(join(data,'store.json'),'utf8'));assert.equal(stored.videos.length,1);assert.doesNotMatch(JSON.stringify(stored),/test-password-1/);
   await call('/api/videos/'+v.id,{method:'DELETE',headers:{Authorization:'Bearer '+a.token}});
   await call(v.media,{},404);
+});
+
+test('Schema compiler composes arbitrary collections, typed fields and relationships beyond predefined kinds',()=>{
+  const a:any=generateProject('Build a custom laboratory app named "Lab Track" with entities: samples(name, collected date, active boolean, barcode unique); results(sample ref samples, value number, measured date, status [Pending|Verified])');
+  assert.equal(a.kind,'custom');assert.equal(a.title,'Lab Track');
+  const cfg=JSON.parse(a.files.find((f:{name:string})=>f.name==='config.json').content);
+  assert.deepEqual(cfg.entities.map((e:any)=>e.key),['samples','results']);assert.equal(cfg.entities[1].fields[0].type,'ref');assert.equal(cfg.entities[1].fields[0].ref,'samples');
+  assert.equal(cfg.entities[0].fields[3].unique,true);assert.equal(cfg.entities[0].fields[1].type,'date');
+  assert.deepEqual(cfg.entities[1].fields[3].options,['Pending','Verified']);
+  for(const f of a.files)assert.equal(fixedCheck(f.content,true),'',f.name);
+  assert.equal(generateProject('Make a system to manage manuscripts, reviewers and issues')?.kind,'custom');
+  assert.equal(generateProject('Build an app with entities: instruments(serial unique, calibration date); technicians(name, email); maintenance(instrument ref instruments, technician ref technicians, cost number)')?.kind,'custom');
+  assert.throws(()=>generateProject('Build a project with entities: invoices(account ref accounts, amount number)'),/Unknown collection/);
+  assert.throws(()=>generateProject('Build a project with entities: documents(constructor, text)'),/field name/);
+});
+
+test('Custom generated application enforces data types, cross-collection references, access, search, totals and deletion rules',async t=>{
+  const pr:any=generateProject('Build an app with entities: suppliers(name, email required unique, active boolean); deliveries(supplier ref suppliers, quantity integer required, date required, status [Pending|Received])');
+  const folder=mkdtempSync(join(tmpdir(),'atlas-custom-'));
+  for(const file of pr.files)writeFileSync(join(folder,file.name),file.content);
+  const saved={PORT:process.env.PORT,HOST:process.env.HOST,DATA_DIR:process.env.DATA_DIR};
+  process.env.PORT='0';process.env.HOST='127.0.0.1';process.env.DATA_DIR=join(folder,'storage');
+  const app=await import(pathToFileURL(join(folder,'server.mjs')).href);
+  const base='http://127.0.0.1:'+await app.ready;
+  t.after(async()=>{await new Promise<void>(resolve=>app.server.close(()=>resolve()));for(const [k,v] of Object.entries(saved))if(v===undefined)delete process.env[k];else process.env[k]=v;rmSync(folder,{recursive:true,force:true});});
+  const req=async(path:string,status:number,method='GET',value?:any,token='')=>{const r=await fetch(base+path,{method,headers:{...(value!==undefined?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{})},...(value!==undefined?{body:JSON.stringify(value)}:{})});assert.equal(r.status,status,path);return r.json();};
+  const a=await req('/api/register',200,'POST',{name:'alpha_lab',password:'test-password-a'});
+  const b=await req('/api/register',200,'POST',{name:'beta_lab',password:'test-password-b'});
+  const suppliers='/api/records?entity=suppliers',deliveries='/api/records?entity=deliveries';
+  await req(suppliers,401);
+  await req(suppliers,400,'POST',{name:'North',email:'bad'},a.token);
+  const s=await req(suppliers,201,'POST',{name:'North',email:'north@example.test',active:true},a.token);
+  await req(suppliers,409,'POST',{name:'Duplicate',email:'NORTH@example.test'},a.token);
+  assert.equal((await req(suppliers,200,'GET',undefined,b.token)).total,0);
+  await req('/api/records/'+s.id+'?entity=suppliers',404,'GET',undefined,b.token);
+  await req(deliveries,400,'POST',{supplier:s.id,quantity:2,date:'2030-02-28',status:'Pending'},b.token);
+  await req(deliveries,400,'POST',{supplier:s.id,quantity:2.5,date:'2030-02-28',status:'Pending'},a.token);
+  await req(deliveries,400,'POST',{supplier:s.id,quantity:2,date:'2030-02-30',status:'Pending'},a.token);
+  const d=await req(deliveries,201,'POST',{supplier:s.id,quantity:2,date:'2030-02-28',status:'Pending'},a.token);
+  await req(deliveries,201,'POST',{supplier:s.id,quantity:3,date:'2030-02-28',status:'Received'},a.token);
+  const list=await req(deliveries+'&limit=1',200,'GET',undefined,a.token);
+  assert.equal(list.total,2);assert.equal(list.records.length,1);assert.equal(list.totals.quantity,5);
+  assert.equal((await req(deliveries+'&filter=Received',200,'GET',undefined,a.token)).total,1);
+  assert.equal((await req(suppliers+'&q=north',200,'GET',undefined,a.token)).records[0].id,s.id);
+  await req('/api/records/'+s.id+'?entity=suppliers',409,'DELETE',undefined,a.token);
+  await req('/api/records/'+d.id+'?entity=deliveries',200,'PUT',{supplier:s.id,quantity:4,date:'2030-02-28',status:'Received'},a.token);
+  assert.equal((await req(deliveries,200,'GET',undefined,a.token)).totals.quantity,7);
+  await req('/api/records/'+d.id+'?entity=deliveries',200,'DELETE',undefined,a.token);
+  assert.equal((await req(deliveries,200,'GET',undefined,a.token)).total,1);
+  const storage=JSON.parse(readFileSync(join(folder,'storage','store.json'),'utf8'));assert.equal(storage.records.length,2);
 });

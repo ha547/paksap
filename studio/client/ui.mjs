@@ -26,7 +26,7 @@ function choose(m){
   mode=m;const search=m==='search';
   $('find').setAttribute('aria-pressed',String(search));$('write').setAttribute('aria-pressed',String(!search));
   $('modelOptions').hidden=search;
-  $('prompt').placeholder=search?'Find a Python function that merges overlapping calendar bookings…':'Build a video-sharing platform, online store, or Python function…';
+  $('prompt').placeholder=search?'Find a Python function that merges overlapping calendar bookings…':'Build a custom app with entities: clients(name, email); visits(client ref clients, date)…';
   $('send').firstChild.nodeValue=search?'Search ':'Generate ';
   $('helper').textContent=search?'Search by feature, algorithm or language':'Your prompt stays on this device';
 }
@@ -118,7 +118,7 @@ async function submit(){
       if(!p.generation||!project?.files?.length||project.files.some(f=>inspect(f.content,f.language,p,true))||inspect(project.summary,'HTML + CSS + JavaScript',p,true))throw Error(refused);
       history=[{role:'user',content:project.request.slice(0,5000)},{role:'assistant',content:project.summary}];scope=lang;
       $('prior').textContent=text;$('prior').hidden=false;$('prompt').value='';
-      $('prompt').placeholder='Ask to rename the project, change its theme or customize fields…';
+      $('prompt').placeholder='Ask to rename the project, change its theme, or define new collections and fields…';
       out.project(project);status('Full project assembled. Download the ZIP to get every file.');
     }else if(response?.type==='example'){
       const matches=response.rows.filter(r=>!inspect(r[7],r[1],p,true)&&!inspect(r[6],r[1],p));

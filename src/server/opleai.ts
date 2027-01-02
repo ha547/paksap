@@ -175,9 +175,9 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/opleai/assets/:name',(req,res)=>{
     const name=req.params.name;
-    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','composer.mjs','atlas-weights.json','project-builder.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
+    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','composer.mjs','atlas-weights.json','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
     headers(res);
-    if(['model.mjs','atlas-weights.json','atlas-model.mjs','composer.mjs','project-builder.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
+    if(['model.mjs','atlas-weights.json','atlas-model.mjs','composer.mjs','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
     if(name==='atlas-weights.json'){
       if(!atlasModel)return res.sendStatus(503);
       return res.json(atlasModel);
