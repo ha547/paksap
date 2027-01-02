@@ -18,7 +18,7 @@
     "test:p2p-hook": "node --import tsx --test tests/p2p-hook-integration.test.ts",
     "release:readiness": "node scripts/release-readiness.mjs",
     "test:p2p-file": "node --import tsx --test tests/p2p-file-transfer.test.ts",
-    "test": "npm run test:pairing && node --import tsx --test tests/pairing-storage.test.ts tests/p2p-*.test.ts tests/server-hardening.test.ts tests/firebase-user-verification.test.ts tests/sqlite-persistence.test.ts tests/owned-account.test.ts tests/device-backup.test.ts tests/account-form.test.ts tests/android-install.test.ts tests/installed-app.test.ts tests/chat-export.test.ts tests/theme.test.ts tests/social-protocol.test.ts tests/device-only-account.test.ts tests/youtube-reels.test.ts tests/youtube-player.test.ts tests/chatgpt-connector.test.ts tests/random-chat.test.ts",
+    "test": "npm run test:pairing && node --import tsx --test tests/pairing-storage.test.ts tests/p2p-*.test.ts tests/server-hardening.test.ts tests/opleai.test.ts tests/firebase-user-verification.test.ts tests/sqlite-persistence.test.ts tests/owned-account.test.ts tests/device-backup.test.ts tests/account-form.test.ts tests/android-install.test.ts tests/installed-app.test.ts tests/chat-export.test.ts tests/theme.test.ts tests/social-protocol.test.ts tests/device-only-account.test.ts tests/youtube-reels.test.ts tests/youtube-player.test.ts tests/chatgpt-connector.test.ts tests/random-chat.test.ts",
     "test:chatgpt": "node --import tsx --test tests/chatgpt-connector.test.ts",
     "test:owned-account": "node --import tsx --test tests/owned-account.test.ts",
     "test:browser": "node --import tsx scripts/verify-browser.mjs",

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive"><title>Workspace</title>
+<link rel="icon" href="/opleai/assets/icon.svg"><link rel="stylesheet" href="/opleai/assets/style.css">
+</head><body class="control">
+<header><div class="logo"><img src="/opleai/assets/icon.svg" alt="">OPLEAI</div><div class="bar"><span id="badge" class="pill">Checking</span><button id="leave" class="outline">Sign out</button></div></header>
+<main class="controlMain"><div class="resultTop"><div><div class="eyebrow">Private workspace</div>
+<h1>Public access</h1><div id="version" class="fine"></div></div><button class="danger" id="halt">Stop public access</button></div>
+<div role="status" id="status" class="progress"></div>
+<div class="tabbar"><div class="segment"><button id="settings" aria-pressed="true">Policy</button><button id="research" aria-pressed="false">Search &amp; code</button></div><small id="until"></small></div>
+<div id="rules" class="columns">
+<section class="card"><h2>Usage policy</h2>
+<label class="choice"><input type="checkbox" id="enabled">Open public access</label>
+<label class="choice"><input type="checkbox" id="generation">Allow on-device generation</label>
+<label class="block">Public notice<textarea id="notice" rows="3" maxlength="500"></textarea></label>
+<label class="block">Blocked words and phrases<textarea rows="5" id="phrases" maxlength="8100" placeholder="One phrase per line"></textarea></label>
+<p class="fine">Up to 100 phrases of 80 characters each. Rules are sent to public browsers. Never include secrets.</p>
+<h3>Block categories</h3><div id="categories" class="choices"></div>
+<h3>Block languages</h3><div id="languages" class="choices compact"></div>
+<div class="bar save"><button class="primary" id="save">Save &amp; apply</button><button class="quiet" id="reload">Reload saved</button></div>
+</section><div class="stack"><section class="card"><h2>Test a rule</h2>
+<p class="fine">Compare a prompt or sample answer with your draft. This test runs locally.</p>
+<label class="block">Language<select id="testLang"></select></label>
+<label class="block">Text to check<textarea id="sample" rows="4" placeholder="Write a Python script to read a CSV file"></textarea></label>
+<label class="choice"><input type="checkbox" id="answer">Check as generated code</label>
+<div class="preview"><span>Published</span><strong id="published"></strong><span>Draft</span><strong id="draft"></strong></div>
+</section>
+<section class="card"><h2>How the controls work</h2>
+<p>Stop closes the hosted public library immediately. Open tabs check for changes every 15 seconds while active and before showing new results. Reopen by checking public access and saving.</p>
+<p>Baseline checks cover malicious code, credential theft, intrusion, covert monitoring and destructive actions. Editable rules add restrictions. Language detection and text checks can miss unsafe uses or block harmless ones.</p>
+<p>Public example access is checked on the server. Local generation runs on a visitor’s device, where a modified client can bypass browser checks. Stopping cannot recall downloads or copies.</p></section>
+</div></div>
+<section id="library" hidden class="card">
+<div class="resultTop"><h2>Owner workspace</h2><div class="eyebrow" id="count"></div></div>
+<p>Search the full collection independently of public rules and pauses. Third-party records have had syntax checks only. Code stays as text. Review it and the <a href="/opleai/notices/sources.txt" rel="noreferrer" target="_blank">source terms</a> before use.</p>
+<div class="toolbar"><div class="segment"><button id="find" aria-pressed="true">Search corpus</button><button id="write" aria-pressed="false">Local AI</button></div><select id="lang" aria-label="Coding language"></select></div>
+<label class="block">Coding request<textarea id="question" maxlength="5000" rows="4" placeholder="Describe a task in English or enter a record ID…"></textarea></label>
+<label class="choice" id="scan"><input id="all" type="checkbox">Search every matching collection, including code</label>
+<div id="scope" class="fine">A full scan can download about 56 MB and take a minute or longer.</div>
+<div class="options" id="modelOptions" hidden><select id="model" aria-label="Model size"><option value="small">Qwen Coder · 0.5B</option><option value="large">Qwen Coder · 1.5B</option></select><span id="size"></span></div>
+<div class="actions"><span id="hint">Read-only search</span><button id="go" class="primary">Search</button><button id="cancel" class="danger" hidden>Cancel</button></div>
+<div class="progress" id="progress" role="status"></div>
+<article class="output" id="output" hidden>
+ <div class="resultTop"><div><div class="eyebrow" data-label></div><h2 data-title></h2></div><div class="picks" data-choices></div></div>
+ <p data-question class="excerpt"></p>
+ <details data-full hidden><summary>Full request</summary><pre></pre></details>
+ <div class="editor"><div class="codeTools"><span>Code</span><div><button data-copy>Copy</button><button data-save>Download</button></div></div><pre data-code tabindex="0"></pre></div>
+ <p class="meta" data-foot></p>
+</article>
+
+</section>
+</main><script type="module" nonce="@@NONCE@@">const boot=@@BOOT@@;
+@@SOURCE@@
+</script></body></html>

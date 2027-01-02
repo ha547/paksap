@@ -1,3 +1,4 @@
+import {installOpleai} from './src/server/opleai.ts';
 import express from 'express';
 import { createRandomChatRouter } from './src/server/randomChat.ts';
 import {installSiteDownloads} from './src/server/siteDownloads.ts';
@@ -210,6 +211,7 @@ export async function createPaksapApp(pairingOptions: Partial<PairingEngineOptio
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  installOpleai(app);
   app.use(express.json({ limit: '128kb' }));
   app.use('/api/random', createRandomChatRouter());
   app.get('/random', (_req, res) => res.redirect(302, '/random.html'));

@@ -1,0 +1,27 @@
+# Sources and attribution
+
+The Core records and ten mini-projects were generated for this collection. They are synthetic examples with common coding patterns. This project makes no claim that every snippet is globally unique. The optional Expansion uses the following training datasets. Source labels on individual rows and the license files in this folder belong with any derivative export.
+
+## NVIDIA OpenCodeInstruct
+
+- Creator and data developer — NVIDIA Corporation. Released in 2025.
+- [Dataset and terms](https://huggingface.co/datasets/nvidia/OpenCodeInstruct) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode) · [Technical report](https://arxiv.org/abs/2504.04030)
+- Wasi Uddin Ahmad, Aleksander Ficek, Mehrzad Samadi, Jocelyn Huang, Vahid Noroozi, Somshubra Majumdar and Boris Ginsburg. *OpenCodeInstruct: A Large-scale Instruction Tuning Dataset for Code LLMs* (2025).
+- Revision `8f3ba5bafe4d6e8db46082cf7ae6741bc370604d`. The publisher’s collection has 5 million rows. The Expansion contains a filtered subset from five shards. Changes include selection by reported test scores, removal of code fences and judgment fields, Python compilation checks, selection of up to four assertion strings, normalization, deduplication, new IDs and topic labels.
+- License text is in `licenses/OpenCodeInstruct-CC-BY-4.0.txt`.
+
+## Microsoft NextCoderDataset
+
+- Copyright (c) Microsoft Corporation. [Dataset and terms](https://huggingface.co/datasets/microsoft/NextCoderDataset) · [Project](https://github.com/microsoft/NextCoder) · MIT.
+- Tushar Aggarwal, Swayam Singh, Abhijeet Awasthi, Aditya Kanade and Nagarajan Natarajan. *NextCoder: Robust Adaptation of Code LMs to Diverse Code Edits*. ICML 2025.
+- Dataset card revision observed at `924e23fa2fae2d2db568c3f8f18015b616a53715`. The actual inputs are six auto-converted training Parquet files, identified by SHA-256 in the manifest. Changes include single-block extraction, omission of repeated source programs and unchanged targets, parser checks, size limits, derived topics and new IDs. The prompt includes the incoming program.
+- The publisher describes synthetic tasks derived from filtered StarCoderData. The dataset label alone cannot establish every underlying snippet’s rights. Review provenance before redistribution or commercial deployment. Keep the notice in `licenses/NextCoder-MIT.txt`.
+
+## Gretel Synthetic Text to SQL
+
+- Creator — Gretel.ai. [Dataset and terms](https://huggingface.co/datasets/gretelai/synthetic_text_to_sql) · [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+- Revision `740ab236e64503fba51be1101df7a1be83bf455d`. Selected training records only. Changes include combining requests and SQL context, retaining SELECT statements that prepare against the extracted table definitions in SQLite, removing explanatory fields, adding IDs and filtering duplicates.
+- License text is in `licenses/Gretel-Apache-2.0.txt`.
+
+No source organization has endorsed CodeAtlas. These are dataset-level terms reported by the publishers. The Expansion is a modified selection, and third-party records can contain errors. Review applicable terms and examples for your intended use.
+

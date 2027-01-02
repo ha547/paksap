@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OPLEAI — Coding assistant | PAKSAP</title>
+<meta name="description" content="Find tested programming examples or write code in English with a coding model running in your own browser.">
+<link rel="canonical" href="https://paksap.com/opleai">
+<link rel="icon" href="/opleai/assets/icon.svg">
+<link rel="stylesheet" href="/opleai/assets/style.css">
+<script type="module" src="/opleai/assets/ui.mjs"></script></head>
+<body class="public">
+<header><a href="/opleai" class="logo"><img alt="" src="/opleai/assets/icon.svg">OPLEAI</a><div class="bar"><span id="badge" class="pill">Connecting</span><button id="openRules" class="quiet">Use policy</button><button id="new" class="outline"><span aria-hidden="true">＋</span> New chat</button></div></header>
+<main class="stage" id="stage">
+<section class="intro"><img src="/opleai/assets/icon.svg" alt="" class="symbol">
+<h1>What do you want to build?</h1>
+<p>Describe it in English. Find a tested example or generate code on your device.</p></section>
+<div id="unavailable" hidden class="paused"><h2>Service paused</h2><p id="pauseText"></p><button id="retry" class="outline">Check again</button></div>
+<section id="workspace" hidden>
+<div class="composer">
+<div class="toolbar"><div class="segment"><button class="mode" id="find" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Examples</button><button class="mode" id="write" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M10 3c.8 6 2 8 8 9-6 1-7.2 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 1v6M16 4h6"/></svg>Local AI</button></div>
+<select id="lang" aria-label="Programming language"></select></div>
+<label class="sr" for="prompt">Coding request</label>
+<textarea maxlength="5000" id="prompt" rows="4" spellcheck="false" placeholder="Find a Python function that merges overlapping calendar bookings…"></textarea>
+<div id="modelOptions" class="options" hidden><select id="model" aria-label="Model size"><option value="small">Qwen Coder · 0.5B</option><option value="large">Qwen Coder · 1.5B</option></select><span id="size"></span></div>
+<div class="actions"><span id="helper">Search by feature, algorithm or language</span><button class="primary" id="send">Search <span aria-hidden="true">↑</span></button><button class="danger" id="stop" hidden>Stop</button></div>
+</div>
+<div class="ideas" id="ideas">
+<button data-sample="Build a timed coding quiz with three questions in HTML, CSS and JavaScript.">Timed quiz</button>
+<button data-sample="Make a to-do app with local storage in HTML.">To-do app</button>
+<button data-sample="Write a Python function for an LRU cache.">Python cache</button>
+<button data-sample="Write a SQL query to rank teams with ties using dense rank.">SQL rankings</button>
+</div>
+<div class="progress" id="progress" aria-live="polite"></div>
+<p class="previous" id="prior" hidden></p>
+<article class="output" id="output" hidden>
+ <div class="resultTop"><div><div class="eyebrow" data-label></div><h2 data-title></h2></div><div class="picks" data-choices></div></div>
+ <p data-question class="excerpt"></p>
+ <div class="editor"><div class="codeTools"><span>Code</span><div><button data-copy>Copy</button><button data-save>Download</button></div></div><pre data-code tabindex="0"></pre></div>
+ <p class="meta" data-foot></p>
+</article>
+
+</section>
+</main>
+<footer><a href="/">PAKSAP</a><span>·</span><button id="openSources">Data &amp; models</button><span>·</span><span>Review code before you run it.</span></footer>
+<dialog id="rules"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Acceptable use</h2>
+<p id="notice"></p><p>Use OPLEAI for legitimate development on systems you are authorized to work with. No credential theft, malicious software, evasion, fraud, unauthorized access, surveillance or destructive tasks.</p>
+<p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>For generation, the browser downloads a model from Hugging Face. Processing uses your device’s battery, CPU and supported GPU. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
+<dialog id="sources"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Data &amp; models</h2>
+<p>Search uses the CodeAtlas Core collection of tested coding examples. Results are screened against the current policy. Local AI uses a separately pretrained Qwen2.5-Coder model with relevant examples when available. It can make mistakes.</p>
+<p><a href="https://huggingface.co/onnx-community/Qwen2.5-Coder-0.5B-Instruct" rel="noreferrer" target="_blank">Qwen Coder 0.5B</a> · <a href="https://huggingface.co/onnx-community/Qwen2.5-Coder-1.5B-Instruct" rel="noreferrer" target="_blank">Qwen Coder 1.5B</a></p>
+<p><a href="/opleai/notices/Transformers-LICENSE.txt" target="_blank" rel="noopener">Transformers.js</a> · <a href="/opleai/notices/ONNX-Runtime.txt" target="_blank" rel="noopener">ONNX Runtime</a> · <a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus notes</a></p></dialog>
+</body></html>

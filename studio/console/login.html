@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive"><title>Workspace</title>
+<link rel="icon" href="/opleai/assets/icon.svg"><link rel="stylesheet" href="/opleai/assets/style.css">
+</head><body class="access"><main class="card lock">
+<img class="symbol" src="/opleai/assets/icon.svg" alt=""><div class="eyebrow">Private workspace</div>
+<h1>Sign in</h1><p id="help">Use your access code and private key file.</p>
+<form id="enter" autocomplete="off">
+<label class="block">Access code<input type="password" id="code" required maxlength="128" autocomplete="off" autofocus></label>
+<label id="fileRow" class="block">Private key file<input type="file" accept=".txt,.key,text/plain" id="key" required></label>
+<label class="choice"><input type="checkbox" id="remember">Trust this browser for 7 days</label>
+<button id="submit" class="primary" type="submit">Unlock workspace</button>
+<div class="progress warn" role="alert" id="message"></div></form>
+<div class="fine">Sessions last 30 minutes. Signing out also removes trust from this browser.</div>
+</main>
+<script type="module" nonce="@@NONCE@@">const boot=@@BOOT@@;
+@@SOURCE@@
+</script></body></html>
