@@ -16,7 +16,7 @@ import {makeDataset} from '../../studio/tools/atlas-neural-train.mjs';
 
 type RuleSet={revision:number,enabled:boolean,generation:boolean,notice:string,phrases:string[],categories:string[],blockedLanguages:string[],updated:string};
 type Shelf={id:string,scope:string,lang:string,n:number,terms:string,file:string,offset:number,length:number};
-type Config={data:string,route:string,pepper:string,salt:string,proof:string,verifier:string};
+type Config={data:string,route:string,pepper:string,salt:string,verifier:string};
 const compress=promisify(brotliCompress);
 const hash=(msg:string)=>createHash('sha256').update(msg).digest('hex');
 const mac=(secret:string,msg:string)=>createHmac('sha256',secret).update(msg).digest('hex');
@@ -47,12 +47,12 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   const file=join(folder,'policy.json');
   const local=!!options.localTesting;
   const cookieName=local?'studio_session':'__Host-op-session';
-  const trustName=local?'studio_device':'__Host-op-device';
+  const legacyDeviceCookie=local?'studio_device':'__Host-op-device';
   const tokenOptions={sameSite:'strict' as const,secure:!local,httpOnly:true,path:'/'};
   let cfg:Config|undefined,all:Shelf[]=[],current={...defaults};
   try {
     const parsed=JSON.parse(options.config??process.env.OPLEAI_CONFIG??'{}');
-    if(['route','pepper','proof','salt','verifier','data'].every(k=>typeof parsed[k]==='string'&&/^[a-f0-9]{64}$/.test(parsed[k]))){
+    if(['route','pepper','salt','verifier','data'].every(k=>typeof parsed[k]==='string'&&/^[a-f0-9]{64}$/.test(parsed[k]))){
       cfg=parsed;
       all=JSON.parse(readFileSync(join(root,'catalog.json'),'utf8'));
       if(!all.length||all.some(x=>!/^s\d{3}\.bin$/.test(x.file)||!/^p\d{3}$/.test(x.id)))throw Error();
@@ -81,10 +81,6 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   function cookies(req:Request,name:string){
     const pair=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='));
     return pair?.slice(name.length+1)||'';
-  }
-  function approvedDevice(req:Request){
-    const [time,token]=cookies(req,trustName).split('.');
-    return cfg&&/^\d{13}$/.test(time)&&Number(time)>Date.now()&&same(token,mac(cfg.pepper,'remember:'+time+':'+cfg.proof+cfg.verifier));
   }
   function consolePage(res:Response,name:'login'|'panel',vars:any){
     const nonce=fresh();
@@ -265,9 +261,10 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
     sessions();
     const sid=hash(cookies(req,cookieName));
     const session=auth.get(sid);
+    if(cookies(req,legacyDeviceCookie))res.clearCookie(legacyDeviceCookie,tokenOptions);
     if(req.method==='GET'){
       if(session)consolePage(res,'panel',{csrf:session.csrf});
-      else consolePage(res,'login',{trusted:!!approvedDevice(req)});
+      else consolePage(res,'login',{});
       return;
     }
     if(req.method!=='POST'||req.headers.origin!==(local?'http://'+req.get('host'):'https://paksap.com')||req.get('X-Workspace')!=='1'||!req.is('application/json'))return res.sendStatus(403);
@@ -282,20 +279,15 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
         const ip=req.ip||req.socket.remoteAddress||'unknown';
         if(rateLimited(ip,7)||rateLimited('*',32))return res.status(429).json({error:'Too many attempts. Try again in ten minutes.'});
         const code=typeof b.code==='string'&&b.code.length<=128?b.code:'';
-        const validKey=approvedDevice(req)||same(hash(typeof b.key==='string'?b.key.trim():''),cfg.proof);
-        if(!validKey||!same(await verifyCode(code,cfg.salt),cfg.verifier))return res.status(401).json({error:'Access denied. Check your code and key.'});
+        if(!code||!same(await verifyCode(code,cfg.salt),cfg.verifier))return res.status(401).json({error:'Access denied. Check your access code.'});
         const token=fresh(),lifetime=30*60*1000;
         auth.delete(sid);auth.set(hash(token),{csrf:fresh(),until:Date.now()+lifetime});
         res.cookie(cookieName,token,{...tokenOptions,maxAge:lifetime});
-        if(b.remember===true){
-          const ttl=7*86400000,time=String(Date.now()+ttl);
-          res.cookie(trustName,time+'.'+mac(cfg.pepper,'remember:'+time+':'+cfg.proof+cfg.verifier),{...tokenOptions,maxAge:ttl});
-        }
         return res.json({ok:true});
       }
       if(!session||typeof b.csrf!=='string'||!same(b.csrf,session.csrf))return res.status(403).json({error:'Sign in again.'});
       if(b.op==='logout'){
-        auth.delete(sid);res.clearCookie(cookieName,tokenOptions);res.clearCookie(trustName,tokenOptions);
+        auth.delete(sid);res.clearCookie(cookieName,tokenOptions);
         return res.json({ok:true});
       }
       if(b.op==='read')return res.json({policy:current,until:session.until});

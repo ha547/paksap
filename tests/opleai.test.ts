@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {AddressInfo} from 'node:net';
-import {createHash,createHmac,createCipheriv,randomBytes,scryptSync} from 'node:crypto';
+import {createHmac,createCipheriv,randomBytes,scryptSync} from 'node:crypto';
 import {brotliCompressSync} from 'node:zlib';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,cpSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -30,8 +30,7 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   const path='/'+random().slice(0,12),key=random(),code=random(),pepper=random(),salt=random(),data=random();
   const config=JSON.stringify({data,pepper,salt,
     route:createHmac('sha256',pepper).update(path).digest('hex'),
-    verifier:scryptSync(code,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex'),
-    proof:createHash('sha256').update(key).digest('hex')});
+    verifier:scryptSync(code,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex')});
   mkdirSync(join(root,'shelves'));
   cpSync('studio/console',join(root,'console'),{recursive:true});
   cpSync('studio/client',join(root,'client'),{recursive:true});
@@ -64,20 +63,28 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   const login=await fetch(host+path,{headers});
   assert.match(login.headers.get('x-robots-tag')||'',/noindex/);
   assert.match(login.headers.get('cache-control')||'',/no-store/);
-  assert.doesNotMatch(await login.text(),/Stop public access/);
+  const page=await login.text();
+  assert.match(page,/type="password"/);
+  assert.doesNotMatch(page,/Stop public access|type="file"|key file|remember|trusted|@@BOOT@@/i);
+  const oldCookie='__Host-op-device=retired';
+  const legacy=await fetch(host+path,{headers:{...headers,cookie:oldCookie}});
+  assert.match(legacy.headers.getSetCookie()[0],/^__Host-op-device=;/);
+  assert.match(await legacy.text(),/Unlock workspace/);
   assert.equal((await post('read')).status,403);
   assert.equal((await post('part',{id:'p001'})).status,403);
-  assert.equal((await post('unlock',{code})).status,401);
-  assert.equal((await post('unlock',{code,key},{origin:'https://other.example'})).status,403);
+  assert.equal((await post('unlock',{key},{cookie:oldCookie})).status,401);
+  assert.equal((await post('unlock',{code},{origin:'https://other.example'})).status,403);
   assert.equal((await post('unlock',{key,code:'incorrect'})).status,401);
-  const ok=await post('unlock',{code,key,remember:true});
+  const ok=await post('unlock',{code});
   assert.equal(ok.status,200);
   const session=ok.headers.getSetCookie();
-  assert.equal(session.length,2);
+  assert.equal(session.length,1);
+  assert.match(session[0],/^__Host-op-session=.*Max-Age=1800/);
   for(const item of session){assert.match(item,/HttpOnly/);assert.match(item,/Secure/);assert.match(item,/SameSite=Strict/);}
   cookie=session[0].split(';')[0];
   const panel=await (await fetch(host+path,{headers:{...headers,cookie}})).text();
   assert.match(panel,/Stop public access/);
+  assert.match(panel,/data-offline/);
   assert.equal((await post('read')).status,403);
   csrf=/const boot=\{"csrf":"([a-f0-9]+)"\}/.exec(panel)![1];
   const {policy}=await (await post('read')).json();
@@ -122,15 +129,19 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await fetch(lib+'p000?revision=3')).status,503);
   assert.equal((await (await post('catalog')).json()).length,2);
   assert.deepEqual((await (await post('part',{id:'p001'})).json())[0],example);
-  const reopened=await serve(config);
+  const reopened=await serve(JSON.stringify({...JSON.parse(config),proof:key}));
+  const again=await fetch(reopened+path,{method:'POST',headers,body:JSON.stringify({op:'unlock',code})});
+  assert.equal(again.status,200);
   assert.equal((await (await fetch(reopened+'/api/opleai/state')).json()).enabled,false);
   assert.equal((await post('save',{policy:{...stopped.policy,enabled:true}})).status,200);
   assert.equal((await post('logout')).status,200);
   assert.equal((await post('read')).status,403);
+  for(let n=0;n<4;n++)assert.equal((await post('unlock',{})).status,401);
+  assert.equal((await post('unlock',{code})).status,429);
   const noConfig=await serve('{}');
   assert.equal((await fetch(noConfig+'/api/opleai/library/catalog?revision=1')).status,503);
   assert.equal((await fetch(noConfig+path,{headers})).status,404);
-  assert.ok(!readFileSync(join(folder,'policy.json'),'utf8').includes(key));
+  assert.ok(!readFileSync(join(folder,'policy.json'),'utf8').includes(code));
 });
 
 
