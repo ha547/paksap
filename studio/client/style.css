@@ -86,3 +86,6 @@ details{margin-top:13px;font-size:14px}details pre{padding:12px;background:#f0f4
   .controlMain .tabbar{margin:18px 0}.controlMain .bar{flex-wrap:wrap}.picks{gap:6px}dialog{padding:20px}
 }
 @media(max-width:370px){.mode svg{display:none}.segment button{font-size:12px}.actions{gap:6px}.toolbar select{max-width:36%}.public header{padding:12px}.public .quiet,.public .outline{padding:7px}.public .intro h1{font-size:26px}}
+
+
+.file-pick{font-size:12px;white-space:nowrap;border:1px solid var(--line);border-radius:8px;padding:6px 9px;background:#fff;min-height:32px}.file-pick[aria-pressed=true]{background:#e4ecff;color:#1c45a1;border-color:#b6cbff}.resultTop:has(.file-pick){flex-wrap:wrap;align-items:start}.resultTop:has(.file-pick) .picks{flex-basis:100%;margin-top:6px;justify-content:flex-start}

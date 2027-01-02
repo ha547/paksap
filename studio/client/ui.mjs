@@ -26,7 +26,7 @@ function choose(m){
   mode=m;const search=m==='search';
   $('find').setAttribute('aria-pressed',String(search));$('write').setAttribute('aria-pressed',String(!search));
   $('modelOptions').hidden=search;
-  $('prompt').placeholder=search?'Find a Python function that merges overlapping calendar bookings…':'Write a Python function that groups messages by sender…';
+  $('prompt').placeholder=search?'Find a Python function that merges overlapping calendar bookings…':'Build a video-sharing platform, online store, or Python function…';
   $('send').firstChild.nodeValue=search?'Search ':'Generate ';
   $('helper').textContent=search?'Search by feature, algorithm or language':'Your prompt stays on this device';
 }
@@ -113,7 +113,14 @@ async function submit(){
     // A fresh check is required before showing any generated content.
     await refresh(true);
     if(seq!==epoch||!p.enabled||p.revision!==revision)return;
-    if(response?.type==='example'){
+    if(response?.type==='project'){
+      const project=response.project;
+      if(!p.generation||!project?.files?.length||project.files.some(f=>inspect(f.content,f.language,p,true))||inspect(project.summary,'HTML + CSS + JavaScript',p,true))throw Error(refused);
+      history=[{role:'user',content:project.request.slice(0,5000)},{role:'assistant',content:project.summary}];scope=lang;
+      $('prior').textContent=text;$('prior').hidden=false;$('prompt').value='';
+      $('prompt').placeholder='Ask to rename the project, change its theme or customize fields…';
+      out.project(project);status('Full project assembled. Download the ZIP to get every file.');
+    }else if(response?.type==='example'){
       const matches=response.rows.filter(r=>!inspect(r[7],r[1],p,true)&&!inspect(r[6],r[1],p));
       if(!p.generation||!matches.length)throw Error(refused);
       out.examples(matches);status('Relevant existing corpus example, not newly generated code. Check that it meets your requirements.');

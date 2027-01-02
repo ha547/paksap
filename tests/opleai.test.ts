@@ -102,6 +102,9 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await post('save',{policy:{...policy,phrases:['hello'],generation:false}})).status,200);
   assert.equal((await fetch(host+'/opleai/assets/model.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/project-builder.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/project-runtime.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/project-zip.mjs')).status,200);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json',{headers:{cookie}})).status,200);
   assert.equal((await fetch(lib+'p000?revision=1')).status,409);
   assert.deepEqual(await (await fetch(lib+'p000?revision=2')).json(),[]);
@@ -169,4 +172,74 @@ test('Composed JavaScript code produces correct values across 150 distinct reque
     assert.equal(output,expected,prompt);assert.deepEqual(input,base);total++;
   }
   assert.equal(total,150);
+});
+
+import {generateProject,projectIntent} from '../studio/client/project-builder.mjs';
+import {projectZip} from '../studio/client/project-zip.mjs';
+import {pathToFileURL} from 'node:url';
+
+test('Broad project requests create original, policy-screened multi-file programs',()=>{
+  const cases:Record<string,string>={
+    'make youtube':'video','build an online store':'store','make whatsapp':'chat','build an inventory app':'inventory',
+    'create a student management system':'education','create a booking system':'booking','make an expense tracker app':'expense',
+    'build a task management app':'task','create a library management system':'library','build a social platform':'social',
+    'make a custom app with fields: title, price, notes':'records','build a timed quiz with 30 questions':'quiz',
+    'make tic tac toe game':'game','create a portfolio website':'site'
+  };
+  for(const [prompt,kind] of Object.entries(cases)){
+    const project:any=generateProject(prompt);
+    assert.equal(project.kind,kind,prompt);
+    assert.ok(project.files.length>=8);assert.ok(project.files.some((f:{name:string})=>f.name==='server.mjs'));
+    for(const file of project.files)assert.equal(fixedCheck(file.content,true),'',prompt+' '+file.name);
+    const zip=projectZip(project.files);assert.deepEqual([...zip.slice(0,4)],[80,75,3,4]);
+  }
+  const video:any=generateProject('make youtube');
+  assert.equal(video.title,'Frame Harbor');
+  const changed:any=generateProject('rename to "Cloud Lens" and theme orange',[{role:'user',content:'make youtube'}]);
+  assert.equal(changed.title,'Cloud Lens');assert.equal(JSON.parse(changed.files.find((f:{name:string})=>f.name==='config.json').content).accent,'#b64c12');
+  assert.equal(projectIntent('write a Python function that returns the sum'),false);
+  assert.ok(fixedCheck('<script src="//untrusted.example/main.js"></script>',true));
+  assert.equal(fixedCheck('<script type="module" src="/app.js"></script>',true),'');
+  assert.ok(inspect(video.files.find((f:{name:string})=>f.name==='server.mjs').content,'JavaScript',{enabled:true,blockedLanguages:[],phrases:[],categories:['network']},true));
+  assert.throws(()=>projectZip([{name:'../untrusted',content:'x'}]));
+});
+
+test('Generated video-sharing project has protected uploads, range streaming and real interactions',async t=>{
+  const pr:any=generateProject('make youtube'),folder=mkdtempSync(join(tmpdir(),'atlas-project-')),data=join(folder,'storage');
+  for(const file of pr.files)writeFileSync(join(folder,file.name),file.content);
+  const saved={PORT:process.env.PORT,HOST:process.env.HOST,DATA_DIR:process.env.DATA_DIR};
+  process.env.PORT='0';process.env.HOST='127.0.0.1';process.env.DATA_DIR=data;
+  const imported=await import(pathToFileURL(join(folder,'server.mjs')).href);
+  const port=await imported.ready;
+  t.after(async()=>{
+    await new Promise<void>(resolve=>imported.server.close(()=>resolve()));
+    for(const [key,value] of Object.entries(saved))if(value===undefined)delete process.env[key];else process.env[key]=value;
+    rmSync(folder,{recursive:true,force:true});
+  });
+  const base='http://127.0.0.1:'+port;
+  const json=(method:string,value:any,token='')=>({method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:value===undefined?undefined:JSON.stringify(value)});
+  const call=async(path:string,options:any={},status=200)=>{const r=await fetch(base+path,options);assert.equal(r.status,status,path);return r;};
+  assert.equal((await(await call('/api/health')).json()).project,'video');
+  const a=await(await call('/api/register',json('POST',{name:'video_creator',password:'test-password-1'}))).json();
+  const b=await(await call('/api/register',json('POST',{name:'video_viewer',password:'test-password-2'}))).json();
+  const content=Buffer.concat([Buffer.from([0x1a,0x45,0xdf,0xa3]),Buffer.alloc(96,4)]);
+  const upload=(bytes:Buffer,token=a.token)=>({method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'video/webm','X-Title':'Test%20video','X-Category':'Test'},body:bytes});
+  await call('/api/videos',upload(content,''),401);
+  await call('/api/videos',upload(Buffer.from('not video')),415);
+  const v=await(await call('/api/videos',upload(content),201)).json();
+  assert.equal((await(await call('/api/videos?q=Test')).json()).total,1);
+  const range=await call(v.media,{headers:{Range:'bytes=10-29'}},206);
+  assert.equal(range.headers.get('content-range'),'bytes 10-29/100');
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()),content.subarray(10,30));
+  await call(v.media,{headers:{Range:'bytes=999-'}},416);
+  const liked=await(await call('/api/videos/'+v.id+'/like',json('POST',undefined,b.token))).json();assert.equal(liked.likes,1);
+  const discussed=await(await call('/api/videos/'+v.id+'/comment',json('POST',{message:'Nice'},b.token))).json();assert.equal(discussed.comments[0].message,'Nice');
+  await call('/api/videos/'+v.id+'/save',json('POST',undefined,b.token));
+  await call('/api/videos/'+v.id+'/follow',json('POST',undefined,b.token));
+  assert.equal((await(await call('/api/videos?filter=saved',{headers:{Authorization:'Bearer '+b.token}})).json()).total,1);
+  assert.equal((await(await call('/api/videos?filter=following',{headers:{Authorization:'Bearer '+b.token}})).json()).total,1);
+  await call('/api/videos/'+v.id,{method:'DELETE',headers:{Authorization:'Bearer '+b.token}},403);
+  const stored=JSON.parse(readFileSync(join(data,'store.json'),'utf8'));assert.equal(stored.videos.length,1);assert.doesNotMatch(JSON.stringify(stored),/test-password-1/);
+  await call('/api/videos/'+v.id,{method:'DELETE',headers:{Authorization:'Bearer '+a.token}});
+  await call(v.media,{},404);
 });

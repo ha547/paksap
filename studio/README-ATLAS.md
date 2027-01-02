@@ -27,3 +27,9 @@ The output is code, not executed code. The offline script does not perform onlin
 ## Evaluation
 
 The live state endpoint exposes training record counts and held-out pair-ranking accuracy. This measures whether the learned score prefers the paired code over another held-out same-language candidate, not exact generation accuracy. The typed composer is checked using separate executable tests. It currently supports ordered numeric list filters/maps, sorting, deduplication, reductions, CSV export, and declared function connections in Python, JavaScript and TypeScript. Other languages and complex applications may be served as clearly labelled reference examples. For deployment, review the existing policy limitations and test real generated code before use.
+
+## Multi-file project generation
+
+The on-device project builder combines original Node.js server and browser modules with an editable project specification. It recognizes video-sharing, online stores, messaging, inventory, student records, booking, expense, task, library, social feeds, generic CRUD, quizzes, games and website starters. It generates a standard ZIP locally, never runs the returned code and applies the existing request/output policy to each source file. Brand names in requests identify functionality classes; projects use original names and designs.
+
+The video platform includes real upload validation, HTTP byte ranges, accounts, likes, comments, following, saved lists, search and persistent storage. It is a runnable single-server starter, not a global-scale video network. No adaptive transcoding, worldwide distribution, automatic content moderation or live video service is supplied. Other project categories likewise state their implemented scope and omissions. The server defaults to loopback; deployment and security review are the user's responsibility.

@@ -1,4 +1,5 @@
 import {languages,inspect,fixedCheck} from './guard.mjs';
+import {projectZip} from './project-zip.mjs';
 export const $=id=>document.getElementById(id);
 export function language(text,choice){
   if(choice)return choice;
@@ -64,19 +65,27 @@ export function fragment(answer) {
   return {code,intro:[parts[0],...parts.slice(2)].join('\n').trim(),extension:map[tag]||tag};
 }
 export function bindOutput(container){
-  let rows=[],chosen=0,ai=null;
+  let rows=[],chosen=0,ai=null,project=null;
   const get=key=>container.querySelector('[data-'+key+']');
   function render(){
     const row=rows[chosen];
-    if(!row&&!ai){container.hidden=true;return;}
+    if(!row&&!ai&&!project){container.hidden=true;return;}
     container.hidden=false;
-    get('title').textContent=ai?'Generated on your device':row[5];
-    get('label').textContent=ai?ai.hardware:row[1]+' · '+row[9]+' · '+row[3];
-    get('question').textContent=ai?ai.intro:row[6];
-    get('code').textContent=ai?ai.code:row[7];
-    get('foot').textContent=ai?'AI output can contain mistakes. Review it before running.':(row[10]||'Third-party coding example. Review before use.')+'  ·  '+row[0];
+    const file=project?.files[chosen];
+    get('title').textContent=project?project.title:ai?'Generated on your device':row[5];
+    get('label').textContent=project?'Original project · '+project.files.length+' files · On device':ai?ai.hardware:row[1]+' · '+row[9]+' · '+row[3];
+    get('question').textContent=project?project.summary:ai?ai.intro:row[6];
+    get('code').textContent=project?file.content:ai?ai.code:row[7];
+    get('foot').textContent=project?'Download the ZIP and read README.md. Review the scope and run the included tests before deployment.':ai?'AI output can contain mistakes. Review it before running.':(row[10]||'Third-party coding example. Review before use.')+'  ·  '+row[0];
+    get('save').textContent=project?'Download ZIP':'Download';
+    const fileLabel=container.querySelector('.codeTools > span');
+    if(fileLabel)fileLabel.textContent=file?.name||'Code';
     get('choices').replaceChildren();
-    if(!ai&&rows.length>1)rows.forEach((r,i)=>{
+    if(project)project.files.forEach((f,i)=>{
+      const btn=document.createElement('button');btn.textContent=f.name;btn.className='file-pick';
+      btn.setAttribute('aria-pressed',String(i===chosen));btn.onclick=()=>{chosen=i;render();};get('choices').append(btn);
+    });
+    else if(!ai&&rows.length>1)rows.forEach((r,i)=>{
       const btn=document.createElement('button');btn.textContent=String(i+1);btn.className='pick';
       btn.setAttribute('aria-label','Example '+(i+1));btn.setAttribute('aria-pressed',String(i===chosen));btn.title=r[5];
       btn.onclick=()=>{chosen=i;render();};get('choices').append(btn);
@@ -94,6 +103,14 @@ export function bindOutput(container){
     setTimeout(()=>get('copy').textContent='Copy',1600);
   };
   get('save').onclick=()=>{
+    if(project){
+      try{
+        const link=document.createElement('a');link.download=project.name+'.zip';
+        link.href=URL.createObjectURL(new Blob([projectZip(project.files)],{type:'application/zip'}));
+        link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+      }catch(e){get('foot').textContent='Could not prepare the project ZIP. Copy the files individually.';}
+      return;
+    }
     const ext=ai?.extension||rows[chosen]?.[2]||'txt';
     const safe=['py','js','ts','htm','html','css','c','cpp','java','sql','go','rs','kt','lua','pl','awk','tcl','json','jq','md','sh'].includes(ext)?ext:'txt';
     const link=document.createElement('a');
@@ -102,11 +119,12 @@ export function bindOutput(container){
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
   return {
-    clear(){rows=[];ai=null;chosen=0;get('code').textContent='';render();},
-    examples(values){rows=values;ai=null;chosen=0;render();},
-    generated(result){ai={...fragment(result.text),hardware:result.hardware};rows=[];render();},
-    selected:()=>ai?.code||rows[chosen]?.[7]||''
+    clear(){rows=[];ai=null;project=null;chosen=0;get('code').textContent='';render();},
+    examples(values){rows=values;ai=null;project=null;chosen=0;render();},
+    generated(result){ai={...fragment(result.text),hardware:result.hardware};rows=[];project=null;chosen=0;render();},
+    project(result){project=result;rows=[];ai=null;chosen=0;render();},
+    selected:()=>project?.files[chosen]?.content||ai?.code||rows[chosen]?.[7]||''
   };
 }
-export const sizes={small:'OPLEAI Atlas 1 · compact original coding model, running locally.'};
+export const sizes={small:'OPLEAI Atlas · complete projects and code, running locally.'};
 export function approve(mode){return mode==='small';}

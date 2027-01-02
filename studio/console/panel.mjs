@@ -124,6 +124,12 @@ async function execute(){
       }
       if(seq!==request)return;
       await call('read');if(seq!==request)return;
+      if(response.type==='project'){
+        const project=response.project;
+        if(!project?.files?.length||project.files.some(f=>fixedCheck(f.content,true))||fixedCheck(project.summary,true))throw Error('Project was withheld by the baseline safety check.');
+        out.project(project);lastAnswer=[{role:'user',content:project.request.slice(0,5000)},{role:'assistant',content:project.summary}];
+        $('question').value='';report('Full project generated locally. Download the ZIP.');return;
+      }
       if(response.type==='example'){
         out.examples(response.rows);report('Retrieved a relevant Core example. It was not newly composed.');return;
       }

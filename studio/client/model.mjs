@@ -1,6 +1,7 @@
 // The complete inference runtime is shipped by PAKSAP. No third-party model or network calls.
 import {validModel,referenceMatch,learnedScore} from './atlas-model.mjs';
 import {compose} from './composer.mjs';
+import {generateProject} from './project-builder.mjs';
 import {fixedCheck} from './guard.mjs';
 let weights,busy=false;
 const stage=text=>postMessage({type:'status',text});
@@ -29,6 +30,13 @@ self.onmessage=async({data})=>{
     if(!prompt||fixedCheck([...history.map(x=>x.content),prompt].join('\n')))throw Error('This coding request is restricted.');
     const model=await load();
     stage('Composing code on this device…');
+    const project=generateProject(prompt,history);
+    if(project){
+      stage('Assembling the complete project on your device…');
+      if(project.files.some(f=>fixedCheck(f.content,true))||fixedCheck(project.summary,true))throw Error('The project did not pass the baseline safety check.');
+      postMessage({type:'project',project,hardware:'OPLEAI Atlas · local project builder'});
+      return;
+    }
     const composed=compose(prompt,lang,history);
     if(composed?.error)throw Error(composed.error);
     if(composed?.code){
@@ -44,7 +52,7 @@ self.onmessage=async({data})=>{
     const query=history.length&&/^(?:then|also|change|add|now|make it|modify)\b/i.test(prompt)?history[0].content+' '+prompt:prompt;
     const safe=data.references.filter(row=>Array.isArray(row)&&typeof row[7]==='string'&&!fixedCheck(row[6])&&!fixedCheck(row[7],true));
     const match=referenceMatch(model,query,safe,data.lang);
-    if(!match)throw Error('This model cannot reliably compose the requested program. Try a smaller task, describe the steps precisely, or search the examples.');
+    if(!match)throw Error('I don’t have a verified implementation for that precise request yet. Describe the project, its features and preferred language; I can build a supported project or find related code.');
     postMessage({type:'example',rows:[match.row],hardware:'OPLEAI Atlas 1 · learned retrieval'});
   }catch(e){postMessage({type:'error',text:e?.message||'The coding engine could not finish the request.'});}
   finally{busy=false;}

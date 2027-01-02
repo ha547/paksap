@@ -12,7 +12,7 @@
 <main class="stage" id="stage">
 <section class="intro"><img src="/opleai/assets/icon.svg" alt="" class="symbol">
 <h1>What do you want to build?</h1>
-<p>Describe it in English. Generate supported code combinations or find tested examples. All AI inference runs on your device.</p></section>
+<p>Describe it in English. Build complete coding projects, combine functions, or search tested examples. All AI inference runs on your device.</p></section>
 <div id="unavailable" hidden class="paused"><h2>Service paused</h2><p id="pauseText"></p><button id="retry" class="outline">Check again</button></div>
 <section id="workspace" hidden>
 <div class="composer">
@@ -20,10 +20,12 @@
 <select id="lang" aria-label="Programming language"></select></div>
 <label class="sr" for="prompt">Coding request</label>
 <textarea maxlength="5000" id="prompt" rows="4" spellcheck="false" placeholder="Find a Python function that merges overlapping calendar bookings…"></textarea>
-<div id="modelOptions" class="options" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas 1</option></select><span id="size"></span></div>
+<div id="modelOptions" class="options" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas</option></select><span id="size"></span></div>
 <div class="actions"><span id="helper">Search by feature, algorithm or language</span><button class="primary" id="send">Search <span aria-hidden="true">↑</span></button><button class="danger" id="stop" hidden>Stop</button></div>
 </div>
 <div class="ideas" id="ideas">
+<button data-sample="Build an original video-sharing platform with uploads, playback, accounts, comments and search.">Video platform</button>
+<button data-sample="Build an online store with a product catalog, cart and demo checkout.">Online store</button>
 <button data-sample="Build a timed coding quiz with three questions in HTML, CSS and JavaScript.">Timed quiz</button>
 <button data-sample="Make a to-do app with local storage in HTML.">To-do app</button>
 <button data-sample="Write a Python function for an LRU cache.">Python cache</button>
@@ -46,7 +48,7 @@
 <p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>For generation, the browser downloads OPLEAI’s original model from PAKSAP. Inference uses your device’s CPU and memory; no external AI service is called. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
 <dialog id="sources"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Data &amp; models</h2>
 <p>OPLEAI Atlas 1 is an original statistical prompt/code model trained on the baseline-screened CodeAtlas Core. It learns associations from examples and uses a typed program composer for supported combinations. It does not use pretrained weights or external AI providers.</p>
-<p>Python, JavaScript and TypeScript numeric pipelines can be composed and checked before output. Other tasks may return a relevant existing example rather than new code. This is a compact model, not a general-purpose cloud LLM; verify every answer.</p>
+<p>The project builder assembles downloadable multi-file applications including video platforms, stores, messaging, record systems, quizzes and websites. Python, JavaScript and TypeScript numeric pipelines can also be composed and checked before output. Other tasks may return a relevant existing example rather than new code. This is a compact model, not a general-purpose cloud LLM; verify every answer.</p>
 <p><a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus sources and attribution</a></p></dialog>
 </body></html>
 
