@@ -159,6 +159,28 @@ function collectionValues(entity,payload,next,owner,recordId) {
   }
   return values;
 }
+// All reporting and export is scoped to the signed-in user's own records.
+async function workspace(req,res,path) {
+  if(req.method!=='GET')return false;
+  const user=requireUser(req);
+  const owned=db.records.filter(r=>r.owner===user.id);
+  if(path==='/api/workspace/export'){
+    return send(res,200,{format:'opleai-workspace-v1',title:config.title,schema:config.entities,records:owned.map(({id,entity,values,created,updated})=>({id,entity,values,created,updated}))});
+  }
+  if(path==='/api/workspace/dashboard'){
+    const groups=new Map(config.entities.map(e=>[e.key,{key:e.key,label:e.label,count:0,totals:Object.fromEntries(e.fields.filter(f=>f.type==='number').map(f=>[f.key,0])),statuses:Object.create(null)}]));
+    for(const row of owned){
+      const group=groups.get(row.entity);if(!group)continue;
+      group.count++;
+      for(const key of Object.keys(group.totals))group.totals[key]+=Number(row.values[key])||0;
+      const entity=config.entities.find(e=>e.key===row.entity),field=entity.fields.find(f=>f.key==='status'&&f.type==='choice');
+      const value=field?row.values[field.key]:null;
+      if(field?.options.includes(value))group.statuses[value]=(Object.hasOwn(group.statuses,value)?group.statuses[value]:0)+1;
+    }
+    return send(res,200,{total:owned.length,collections:[...groups.values()]});
+  }
+  return false;
+}
 async function collections(req,res,path,url) {
   const user=requireUser(req);
   const key=url.searchParams.get('entity');
@@ -405,6 +427,9 @@ export const server = createServer(async (req,res) => {
     if (path === '/api/me' || ['/api/register','/api/login','/api/logout'].includes(path)) { await auth(req,res,path); if (res.headersSent) return; }
     if (config.kind === 'video' && (path.startsWith('/api/videos') || path.startsWith('/media/'))) {
       const result = await videos(req,res,path,url); if (result !== false || res.headersSent) return;
+    }
+    if (config.kind === 'custom' && (path === '/api/workspace/dashboard' || path === '/api/workspace/export')) {
+      await workspace(req,res,path); if(res.headersSent)return;
     }
     if (config.kind !== 'video' && (path.startsWith('/api/records') || path === '/api/orders')) {
       const result = await records(req,res,path,url); if (result !== false || res.headersSent) return;

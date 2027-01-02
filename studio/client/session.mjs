@@ -76,8 +76,9 @@ export function bindOutput(container){
     get('label').textContent=project?'Original project · '+project.files.length+' files · On device':ai?ai.hardware:row[1]+' · '+row[9]+' · '+row[3];
     get('question').textContent=project?project.summary:ai?ai.intro:row[6];
     get('code').textContent=project?file.content:ai?ai.code:row[7];
-    get('foot').textContent=project?'Download the ZIP and read README.md. Review the scope and run the included tests before deployment.':ai?'AI output can contain mistakes. Review it before running.':(row[10]||'Third-party coding example. Review before use.')+'  ·  '+row[0];
+    get('foot').textContent=project?'Download the ZIP and read README.md. For custom workspaces, the offline edition opens directly in a browser. Review and test before deployment.':ai?'AI output can contain mistakes. Review it before running.':(row[10]||'Third-party coding example. Review before use.')+'  ·  '+row[0];
     get('save').textContent=project?'Download ZIP':'Download';
+    get('offline').hidden=!project?.files.some(f=>f.name==='offline.html');
     const fileLabel=container.querySelector('.codeTools > span');
     if(fileLabel)fileLabel.textContent=file?.name||'Code';
     get('choices').replaceChildren();
@@ -101,6 +102,10 @@ export function bindOutput(container){
     try{await navigator.clipboard.writeText(get('code').textContent);get('copy').textContent='Copied';}
     catch{const range=document.createRange();range.selectNodeContents(get('code'));const sel=getSelection();sel.removeAllRanges();sel.addRange(range);get('copy').textContent='Selected';}
     setTimeout(()=>get('copy').textContent='Copy',1600);
+  };
+  get('offline').onclick=()=>{
+    const file=project?.files.find(f=>f.name==='offline.html');if(!file)return;
+    const link=document.createElement('a');link.download=project.name+'.html';link.href=URL.createObjectURL(new Blob([file.content],{type:'text/html;charset=utf-8'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
   get('save').onclick=()=>{
     if(project){
@@ -126,5 +131,5 @@ export function bindOutput(container){
     selected:()=>project?.files[chosen]?.content||ai?.code||rows[chosen]?.[7]||''
   };
 }
-export const sizes={small:'OPLEAI Atlas 3 · neural drafts, code completion and local project builder.'};
+export const sizes={small:'OPLEAI Atlas 3 · accelerated on-device software builder and code generation.'};
 export function approve(mode){return mode==='small';}

@@ -104,6 +104,7 @@ test('Owner authentication, policy persistence and collection boundaries',async 
   assert.equal((await fetch(host+'/opleai/assets/model.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-weights.json')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/project-builder.mjs')).status,503);
+  assert.equal((await fetch(host+'/opleai/assets/offline-builder.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-sequence.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-neural.mjs')).status,503);
   assert.equal((await fetch(host+'/opleai/assets/atlas-neural-weights.json')).status,503);
@@ -299,6 +300,14 @@ test('Custom generated application enforces data types, cross-collection referen
   await req('/api/records/'+d.id+'?entity=deliveries',200,'DELETE',undefined,a.token);
   assert.equal((await req(deliveries,200,'GET',undefined,a.token)).total,1);
   const storage=JSON.parse(readFileSync(join(folder,'storage','store.json'),'utf8'));assert.equal(storage.records.length,2);
+  await req('/api/workspace/dashboard',401);
+  await req('/api/workspace/export',401);
+  const dashboard=await req('/api/workspace/dashboard',200,'GET',undefined,a.token);
+  assert.equal(dashboard.total,2);assert.equal(dashboard.collections.find((c:any)=>c.key==='deliveries').totals.quantity,3);
+  assert.equal((await req('/api/workspace/dashboard',200,'GET',undefined,b.token)).total,0);
+  const backup=await req('/api/workspace/export',200,'GET',undefined,a.token);
+  assert.equal(backup.format,'opleai-workspace-v1');assert.equal(backup.records.length,2);assert.ok(backup.records.every((r:any)=>!r.owner&&!r.author));
+  assert.equal((await req('/api/workspace/export',200,'GET',undefined,b.token)).records.length,0);
 });
 
 
@@ -397,4 +406,54 @@ test('Neural draft gate rejects unclosed delimiters and repetitive operator loop
   assert.equal(validDraftShape('print(','"hello)'),false);
   assert.equal(validDraftShape('print(','"hello")'),true);
   assert.equal(validDraftShape('const x = ','= = = = 1;'),false);
+});
+
+
+import {localWorkspace} from '../studio/client/offline-builder.mjs';
+import {Script} from 'node:vm';
+test('Natural English software planner preserves name, modules and relevant cross-collection relationships',()=>{
+  const request='Build a complete workshop management software named Workshop Desk with customers, repair jobs, parts inventory, invoices, a dashboard, search and data export.';
+  const p:any=generateProject(request),cfg=JSON.parse(p.files.find((f:any)=>f.name==='config.json').content);
+  assert.equal(p.title,'Workshop Desk');assert.equal(p.kind,'custom');
+  assert.deepEqual(cfg.entities.map((e:any)=>e.key),['customers','repair_jobs','parts_inventory','invoices']);
+  assert.equal(cfg.entities[1].fields.find((f:any)=>f.key==='customer').ref,'customers');
+  assert.equal(cfg.entities[3].fields.find((f:any)=>f.key==='related_work').ref,'repair_jobs');
+  assert.equal(cfg.entities[3].fields.find((f:any)=>f.key==='invoice_number').type,'text');
+  const follow:any=generateProject('also add a collection suppliers',[{role:'user',content:request}]);
+  assert.ok(JSON.parse(follow.files.find((f:any)=>f.name==='config.json').content).entities.some((e:any)=>e.key==='suppliers'));
+  const domains=['School management software with students, teachers, courses, grades and attendance','Library management system with books, members and loans','Project management application with projects, tasks, employees and expenses','Operations workspace with equipment, teams, work orders and suppliers','Custom publishing system to manage manuscripts, reviewers and issues'];
+  for(const description of domains){const result:any=generateProject('Build '+description);assert.equal(result.kind,'custom',description);assert.ok(result.files.find((f:any)=>f.name==='offline.html'));for(const f of result.files)assert.equal(fixedCheck(f.content,true),'',f.name);}
+});
+test('Offline edition validates all CRUD, references, unique fields, import, CSV and syntax without server',()=>{
+  const p:any=generateProject('Build a workspace named "Collections" with entities: customers(name unique, email); invoices(number text unique, customer ref customers, amount number required, date required)');
+  const cfg=JSON.parse(p.files.find((f:any)=>f.name==='config.json').content),core=localWorkspace(cfg.entities);
+  const id='a'.repeat(32),invoice='b'.repeat(32);
+  let rows=core.upsert([],{id,entity:'customers',values:{name:'North',email:'north@example.test'}});
+  rows=core.upsert(rows,{id:invoice,entity:'invoices',values:{number:'INV-1',customer:id,amount:120,date:'2030-01-01'}});
+  assert.equal(rows.length,2);
+  assert.throws(()=>core.remove(rows,id),/referenced/);
+  assert.throws(()=>core.upsert(rows,{id:'c'.repeat(32),entity:'customers',values:{name:'NORTH',email:'test@example.test'}}),/Already exists/);
+  assert.throws(()=>core.upsert(rows,{id:'c'.repeat(32),entity:'invoices',values:{number:'INV-2',customer:'d'.repeat(32),amount:3,date:'2030-01-01'}}),/existing/);
+  assert.throws(()=>core.upsert(rows,{id:invoice,entity:'invoices',values:{number:'INV-1',customer:id,amount:3,date:'2030-02-30'}}),/Invalid/);
+  assert.equal(core.csv('invoices',rows).split('\n')[1],'"INV-1","North","120","2030-01-01"');
+  assert.deepEqual(core.validate(JSON.parse(JSON.stringify(rows))),rows);
+  const html=p.files.find((f:any)=>f.name==='offline.html').content;
+  assert.match(html,/connect-src 'none'/);assert.doesNotMatch(html,/\bfetch\s*\(|https?:\/\//);
+  const script=html.match(/<script>([\s\S]+)<\/script>/)[1];new Script(script);
+  assert.equal(fixedCheck(html,true),'');
+  rows=core.remove(rows,invoice);rows=core.remove(rows,id);assert.equal(rows.length,0);
+});
+
+test('Project worker produces and packages software without requesting a model or external service',async()=>{
+  const oldSelf=(globalThis as any).self,oldPost=(globalThis as any).postMessage,oldFetch=globalThis.fetch;
+  const messages:any[]=[];let fetches=0;
+  try{
+    (globalThis as any).self={};(globalThis as any).postMessage=(m:any)=>messages.push(m);
+    globalThis.fetch=(async()=>{fetches++;throw Error('Unexpected remote fetch');}) as any;
+    await import('../studio/client/model.mjs');
+    await (globalThis as any).self.onmessage({data:{prompt:'Build a workshop management software named Workshop Desk with customers, repair jobs, parts inventory and invoices',lang:'',history:[]}});
+    const output=messages.find(m=>m.type==='project');
+    assert.ok(output);assert.equal(fetches,0);assert.equal(output.project.title,'Workshop Desk');assert.ok(output.project.buildMs<2000);
+    const zip=projectZip(output.project.files);assert.ok(zip.length>50000);
+  }finally{(globalThis as any).self=oldSelf;(globalThis as any).postMessage=oldPost;globalThis.fetch=oldFetch;}
 });

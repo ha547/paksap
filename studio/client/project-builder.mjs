@@ -1,6 +1,7 @@
 // Project synthesis: an explicit feature graph selects original, reusable components.
 // Generated programs are returned as source files; OPLEAI never runs them.
 import {compileSchema} from './schema-compiler.mjs';
+import {offlineHtml} from './offline-builder.mjs';
 import {serverCode} from './project-runtime.mjs';
 import {styleCode,htmlCode,clientCode} from './project-ui.mjs';
 const text=(key,label,required=false)=>({key,label,type:'text',required});
@@ -29,7 +30,7 @@ export function projectIntent(prompt){
   const s=String(prompt||'').normalize('NFKC').toLowerCase().trim();
   if(/^(?:youtube|video sharing(?: platform)?|video streaming(?: platform)?|whatsapp|instagram|facebook|amazon)(?:\s*\.|\s*)$/.test(s))return true;
   const action=/\b(?:make|create|build|develop|design|generate|implement|write|want|need|clone|construct)\b/.test(s);
-  const project=/\b(?:app(?:lication)?|website|web site|platform|system|portal|dashboard|store|marketplace|project|management|youtube|whatsapp|instagram|facebook|netflix|amazon|quiz|exam|game|blog|portfolio|api server)\b/.test(s);
+  const project=/\b(?:app(?:lication)?|website|web site|platform|system|software|workspace|portal|dashboard|store|marketplace|project|management|youtube|whatsapp|instagram|facebook|netflix|amazon|quiz|exam|game|blog|portfolio|api server)\b/.test(s);
   return action&&(project||/\b(?:entities|collections|tables|data models)\s*:/.test(s));
 }
 function chooseKind(prompt){
@@ -46,7 +47,7 @@ function chooseKind(prompt){
   if(/\b(?:to-do|todo|task|kanban|project manager|work planner)\b/.test(p))return 'task';
   if(/\b(?:library|book collection|book catalog)\b/.test(p))return 'library';
   if(/\b(?:social|instagram|facebook|blog|news feed|community|post feed|forum)\b/.test(p))return 'social';
-  if(/\b(?:management|system|database|dashboard|crud|api|records|platform|app(?:lication)?|portal|tracker|notes|contacts|customer|crm)\b/.test(p))return 'records';
+  if(/\b(?:management|system|software|database|dashboard|crud|api|records|platform|app(?:lication)?|portal|tracker|notes|contacts|customer|crm)\b/.test(p))return 'records';
   return 'site';
 }
 function quizQuestions(count,domain){
@@ -90,11 +91,11 @@ function spec(prompt){
   const kind=schema?'custom':chooseKind(prompt), cfg={kind,...clone(configs[kind]||configs.records)};
   if(schema){
     const first=schema.entities[0];
-    Object.assign(cfg,{title:'Custom Workspace',heading:'Manage your collections',subtitle:'Organize related information in one private workspace.',singular:first.singular,plural:first.label.toLowerCase(),fields:first.fields,entities:schema.entities,inferredSchema:schema.inferred,privateRecords:true,features:['Custom collections: '+schema.entities.map(e=>e.label).join(', '),'Typed fields and server-side validation','Private accounts and persistent CRUD API','Collection navigation, search, filters and pagination','Reference integrity and unique field validation','Record totals and current-page CSV export']});
+    Object.assign(cfg,{title:'Custom Workspace',heading:'Workspace overview',subtitle:'Manage related collections, review totals and export your data.',singular:first.singular,plural:first.label.toLowerCase(),fields:first.fields,entities:schema.entities,inferredSchema:schema.inferred,privateRecords:true,features:['Custom collections: '+schema.entities.map(e=>e.label).join(', '),'Typed fields and server-side validation','Private accounts and persistent CRUD API','Collection navigation, search, filters and pagination','Reference integrity and unique field validation','Cross-collection dashboard and record totals','Full collection CSV and private JSON data export','Standalone offline edition with local storage and JSON import/export']});
   }
-  const title=/\b(?:named|called|name it|rename it to|rename to)\s+["“']([^"”'\n]{2,70})["”']/ig;
+  const title=/\b(?:named|called|name it|rename it to|rename to)\s+(?:["“']([^"”'\n]{2,70})["”']|([A-Za-z0-9][A-Za-z0-9 _-]{1,58}?)(?=\s+(?:with|including|using|for|and|in|theme|color|colour)\b|[;,.\n]|$))/ig;
   const found=[...prompt.matchAll(title)].at(-1);
-  if(found){const t=cleanTitle(found[1]);if(t)cfg.title=t;}
+  if(found){const t=cleanTitle(found[1]||found[2]);if(t)cfg.title=t;}
   // Product names are interpreted as capability classes, never as copied branding.
   if(/\b(?:youtube|facebook|instagram|whatsapp|netflix|amazon)\b/i.test(cfg.title))cfg.title=(configs[kind]||configs.records).title;
   const color=/\b(?:theme|accent|color|colour)\s*(?:to|is|:)?\s*(blue|purple|violet|orange|slate|red|black)\b/ig;
@@ -130,7 +131,7 @@ function notes(config,prompt){
     education:'Basic private student records, not a complete school management or certification system.',
     social:'Text-post feed, not third-party social network integration, image hosting or an automatic moderation system.'
   };
-  if(config.kind==='custom')return 'A working custom data application with the listed collections and fields. '+(config.inferredSchema?'The field structure was inferred; edit config.json or specify exact fields. ':'')+'The reference picker shows the most recent 300 records per collection. Specialized calculations, third-party services and workflows not listed are not implemented. Uses Node.js and HTML/CSS/JavaScript.';
+  if(config.kind==='custom')return 'A working custom data application with the listed collections and fields. '+(config.inferredSchema?'The field structure was inferred; edit config.json or specify exact fields. ':'')+'The server reference picker shows the most recent 300 records per collection. The offline edition is single-device, stores data in browser storage when available, and supports a local JSON backup. CSV exports cover the whole selected collection; JSON export contains only your own records from all collections. Specialized calculations, third-party services, shared team permissions and workflows not listed are not implemented. Uses Node.js and HTML/CSS/JavaScript.';
   let result=limitations[config.kind]||'A single-server CRUD starter. It covers the listed features, not every possible project-specific requirement.';
   if(/\b(?:python|django|flask|java|kotlin|rust|golang|typescript|c\+\+|swift|php)\b/i.test(prompt)&&config.kind!=='site')result+=' The complete project uses Node.js and HTML/CSS/JavaScript; the alternate stack is not implemented.';
   return result;
@@ -138,7 +139,8 @@ function notes(config,prompt){
 function readme(config,limitations){
   const schema=config.entities?'\n## Collections\n\n'+config.entities.map(e=>'- '+e.label+' (/api/records?entity='+e.key+'): '+e.fields.map(f=>f.label+' ('+f.type+(f.ref?' → '+f.ref:'')+(f.required?', required':'')+(f.unique?', unique':'')+')').join(', ')).join('\n')+'\n':'';
 
-  return '# '+config.title+'\n\nOriginal software project generated on your device by OPLEAI.\n\n## Run locally\n\n1. Extract all files into one folder.\n2. Install Node.js 22 or newer if needed.\n3. Run: node server.mjs\n4. Open the address shown in the terminal (usually http://localhost:8080/).\n\nNo npm packages or external services are required. To run the included test: node --test test.mjs\n\n## Included features\n\n'+config.features.map(x=>'- '+x).join('\n')+schema+'\n\n## Project files\n\n- server.mjs — built-in HTTP server, storage and API routes\n- config.json — editable app data, settings and fields\n- index.html — original page structure\n- app.js — interactive browser logic\n- styles.css — responsive styling\n- test.mjs — local health, authentication and data smoke test\n\n## Before deploying publicly\n\n'+limitations+'\n\nThe server listens only on the local machine by default. For a real shared service, use a properly configured TLS reverse proxy, access rules, tested storage/backups, moderation and resource monitoring. Configure HOST, PORT, DATA_DIR and MAX_VIDEO_BYTES as needed. The starter is not a security or scalability guarantee.\n\nOnly upload videos or content that you own or have permission to share. Review and test all source before going live.\n';
+  const local=config.entities?'## Instant local edition\n\nOpen offline.html directly in a modern browser (no installation or server required). It provides the collections, dashboard, search, editing and exports. Use JSON export regularly; browser storage depends on device capacity and browser behavior. The offline edition is single-user, has no account or shared-server security, and supports up to 25,000 local records. Import a matching workspace JSON after verifying the source.\n\n':'';
+  return '# '+config.title+'\n\nOriginal software project generated on your device by OPLEAI.\n\n'+local+'## Run locally\n\n1. Extract all files into one folder.\n2. Install Node.js 22 or newer if needed.\n3. Run: node server.mjs\n4. Open the address shown in the terminal (usually http://localhost:8080/).\n\nNo npm packages or external services are required. Run the included functional smoke test: node --test test.mjs\n\n## Included features\n\n'+config.features.map(x=>'- '+x).join('\n')+schema+'\n\n## Project files\n\n- server.mjs — built-in HTTP server, storage and API routes\n- config.json — editable app data, settings and fields\n- index.html — original page structure\n- app.js — interactive browser logic\n- styles.css — responsive styling\n- test.mjs — local health, authentication and data smoke test\n\n## Before deploying publicly\n\n'+limitations+'\n\nThe server listens only on the local machine by default. For a real shared service, use a properly configured TLS reverse proxy, access rules, tested storage/backups, moderation and resource monitoring. Configure HOST, PORT, DATA_DIR and MAX_VIDEO_BYTES as needed. The starter is not a security or scalability guarantee.\n\nReview and test all source before going live. Only upload content that you own or have permission to share.\n';
 }
 const testCode=String.raw`import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -186,6 +188,7 @@ export function generateProject(prompt,history=[]){
   let request=String(prompt||'').trim();
   const previous=history.findLast?.(m=>m.role==='user')?.content;
   if(previous&&projectIntent(previous)&&/^(?:then|also|add|change|now|make it|modify|rename|use|set|include|remove)\b/i.test(request))request=previous+'; '+request;
+  if(request.length>32000)throw Error('The combined project description is too large for one request. Start a new project with an updated specification.');
   const cfg=spec(request);
   if(!cfg)return null;
   const limitations=notes(cfg,request);
@@ -200,5 +203,6 @@ export function generateProject(prompt,history=[]){
     {name:'styles.css',content:styleCode.replace('--accent:#245ac9','--accent:'+cfg.accent),language:'HTML + CSS + JavaScript'},
     {name:'test.mjs',content:testCode,language:'JavaScript'}
   ];
+  if(cfg.entities)files.push({name:'offline.html',content:offlineHtml(cfg),language:'HTML + CSS + JavaScript'});
   return {title:cfg.title,kind:cfg.kind,name,features:cfg.features,limitations,files,request,summary:cfg.features.join(' · ')+'. '+limitations+' Download all '+files.length+' files together, then follow README.md.'};
 }

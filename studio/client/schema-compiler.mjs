@@ -5,7 +5,105 @@ const singular=s=>s.endsWith('ies')?s.slice(0,-3)+'y':s.endsWith('sses')?s.slice
 const title=s=>s.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 const reserved=new Set(['__proto__','prototype','constructor','id','owner','author','created','updated']);
 function list(s){return s.split(/\s*,\s*|\s+and\s+/i).map(x=>x.trim()).filter(Boolean);}
-function defaultFields(entity){return [{key:'name',label:title(singular(entity))+' name',type:'text',required:true},{key:'description',label:'Description',type:'long',required:false},{key:'status',label:'Status',type:'choice',options:['New','In progress','Complete'],required:true}];}
+function genericFields(entity){return [{key:'name',label:title(singular(entity))+' name',type:'text',required:true},{key:'description',label:'Description',type:'long',required:false},{key:'status',label:'Status',type:'choice',options:['New','In progress','Complete'],required:true}];}
+// Domain vocabulary supplies data shapes rather than whole-app templates. Unknown
+// collection names are preserved and receive editable generic fields.
+const aliases=[
+  [/^(?:clients?|customers?|customer records|client records)$/i,'customers'],
+  [/^(?:repair jobs?|service jobs?|workshop jobs?|repair orders?)$/i,'repair_jobs'],
+  [/^(?:parts inventory|spare parts?|parts?|part stock)$/i,'parts'],
+  [/^(?:invoices?|billing records?)$/i,'invoices'],
+  [/^(?:products?|product catalog|catalog items?)$/i,'products'],
+  [/^(?:warehouse stock|inventory|stock items?)$/i,'inventory'],
+  [/^(?:orders?|sales orders?)$/i,'orders'],
+  [/^(?:suppliers?|vendors?)$/i,'suppliers'],
+  [/^(?:payments?|receipts?)$/i,'payments'],
+  [/^(?:employees?|staff members?|staff)$/i,'employees'],
+  [/^(?:teams?|departments?)$/i,'teams'],
+  [/^(?:appointments?|bookings?|reservations?)$/i,'appointments'],
+  [/^(?:patients?|patient records?)$/i,'patients'],
+  [/^(?:students?|pupils?)$/i,'students'],
+  [/^(?:teachers?|instructors?)$/i,'teachers'],
+  [/^(?:courses?|classes?|subjects?)$/i,'courses'],
+  [/^(?:grades?|results?|scores?)$/i,'grades'],
+  [/^(?:attendance|attendance records?)$/i,'attendance'],
+  [/^(?:books?|book catalog)$/i,'books'],
+  [/^(?:loans?|book loans?|borrowings?)$/i,'loans'],
+  [/^(?:members?|library members?)$/i,'members'],
+  [/^(?:work orders?|tasks?|jobs?)$/i,'tasks'],
+  [/^(?:projects?|project records?)$/i,'projects'],
+  [/^(?:assets?|equipment|machines?|vehicles?)$/i,'assets'],
+  [/^(?:expenses?|costs?)$/i,'expenses'],
+  [/^(?:events?|sessions?)$/i,'events'],
+  [/^(?:tickets?|support tickets?)$/i,'tickets'],
+  [/^(?:rooms?|hotel rooms?)$/i,'rooms'],
+  [/^(?:leads?|sales leads?)$/i,'leads']
+];
+const capability=/^(?:(?:a|an|the)\s+)?(?:full\s+)?(?:dashboard|search(?: and filters)?|filters?|(?:data|csv|json|excel|pdf)\s+exports?|exports?|reports?|analytics|charts?|statistics|totals?|backup(?:s| and restore)?|restore|login|sign[ -]?in|accounts?|authentication|user management|roles?|permissions?|notifications?|responsive design|mobile(?: friendly| support)?|dark mode|theme|api|database|crud|settings|pagination|printing|print|sorting|import(?:s)?|data import|data entry|real.time|offline|security|admin(?: panel| access)?|access control|payment gateway|checkout|uploads?|downloads?|calendar|scheduling|tracking|storage|data management|name|title|description|price|unit price|amount|quantity|count|status|date|time|email|phone|address|notes|category|priority|color|colour|score|cost|sku)$/i;
+function nameOf(value){
+  let name=value.trim().replace(/^(?:my|the|all|our|a|an|manage|track|organize)\s+/i,'').replace(/^(?:modules?|collections?|entities|sections|tables)\s+(?:for|of)\s+/i,'').trim();
+  if(!name||name.length>44||name.split(/\s+/).length>5||capability.test(name)||/\b(?:allow|enable|support|display|provide|generate|show|create|edit|delete|export|manage|search|dashboard|report|notification|system|software|using|integrat|secure)\w*\b/i.test(name))return null;
+  // Preserve collection wording; aliases guide field inference without renaming it.
+  return /^[A-Za-z][A-Za-z0-9 _-]*$/.test(name)?name:null;
+}
+function naturalEntries(prompt){
+  const p=String(prompt);
+  if(!/\b(?:management|software|workspace|crm|admin|database|records|tracker|system|dashboard|portal|application|app|project)\b/i.test(p))return [];
+  // Specialized interaction engines are not silently turned into CRUD applications.
+  if(/\b(?:video[- ]sharing|video[- ]streaming|video platform|youtube|netflix|whatsapp|messaging|chat app|social (?:network|platform)|online (?:store|shop)|e[- ]?commerce|quiz|game|portfolio website)\b/i.test(p)&&!/\b(?:manage|track|organize|entities|collections|tables)\b/i.test(p))return [];
+  const results=[];
+  const matches=p.matchAll(/\b(?:with|including|comprising|manage|track|organize|catalog(?:ue)?|keep records of|modules for)\s+([A-Za-z][A-Za-z0-9 ,_-]{2,280}?)(?=\s+(?:using|where|that|which|allowing|and allow|and let|and generate|themed|theme)\b|[.;\n]|$)/gi);
+  for(const match of matches){
+    const names=list(match[1]).map(nameOf).filter(Boolean);
+    if(names.length>=2)results.push(...names);
+  }
+  for(const match of p.matchAll(/(?:^|[;\n])\s*(?:also\s+)?(?:add|include)\s+(?:a\s+)?(?:collection|entity|module|table)\s+([A-Za-z][A-Za-z0-9 _-]{1,42})(?=[;\n.]|$)/gi)){
+    const name=nameOf(match[1]);if(name)results.push(name);
+  }
+  return [...new Map(results.map(name=>[slug(name),{name}])).values()];
+}
+const concept=e=>aliases.find(([pattern])=>pattern.test(e.key.replace(/_/g,' ')))?.[1]||e.key;
+function inferredFields(entity,entities){
+  const role=concept(entity);
+  const related=(roles,key,required=false)=>{
+    const target=entities.find(e=>e.key!==entity.key&&roles.includes(concept(e)));
+    return target?key+' ref '+target.key+(required?' required':' optional'):null;
+  };
+  const person=()=>related(['customers','patients','members'],'customer',true);
+  const schemes={
+    customers:['name required','email optional','phone optional','address optional','notes long optional'],
+    patients:['name required','email optional','phone optional','birth date optional','notes long optional'],
+    members:['name required','member number text unique optional','email optional','phone optional','status [Active|Inactive]'],
+    repair_jobs:['job number text unique required',person(),'item or vehicle required','description long required','received date','due date','labor cost number','status [Received|In progress|Ready|Completed|Cancelled]','notes long'],
+    parts:['part name required','sku unique optional',related(['suppliers'],'supplier'),'quantity integer required','unit cost number','reorder level integer','status [Available|Low stock|Ordered]'],
+    inventory:['item name required','sku unique optional',related(['suppliers'],'supplier'),'quantity integer required','unit cost number','reorder level integer','status [Available|Low stock|Ordered]'],
+    products:['product name required','sku unique optional',related(['suppliers'],'supplier'),'description long','price number required','quantity integer','status [Active|Inactive]'],
+    invoices:['invoice number text unique required',person(),related(['repair_jobs','orders','projects'],'related work'),'invoice date required','due date','amount number required','status [Draft|Issued|Paid|Cancelled]','notes long'],
+    orders:['order number text unique required',person(),related(['products','parts'],'item'),'order date required','quantity integer','amount number','status [Pending|Processing|Completed|Cancelled]'],
+    suppliers:['name required','email optional','phone optional','address optional','notes long'],
+    payments:['receipt number text unique required',related(['invoices','orders'],'related record',true),'payment date required','amount number required','method [Cash|Card|Transfer|Other]','notes long'],
+    employees:['name required',related(['teams'],'team'),'email optional','phone optional','start date','position','status [Active|Inactive]'],
+    teams:['team name required','description long','status [Active|Inactive]'],
+    appointments:['appointment title required',person(),related(['employees','teachers'],'assigned person'),'date required','time text required','status [Requested|Confirmed|Completed|Cancelled]','notes long'],
+    students:['name required','student number text unique optional','email optional',related(['courses'],'course'),'enrolled date','status [Enrolled|Active|Completed|Withdrawn]'],
+    teachers:['name required','email optional','subject','phone optional','status [Active|Inactive]'],
+    courses:['course name required','course code unique optional',related(['teachers'],'teacher'),'description long','start date','end date'],
+    grades:['assessment required',related(['students'],'student',true),related(['courses'],'course'),'score number required','maximum score number','date','notes long'],
+    attendance:['attendance record required',related(['students','employees'],'person',true),related(['courses','teams'],'group'),'date required','status [Present|Absent|Late|Excused]'],
+    books:['title required','book author required','isbn unique optional','quantity integer','status [Available|Unavailable]'],
+    loans:['loan number text unique required',related(['books'],'book',true),related(['members','customers','students'],'borrower',true),'borrowed date required','due date required','status [Borrowed|Returned|Overdue]'],
+    projects:['project name required',person(),'description long','start date','due date','budget number','status [Planned|In progress|Complete|Cancelled]'],
+    tasks:['task title required',related(['projects'],'project'),related(['employees','teams'],'assigned to'),'description long','due date','priority [Low|Normal|High]','status [New|In progress|Complete]'],
+    assets:['asset name required','asset number text unique optional',related(['employees','teams'],'assigned to'),'description long','purchase date','cost number','status [Active|Maintenance|Retired]'],
+    expenses:['expense title required',related(['projects'],'project'),'date required','amount number required','category [Operations|Travel|Supplies|Other]','notes long'],
+    events:['event title required','location','start date required','end date','capacity integer','status [Planned|Confirmed|Complete|Cancelled]'],
+    tickets:['ticket number text unique required',person(),related(['employees'],'assigned to'),'subject required','description long','priority [Low|Normal|High]','status [New|In progress|Resolved|Closed]'],
+    rooms:['room name required','room number text unique optional','capacity integer','rate number','status [Available|Occupied|Maintenance]'],
+    leads:['lead name required','email optional','phone optional','estimated value number','status [New|Contacted|Qualified|Closed]','notes long']
+  };
+  const raw=schemes[role];
+  return raw?raw.filter(Boolean).map((s,i)=>field(s,i,entities)):genericFields(entity.key);
+}
 function field(raw,index,entities){
   let s=raw.trim(), required=index===0||/\brequired\b/i.test(s), unique=/\bunique\b/i.test(s);
   s=s.replace(/\b(?:required|optional|unique)\b/gi,'').trim();
@@ -40,20 +138,18 @@ export function compileSchema(prompt){
     if(rows.length)entries=rows.map(m=>({name:m[1].trim(),raw:m[2]}));
     else entries=list(rest.split(/[;\n.]/)[0]).map(name=>({name}));
   }else{
-    const m=/\b(?:manage|track|organize|catalog(?:ue)?|keep records of)\s+([A-Za-z][A-Za-z0-9 ,_-]{2,170}?)(?=\s+(?:with|using|where|that|including|and allow|and let|and generate)\b|[.;\n]|$)/i.exec(prompt);
-    if(!m)return null;
-    const names=list(m[1]).map(x=>x.replace(/^(?:my|the|all|our)\s+/i,'').trim());
-    if(names.length<2||names.some(x=>x.length>42||x.split(/\s+/).length>4))return null;
-    entries=names.map(name=>({name}));inferred=true;
+    entries=naturalEntries(prompt);
+    if(entries.length<2)return null;
+    inferred=true;
   }
   if(!entries.length||entries.length>24)throw Error('Describe 1–24 collections, e.g. clients(name, email); visits(client ref clients, date, notes).');
   const entities=entries.map(({name})=>({key:slug(name),label:title(slug(name)),singular:title(singular(slug(name))).toLowerCase()}));
   if(entities.some(e=>!e.key||! /^[a-z][a-z0-9_]*$/.test(e.key)||reserved.has(e.key))||new Set(entities.map(e=>e.key)).size!==entities.length)throw Error('Collection names must be distinct, non-reserved names.');
   for(let i=0;i<entities.length;i++){
     const raw=entries[i].raw;
-    const values=raw?fields(raw).map((s,index)=>field(s,index,entities)):defaultFields(entities[i].key);
+    const values=raw?fields(raw).map((s,index)=>field(s,index,entities)):inferredFields(entities[i],entities);
     if(!values.length||values.length>30||new Set(values.map(f=>f.key)).size!==values.length)throw Error('Use 1–30 distinct fields for each collection.');
     entities[i].fields=values;
   }
-  return {entities,inferred};
+  return {entities,inferred:inferred||entries.some(e=>!e.raw)};
 }

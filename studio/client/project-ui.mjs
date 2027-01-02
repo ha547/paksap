@@ -108,7 +108,7 @@ async function loadCustom(){
     await Promise.all([...refs].map(async ([key,entity])=>{try{const item=await api(recordEndpoint(key,entity));const schema=config.entities.find(e=>e.key===entity);lookups.set(key,String(item.values[schema.fields[0].key]??key));}catch{lookups.set(key,'Unavailable reference');}}));
     if(turn!==generation||selected!==currentEntity)return;
     referenceNames=lookups;currentRecords=data.records;renderRecords(data);stats(data);
-    const actions=$('heroActions');actions.replaceChildren(button('Export page CSV',csv));
+    const actions=$('heroActions');actions.replaceChildren(button('Dashboard',dashboard),button('Export collection CSV',csv),button('Export all JSON',backup));
     if(data.total>data.limit){const previous=button('Previous',()=>{offset=Math.max(0,offset-data.limit);load();});previous.disabled=!offset;const next=button('Next',()=>{offset+=data.limit;load();});next.disabled=offset+data.limit>=data.total;actions.append(previous,el('span',(offset+1)+'–'+Math.min(offset+data.limit,data.total)+' of '+data.total,'meta'),next);}
     alert('');
   }catch(error){if(turn===generation)alert(error.message,true);}
@@ -232,11 +232,43 @@ async function customDialog(record=null){
     }catch(error){status.textContent=error.message;}finally{submit.disabled=false;}};
   }catch(error){status.textContent=error.message;}
 }
-function csv(){
-  const sanitize=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
-  const columns=config.fields.map(f=>f.label);
-  const text=[columns.map(sanitize).join(','),...currentRecords.map(r=>config.fields.map(f=>sanitize(displayValue(f,r.values[f.key]))).join(','))].join('\n');
-  const link=el('a');link.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));link.download=(isCustom?currentEntity:'records')+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+function saveText(name,content,type){
+  const link=el('a');link.href=URL.createObjectURL(new Blob([content],{type}));link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+async function dashboard(){
+  if(!requireSigned())return;show('Workspace dashboard');
+  modalBody.append(el('p','Loading collection totals…','muted'));
+  try{
+    const data=await api('/api/workspace/dashboard');
+    if(!modal.open)return;
+    modalBody.replaceChildren(el('p',data.total+' records across '+data.collections.length+' collections','muted'));
+    for(const c of data.collections){
+      const entity=config.entities.find(e=>e.key===c.key),panel=el('section',null,'panel');
+      panel.append(el('h3',c.label+' · '+c.count+' records'));
+      for(const f of entity.fields.filter(f=>f.type==='number'))panel.append(el('p','Total '+f.label+': '+Number(c.totals[f.key]||0).toLocaleString(undefined,{maximumFractionDigits:2})));
+      for(const [name,count] of Object.entries(c.statuses))panel.append(el('p',name+': '+count));
+      panel.append(button('Open '+c.label,()=>{modal.close();switchEntity(entity);}));
+      modalBody.append(panel);
+    }
+  }catch(error){modalBody.replaceChildren(el('p',error.message));}
+}
+async function backup(){
+  if(!requireSigned())return;
+  try{const data=await api('/api/workspace/export');saveText('workspace-data.json',JSON.stringify(data,null,2),'application/json');alert('Your complete workspace data was exported.');}catch(error){alert(error.message,true);}
+}
+async function csv(){
+  const sanitize=v=>{let s=String(v??'');if(/^\s*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+  const entity=currentEntity,fields=config.fields.slice();let rows=currentRecords,lookup=referenceNames;
+  try{
+    if(isCustom){
+      const data=await api('/api/workspace/export');
+      rows=data.records.filter(r=>r.entity===entity);lookup=new Map(data.records.map(r=>[r.id,r.values[data.schema.find(e=>e.key===r.entity)?.fields[0]?.key]??r.id]));
+    }
+    const value=(f,v)=>f.type==='ref'?(lookup.get(v)||v):f.type==='boolean'&&v!=null?(v?'Yes':'No'):v;
+    const text=[fields.map(f=>sanitize(f.label)).join(','),...rows.map(r=>fields.map(f=>sanitize(value(f,r.values[f.key]))).join(','))].join('\n');
+    saveText((isCustom?entity:'records')+'.csv',text,'text/csv;charset=utf-8');
+    alert('Exported '+rows.length+' records.');
+  }catch(error){alert(error.message,true);}
 }
 function renderCart(){
   const hero=$('heroActions');hero.replaceChildren(button('Cart ('+[...cart.values()].reduce((a,b)=>a+b,0)+')',cartDialog,'primary'),button('My orders',ordersDialog));

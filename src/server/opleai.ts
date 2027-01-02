@@ -224,9 +224,9 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/opleai/assets/:name',(req,res)=>{
     const name=req.params.name;
-    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','atlas-weights.json','atlas-neural.mjs','atlas-neural-weights.json','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
+    if(!['style.css','ui.mjs','guard.mjs','search.mjs','model.mjs','session.mjs','icon.svg','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','atlas-weights.json','atlas-neural.mjs','atlas-neural-weights.json','project-builder.mjs','schema-compiler.mjs','offline-builder.mjs','project-runtime.mjs','project-ui.mjs','project-zip.mjs'].includes(name))return res.sendStatus(404);
     headers(res);
-    if(['model.mjs','atlas-weights.json','atlas-neural.mjs','atlas-neural-weights.json','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','project-builder.mjs','schema-compiler.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
+    if(['model.mjs','atlas-weights.json','atlas-neural.mjs','atlas-neural-weights.json','atlas-model.mjs','atlas-sequence.mjs','composer.mjs','portable-compiler.mjs','expression-compiler.mjs','project-builder.mjs','schema-compiler.mjs','offline-builder.mjs','project-runtime.mjs','project-ui.mjs'].includes(name)&&!canGenerate(req))return res.sendStatus(503);
     if(name==='atlas-neural-weights.json'){
       if(!neuralModel)return res.sendStatus(503);
       return res.json(neuralModel);
@@ -245,7 +245,7 @@ export function installOpleai(app:Express, options:{config?:string,root?:string,
   });
   app.get('/api/opleai/state',(_req,res)=>{
     headers(res);
-    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-3",status:atlasStatus,training:atlasModel?.training,sequenceTraining:atlasModel?.sequence.training,neural:{version:"atlas-neural-1",status:neuralStatus,progress:neuralProgress,parameters:neuralModel?.parameters,architecture:neuralModel?.arch,training:neuralModel?.training}}});
+    res.json({...current,enabled:publicAvailable(),generation:publicAvailable()&&current.generation,model:{version:"atlas-3",projectEngine:"atlas-workspace-2",status:atlasStatus,training:atlasModel?.training,sequenceTraining:atlasModel?.sequence.training,neural:{version:"atlas-neural-1",status:neuralStatus,progress:neuralProgress,parameters:neuralModel?.parameters,architecture:neuralModel?.arch,training:neuralModel?.training}}});
   });
   app.get('/api/opleai/library/:id',(req,res)=>{
     headers(res);

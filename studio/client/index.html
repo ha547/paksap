@@ -12,18 +12,19 @@
 <main class="stage" id="stage">
 <section class="intro"><img src="/opleai/assets/icon.svg" alt="" class="symbol">
 <h1>What do you want to build?</h1>
-<p>Describe it in English. Build complete coding projects, combine functions, or search tested examples. All AI inference runs on your device.</p></section>
+<p>Describe it in English. Build downloadable software, combine functions, or search tested code. Project generation and AI inference run on your device.</p></section>
 <div id="unavailable" hidden class="paused"><h2>Service paused</h2><p id="pauseText"></p><button id="retry" class="outline">Check again</button></div>
 <section id="workspace" hidden>
 <div class="composer">
 <div class="toolbar"><div class="segment"><button class="mode" id="find" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Examples</button><button class="mode" id="write" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M10 3c.8 6 2 8 8 9-6 1-7.2 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9ZM19 1v6M16 4h6"/></svg>Local AI</button></div>
 <select id="lang" aria-label="Programming language"></select></div>
 <label class="sr" for="prompt">Coding request</label>
-<textarea maxlength="5000" id="prompt" rows="4" spellcheck="false" placeholder="Find a Python function that merges overlapping calendar bookings…"></textarea>
+<textarea maxlength="16000" id="prompt" rows="4" spellcheck="false" placeholder="Find a Python function that merges overlapping calendar bookings…"></textarea>
 <div id="modelOptions" class="options" hidden><select id="model" aria-label="Coding model"><option value="small">OPLEAI Atlas 3</option></select><span id="size"></span></div>
 <div class="actions"><span id="helper">Search by feature, algorithm or language</span><button class="primary" id="send">Search <span aria-hidden="true">↑</span></button><button class="danger" id="stop" hidden>Stop</button></div>
 </div>
 <div class="ideas" id="ideas">
+<button data-sample="Build a workshop management software named Workshop Desk with customers, repair jobs, parts inventory, invoices, dashboard, search and data export.">Custom business software</button>
 <button data-sample="Build an original video-sharing platform with uploads, playback, accounts, comments and search.">Video platform</button>
 <button data-sample="Build an online store with a product catalog, cart and demo checkout.">Online store</button>
 <button data-sample="Build a timed coding quiz with three questions in HTML, CSS and JavaScript.">Timed quiz</button>
@@ -39,7 +40,7 @@ values = sorted(">Code completion</button>
 <article class="output" id="output" hidden>
  <div class="resultTop"><div><div class="eyebrow" data-label></div><h2 data-title></h2></div><div class="picks" data-choices></div></div>
  <p data-question class="excerpt"></p>
- <div class="editor"><div class="codeTools"><span>Code</span><div><button data-copy>Copy</button><button data-save>Download</button></div></div><pre data-code tabindex="0"></pre></div>
+ <div class="editor"><div class="codeTools"><span>Code</span><div><button data-copy>Copy</button><button data-offline hidden>Download offline app</button><button data-save>Download</button></div></div><pre data-code tabindex="0"></pre></div>
  <p class="meta" data-foot></p>
 </article>
 
@@ -48,10 +49,10 @@ values = sorted(">Code completion</button>
 <footer><a href="/">PAKSAP</a><span>·</span><button id="openSources">Data &amp; models</button><span>·</span><span>Review code before you run it.</span></footer>
 <dialog id="rules"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Acceptable use</h2>
 <p id="notice"></p><p>Use OPLEAI for legitimate development on systems you are authorized to work with. No credential theft, malicious software, evasion, fraud, unauthorized access, surveillance or destructive tasks.</p>
-<p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>For generation, the browser downloads OPLEAI’s original model from PAKSAP. Inference uses your device’s CPU and memory; no external AI service is called. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
+<p id="restriction"></p><p>Example search and generation run locally. PAKSAP serves the policy and example collections. Those requests can reveal a language or topic. Prompts stay in this tab. New chat clears this conversation.</p><p>Project generation uses the code already delivered to your browser; neural and learned completion download OPLEAI’s original weights only when needed. The device CPU and memory perform all inference, project generation and ZIP packaging, with no external AI service. There is no daily prompt limit. Output length and speed depend on available resources.</p></dialog>
 <dialog id="sources"><form method="dialog"><button type="submit" class="close" aria-label="Close">×</button></form><h2>Data &amp; models</h2>
 <p>OPLEAI Atlas 3 adds an original byte-level causal Transformer trained from random weights on baseline-screened CodeAtlas Core. It combines neural drafts, learned code completion, typed program compilers, projects and example search. No pretrained weights or external AI providers.</p>
-<p id="neuralStatus">Checking neural training status…</p><p>Try <code>Neural draft in Python: write a function to add two numbers</code>, <code>Neural continue in Python: def total(values):</code>, or <code>Neural predict in Python: print(</code>. Neural drafts are experimental, not verified programs. You can name a language in your request even if it is not in the menu; quality varies by language and available examples.</p><p>The project builder assembles downloadable applications with custom data collections, typed fields and relationships as well as video platforms, stores, messaging, quizzes and websites. For a custom app, try: entities: clients(name, email); visits(client ref clients, date, status [New|Complete]). Numeric pipelines compile to Python, JavaScript, TypeScript, C++, Perl and jq; user-defined typed formulas also support C. For example: Define function invoice(price, quantity, discount) = price * quantity * (1 - discount). Use Complete code in Python: followed by a code prefix for an experimental learned continuation. Other tasks may return an existing example. This compact system is not a complete general-purpose LLM; verify every answer.</p>
+<p id="neuralStatus">Checking neural training status…</p><p>Try <code>Neural draft in Python: write a function to add two numbers</code>, <code>Neural continue in Python: def total(values):</code>, or <code>Neural predict in Python: print(</code>. Neural drafts are experimental, not verified programs. You can name a language in your request even if it is not in the menu; quality varies by language and available examples.</p><p>The project builder assembles downloadable applications with custom data collections, typed fields, relationships, dashboard, full data exports, and a standalone offline edition for custom data software as well as video platforms, stores, messaging, quizzes and websites. For a custom app, try: entities: clients(name, email); visits(client ref clients, date, status [New|Complete]). Numeric pipelines compile to Python, JavaScript, TypeScript, C++, Perl and jq; user-defined typed formulas also support C. For example: Define function invoice(price, quantity, discount) = price * quantity * (1 - discount). Use Complete code in Python: followed by a code prefix for an experimental learned continuation. Other tasks may return an existing example. This compact system is not a complete general-purpose LLM; verify every answer.</p>
 <p><a href="/opleai/notices/sources.txt" target="_blank" rel="noopener">Corpus sources and attribution</a></p></dialog>
 </body></html>
 

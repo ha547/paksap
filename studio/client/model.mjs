@@ -58,16 +58,18 @@ async function neuralRequest(prompt,dataLang){
 self.onmessage=async({data})=>{
   if(busy)return;busy=true;
   try{
-    const prompt=String(data.prompt||'').trim().slice(0,5000);
+    const prompt=String(data.prompt||'').trim();
+    if(prompt.length>16000)throw Error('Describe one project at a time, using up to 16,000 characters per request.');
     const history=Array.isArray(data.history)?data.history.slice(-2):[];
     const lang=data.lang||'Python';
     if(!prompt||fixedCheck([...history.map(x=>x.content),prompt].join('\n')))throw Error('This coding request is restricted.');
     if(await neuralRequest(prompt,data.lang))return;
-    const model=await load();
+    const started=performance.now();
     stage('Composing code on this device…');
     const completion=completionRequest(prompt,data.lang);
     if(completion){
       if(completion.error)throw Error(completion.error);
+      const model=await load();
       stage('Predicting code tokens from the locally trained model…');
       const predicted=nextTokens(model.sequence,completion.lang,completion.prefix);
       if(!predicted)throw Error('Atlas has insufficient confidence in the next token. Provide more context; no guessed code was returned.');
@@ -83,7 +85,7 @@ self.onmessage=async({data})=>{
     if(project){
       stage('Assembling the complete project on your device…');
       if(project.files.some(f=>fixedCheck(f.content,true))||fixedCheck(project.summary,true))throw Error('The project did not pass the baseline safety check.');
-      postMessage({type:'project',project,hardware:'OPLEAI Atlas · local project builder'});
+      postMessage({type:'project',project:{...project,buildMs:Math.round(performance.now()-started)},hardware:'OPLEAI Atlas · local project builder'});
       return;
     }
     const composed=expression||compose(prompt,lang,history);
@@ -92,14 +94,15 @@ self.onmessage=async({data})=>{
       if(fixedCheck(composed.code,true))throw Error('The output did not pass the baseline safety check.');
       const tag=({'C++':'cpp','C':'c','SQLite':'sql','HTML + CSS + JavaScript':'html'})[composed.lang]||composed.lang.toLowerCase();
       // Score the generated candidate with the trained prompt/code model; never override a grammar rejection.
-      const score=learnedScore(model,prompt,composed.code);
+      const score=weights?learnedScore(weights,prompt,composed.code):undefined;
       const text=composed.summary+'\n\n'+String.fromCharCode(96).repeat(3)+tag+'\n'+composed.code+'\n'+String.fromCharCode(96).repeat(3);
-      postMessage({type:'answer',text,hardware:'OPLEAI Atlas 3 · local compiler',training:model.training,score});
+      postMessage({type:'answer',text,hardware:'OPLEAI Atlas 3 · local compiler',training:weights?.training,score});
       return;
     }
     if(!Array.isArray(data.references)){postMessage({type:'needExamples'});return;}
     const query=history.length&&/^(?:then|also|change|add|now|make it|modify)\b/i.test(prompt)?history[0].content+' '+prompt:prompt;
     const safe=data.references.filter(row=>Array.isArray(row)&&typeof row[7]==='string'&&!fixedCheck(row[6])&&!fixedCheck(row[7],true));
+    const model=await load();
     const match=referenceMatch(model,query,safe,data.lang);
     if(!match)throw Error('I don’t have a verified implementation for that precise request yet. Describe the project, its features and preferred language; I can build a supported project or find related code.');
     postMessage({type:'example',rows:[match.row],hardware:'OPLEAI Atlas 3 · learned retrieval'});
